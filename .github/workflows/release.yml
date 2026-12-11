@@ -1,5 +1,7 @@
 # Baut bei jedem Tag v* (z. B. v0.8.0) die signierte Release-APK und legt ein GitHub-Release
 # mit APK + SHA-256-Datei an. Die App lädt Updates genau von dort.
+# Zwei Wege: Tag per git pushen, oder auf GitHub „Draft a new release“ mit neuem Tag v… veröffentlichen
+# (dann hängt der Workflow APK + Prüfsumme an dieses Release an).
 #
 # Benötigte Repository-Secrets (Settings → Secrets and variables → Actions):
 #   SIGNING_KEYSTORE_BASE64  Keystore als Base64-Text
@@ -11,6 +13,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -109,9 +113,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "IPTV Player $VERSION" --generate-notes
+          # Über die Weboberfläche angelegt: Release existiert schon → nur Dateien anhängen.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "IPTV Player $VERSION" --generate-notes
+          fi
 
       - name: Keystore sicher entfernen
         if: always()
