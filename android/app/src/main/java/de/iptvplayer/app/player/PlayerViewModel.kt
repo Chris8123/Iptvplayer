@@ -21,6 +21,8 @@ import de.iptvplayer.core.Episode
 import de.iptvplayer.core.VodItem
 import de.iptvplayer.core.VodKind
 import de.iptvplayer.core.clampAudioDelay
+import de.iptvplayer.core.effectiveAudioDelay
+import de.iptvplayer.core.GlobalAudioDelay
 import de.iptvplayer.core.displayName
 import de.iptvplayer.core.locateChannelNumber
 import de.iptvplayer.core.prepareStream
@@ -65,6 +67,8 @@ data class PlayerUi(
     val listChannels: List<Channel> = emptyList(),
     val prefs: ChannelPrefs = ChannelPrefs(false, 0, null, null),
     val settings: PlayerSettings = PlayerSettings(false, 1u, 0u, false, false),
+    /** Lip-Sync für alle Sender (statt pro Sender). */
+    val globalDelay: GlobalAudioDelay = GlobalAudioDelay(false, 0),
     val engine: EngineState = EngineState(),
     val overlay: Overlay = Overlay.INFO,
     val showStats: Boolean = false,
@@ -159,12 +163,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun start(lineup: List<LineupGroup>, groupIndex: Int, index: Int) {
         if (lineup.isEmpty()) return
         viewModelScope.launch {
-            val (url, settings) = withContext(Dispatchers.IO) {
-                iptv.secureStore.loadPlaylistUrl() to store.playerSettings()
+            val (url, settings, global) = withContext(Dispatchers.IO) {
+                Triple(iptv.secureStore.loadPlaylistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
             }
             playlistUrl = url
             previous = null
-            _ui.value = PlayerUi(active = true, lineup = lineup, settings = settings)
+            _ui.value = PlayerUi(active = true, lineup = lineup, settings = settings, globalDelay = global)
             ensureEngine(settings)
             playAt(groupIndex, index)
         }
@@ -201,12 +205,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** Startet einen Film oder eine Folge ab `startMs`. */
     fun startVod(p: VodPlayback, startMs: Long) {
         viewModelScope.launch {
-            val (url, settings) = withContext(Dispatchers.IO) {
-                iptv.secureStore.loadPlaylistUrl() to store.playerSettings()
+            val (url, settings, global) = withContext(Dispatchers.IO) {
+                Triple(iptv.secureStore.loadPlaylistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
             }
             playlistUrl = url
             previous = null
-            _ui.value = PlayerUi(active = true, settings = settings, vod = p)
+            _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p)
             ensureEngine(settings)
             playVod(p, startMs)
         }
@@ -227,7 +231,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = e.message)) }
                 return@launch
             }
-            engine.audioDelayUs = prefs.audioDelayMs * 1000L
+            engine.audioDelayUs = effectiveAudioDelay(prefs.audioDelayMs, _ui.value.globalDelay) * 1000L
             applyTrackPrefs(engine, prefs)
             engine.onEnded = { onVodEnded() }
             engine.play(src, vod = true, startMs = startMs)
@@ -363,7 +367,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = e.message)) }
             return
         }
-        engine.audioDelayUs = prefs.audioDelayMs * 1000L
+        engine.audioDelayUs = effectiveAudioDelay(prefs.audioDelayMs, _ui.value.globalDelay) * 1000L
         applyTrackPrefs(engine, prefs)
         engine.play(src)
         withContext(Dispatchers.IO) {
@@ -468,10 +472,33 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     // --- Einstellungen pro Sender ---
 
     fun changeAudioDelay(steps: Int) {
-        updatePrefs { it.copy(audioDelayMs = clampAudioDelay(it.audioDelayMs + steps * AUDIO_DELAY_STEP_MS)) }
+        val g = _ui.value.globalDelay
+        if (g.enabled) updateGlobalDelay(g.copy(ms = clampAudioDelay(g.ms + steps * AUDIO_DELAY_STEP_MS)))
+        else updatePrefs { it.copy(audioDelayMs = clampAudioDelay(it.audioDelayMs + steps * AUDIO_DELAY_STEP_MS)) }
     }
 
-    fun resetAudioDelay() = updatePrefs { it.copy(audioDelayMs = 0) }
+    fun resetAudioDelay() {
+        val g = _ui.value.globalDelay
+        if (g.enabled) updateGlobalDelay(g.copy(ms = 0)) else updatePrefs { it.copy(audioDelayMs = 0) }
+    }
+
+    /** Lip-Sync für alle Sender an/aus. Beim Einschalten wird der Wert des laufenden Senders übernommen. */
+    fun toggleGlobalDelay() {
+        val s = _ui.value
+        updateGlobalDelay(if (s.globalDelay.enabled) s.globalDelay.copy(enabled = false) else GlobalAudioDelay(true, s.prefs.audioDelayMs))
+    }
+
+    private var globalJob: Job? = null
+
+    private fun updateGlobalDelay(next: GlobalAudioDelay) {
+        _ui.update { it.copy(globalDelay = next) }
+        _engine.value?.audioDelayUs = effectiveAudioDelay(_ui.value.prefs.audioDelayMs, next) * 1000L
+        globalJob?.cancel()
+        globalJob = viewModelScope.launch {
+            delay(300)
+            withContext(Dispatchers.IO) { runCatching { store.setGlobalAudioDelay(next) } }
+        }
+    }
 
     fun toggleFavorite() = updatePrefs { it.copy(favorite = !it.favorite) }
 
@@ -501,7 +528,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val key = s.vod?.prefsKey ?: s.channel?.url ?: return
         val next = change(s.prefs)
         _ui.update { it.copy(prefs = next) }
-        _engine.value?.audioDelayUs = next.audioDelayMs * 1000L
+        _engine.value?.audioDelayUs = effectiveAudioDelay(next.audioDelayMs, s.globalDelay) * 1000L
         prefsJob?.cancel()
         prefsJob = viewModelScope.launch {
             delay(300) // Mehrfaches Drücken nur einmal speichern.

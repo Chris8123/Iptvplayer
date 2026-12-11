@@ -63,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -779,6 +780,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             LicensesPage(onDone = { page = "" })
             return
         }
+        "game" -> {
+            StarGamePage(onDone = { page = "" })
+            return
+        }
     }
     val epg by vm.epg.collectAsStateWithLifecycle()
     val vodImport by vodVm.import.collectAsStateWithLifecycle()
@@ -830,6 +835,11 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             val updater = rememberUpdater()
             SettingsEntry("App-Update", updateSummary(updater)) { onUpdateEntry(updater) }
             SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
+            // Geheimmenü: 7× OK (bzw. Tippen) auf „Über“ startet das Easter Egg.
+            var aboutTaps by remember { mutableIntStateOf(0) }
+            SettingsEntry("Über IPTV Player", "Version ${updater.currentVersion} · Design by C. Strunk") {
+                if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
