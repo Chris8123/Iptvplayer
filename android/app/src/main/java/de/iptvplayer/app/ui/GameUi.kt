@@ -45,7 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import de.iptvplayer.core.GameEvent
 import de.iptvplayer.core.GameView
+import de.iptvplayer.core.gameSound
 import de.iptvplayer.core.ItemKind
 import de.iptvplayer.core.StarGame
 import kotlin.math.PI
@@ -62,7 +67,8 @@ internal fun StarGamePage(onDone: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("game", Context.MODE_PRIVATE) }
     val game = remember { StarGame(System.nanoTime().toULong()) }
-    DisposableEffect(game) { onDispose { game.close() } }
+    val sounds = remember { GameSounds() }
+    DisposableEffect(game) { onDispose { game.close(); sounds.release() } }
     var view by remember { mutableStateOf(game.step(0u, 0)) }
     var dir by remember { mutableIntStateOf(0) }
     var best by remember { mutableIntStateOf(prefs.getInt("best", 0)) }
@@ -75,6 +81,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
         while (true) {
             val now = withFrameMillis { it }
             view = game.step((now - last).coerceIn(0, 100).toUInt(), dir.toByte())
+            view.events.lastOrNull()?.let(sounds::play)
             last = now
             if (view.score.toInt() > best) {
                 best = view.score.toInt()
@@ -94,7 +101,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { dir = if (down) -1 else if (dir == -1) 0 else dir; true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { dir = if (down) 1 else if (dir == 1) 0 else dir; true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (down && view.over) view = game.restart()
+                        if (down && view.over) view = game.restart().also { it.events.lastOrNull()?.let(sounds::play) }
                         true
                     }
                     else -> false
@@ -104,7 +111,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
                 awaitEachGesture {
                     val start = awaitFirstDown()
                     if (view.over) {
-                        view = game.restart()
+                        view = game.restart().also { it.events.lastOrNull()?.let(sounds::play) }
                     } else {
                         dir = if (start.position.x < size.width / 2) -1 else 1
                     }
@@ -173,4 +180,37 @@ private fun DrawScope.drawStar(c: Offset, r: Float, color: Color) {
     }
     p.close()
     drawPath(p, color)
+}
+
+/**
+ * Spielt die im Rust-Kern erzeugten Töne. Kanal „Spiel“ (USAGE_GAME): folgt der Medienlautstärke
+ * der Fernbedienung. Fehler beim Audio (z. B. kein Ausgang) werden ignoriert – das Spiel läuft weiter.
+ */
+private class GameSounds {
+    private val tracks: Map<GameEvent, AudioTrack> = GameEvent.entries.mapNotNull { e ->
+        runCatching {
+            val pcm = gameSound(e).toShortArray()
+            val t = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(22_050).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(pcm.size * 2)
+                .build()
+            t.write(pcm, 0, pcm.size)
+            e to t
+        }.getOrNull()
+    }.toMap()
+
+    fun play(e: GameEvent) {
+        val t = tracks[e] ?: return
+        runCatching {
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        }
+    }
+
+    fun release() = tracks.values.forEach { runCatching { it.release() } }
 }
