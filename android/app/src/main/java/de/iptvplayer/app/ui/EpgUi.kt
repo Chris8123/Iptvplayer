@@ -231,10 +231,17 @@ fun GuideScreen(
         Column(
             Modifier.fillMaxSize()
                 .onKeyEvent { ev ->
+                    // Zurück schließt den Guide direkt. Sonst verschiebt Compose beim ersten Druck
+                    // nur den Fokus aus dem Guide (Player darunter) und erst der zweite schließt.
+                    if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) onClose()
+                        return@onKeyEvent true
+                    }
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (ev.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_UP -> selRow = (selRow - 1).coerceAtLeast(0)
-                        KeyEvent.KEYCODE_DPAD_DOWN -> selRow = (selRow + 1).coerceAtMost(channels.size - 1)
+                        // Am Ende weiter = an den Anfang (und umgekehrt), nur bei neuem Tastendruck.
+                        KeyEvent.KEYCODE_DPAD_UP -> selRow = if (selRow == 0 && ev.nativeKeyEvent.repeatCount == 0) channels.size - 1 else (selRow - 1).coerceAtLeast(0)
+                        KeyEvent.KEYCODE_DPAD_DOWN -> selRow = if (selRow == channels.size - 1 && ev.nativeKeyEvent.repeatCount == 0) 0 else (selRow + 1).coerceAtMost(channels.size - 1)
                         KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> selRow = (selRow - 8).coerceAtLeast(0)
                         KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> selRow = (selRow + 8).coerceAtMost(channels.size - 1)
                         KeyEvent.KEYCODE_DPAD_LEFT -> move(-1)
@@ -277,7 +284,11 @@ fun GuideScreen(
                     }
                 }
             }
-            LazyColumn(Modifier.weight(1f), state = listState) {
+            // Nur ganze Zeilen anzeigen: keine halb abgeschnittene Zeile über den Details.
+            val rowH = guideRowHeight(isTv)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val fullRows = (maxHeight / rowH).toInt().coerceAtLeast(1)
+            LazyColumn(Modifier.height(rowH * fullRows), state = listState) {
                 itemsIndexed(channels) { i, c ->
                     val id = c.tvgId?.lowercase()
                     LaunchedEffect(id, loadBase) {
@@ -296,9 +307,15 @@ fun GuideScreen(
                     )
                 }
             }
+            }
             // Details der gewählten Sendung.
             val sel = programmesOf(selRow).firstOrNull { selTime >= it.start && selTime < it.stop }
-            Column(Modifier.fillMaxWidth().background(AppColors.surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            // Feste Höhe: Die Liste darüber springt nicht, der Text bleibt innerhalb der Fläche.
+            Column(
+                Modifier.fillMaxWidth().height(if (isTv) 150.dp else 116.dp).clipToBounds()
+                    .background(AppColors.surface).border(1.dp, GuideColors.rowSelected)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
                 Text(
                     channels.getOrNull(selRow)?.name.orEmpty() + (sel?.let { " · ${hhmm(it.start)}–${hhmm(it.stop)}" } ?: ""),
                     style = MaterialTheme.typography.labelLarge, color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -339,7 +356,7 @@ private fun GuideRow(
     onProgramme: (Programme) -> Unit,
 ) {
     val rowSel = selectedTime != null
-    Row(Modifier.fillMaxWidth().height(if (isTv) 60.dp else 52.dp).padding(vertical = 1.dp)) {
+    Row(Modifier.fillMaxWidth().height(guideRowHeight(isTv)).padding(vertical = 1.dp)) {
         Row(
             Modifier.width(nameCol).fillMaxHeight()
                 .background(if (rowSel) GuideColors.rowSelected else AppColors.surface)
@@ -397,6 +414,8 @@ private fun GuideRow(
         }
     }
 }
+
+private fun guideRowHeight(isTv: Boolean): Dp = if (isTv) 60.dp else 52.dp
 
 /** Farben des TV-Guides: hoher Kontrast auch auf Fernsehern mit kräftigem Bildmodus. */
 private object GuideColors {

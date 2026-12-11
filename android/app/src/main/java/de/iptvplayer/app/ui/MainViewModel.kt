@@ -34,11 +34,14 @@ sealed interface UiState {
         val hidden: Set<String>,
         val warnings: List<String>,
         val favoritesCount: Int = 0,
+        val recentCount: Int = 0,
     ) : UiState
 }
 
 /** Auswahl-Schlüssel der Favoriten (kein gültiger Gruppenname, Steuerzeichen werden beim Import entfernt). */
 const val FAVORITES_KEY = "\u0000fav"
+/** Auswahl-Schlüssel von „Zuletzt gesehen“. */
+const val RECENT_KEY = "\u0000recent"
 
 /** Schlüssel für die Gruppen-Sichtbarkeit (`null` = ohne Gruppe). */
 fun groupKey(name: String?) = name ?: ""
@@ -156,6 +159,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             iptv.playlistStore.groups() to iptv.groupVisibility.hiddenGroups().toSet()
         }
         val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
+        val recent = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.recentChannels().size }.getOrDefault(0) }
         val warnings = buildList {
             if (checkPlaylistUrl(url).insecure) add("Unverschlüsselte Verbindung (http): Zugangsdaten sind im Netzwerk mitlesbar.")
             if (summary.truncated) add("Mehr als ${summary.liveChannels} Live-Sender – die Liste wurde gekürzt.")
@@ -163,7 +167,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (summary.skippedEntries > 0u) add("${summary.skippedEntries} Einträge übersprungen (Trenner wie „#####“ oder ungültig).")
         }
         _channels.value = emptyList()
-        _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites)
+        _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites, recent)
         refreshEpgIfStale(url)
     }
 
@@ -239,11 +243,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _resume.value = null
     }
 
-    /** Nach dem Schließen des Players: Favoriten können sich geändert haben. */
+    /** Nach dem Schließen des Players: Favoriten und „Zuletzt gesehen“ können sich geändert haben. */
     fun refreshFavorites() {
         viewModelScope.launch {
-            val n = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
-            _state.update { s -> if (s is UiState.Ready) s.copy(favoritesCount = n) else s }
+            val (n, r) = withContext(Dispatchers.IO) {
+                runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) to
+                    runCatching { iptv.playlistStore.recentChannels().size }.getOrDefault(0)
+            }
+            _state.update { s -> if (s is UiState.Ready) s.copy(favoritesCount = n, recentCount = r) else s }
+            if (selectedGroupKey.value == RECENT_KEY) selectGroup(null, recent = true)
+        }
+    }
+
+    /** Leert „Zuletzt gesehen“ (die Gruppe verschwindet dann aus der Übersicht). */
+    fun clearRecent() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.clearRecent() } }
+            refreshFavorites()
         }
     }
 
@@ -283,12 +299,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Lädt die Sender einer Gruppe (oder die Favoriten) aus der Datenbank. */
-    fun selectGroup(group: String?, favorites: Boolean = false) {
+    fun selectGroup(group: String?, favorites: Boolean = false, recent: Boolean = false) {
         channelJob?.cancel()
         channelJob = viewModelScope.launch {
             _channels.value = try {
                 withContext(Dispatchers.IO) {
                     if (favorites) iptv.playlistStore.favorites()
+                    else if (recent) iptv.playlistStore.recentChannels()
                     else iptv.playlistStore.channels(group, 0u, MAX_CHANNELS_PER_GROUP)
                 }
             } catch (e: CoreException) {

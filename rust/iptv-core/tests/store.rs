@@ -866,3 +866,42 @@ fn find_channel_by_name() {
     assert_eq!(store.find_channel("' OR 1=1 --".into(), groups.clone()).unwrap(), None);
     assert_eq!(store.find_channel("  ".into(), groups).unwrap(), None);
 }
+
+#[test]
+fn recent_channels_newest_first_capped_and_clearable() {
+    let port = server(|p| if p.starts_with("/get.php") { ok(M3U_MIXED) } else { not_found() });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim");
+    store.import_with(&url, &limits()).unwrap();
+    let sport = store.channels(Some("Sport".into()), 0, 10).unwrap()[0].url.clone();
+    let news = store.channels(Some("'); DROP TABLE channel;--".into()), 0, 10).unwrap()[0].url.clone();
+
+    assert!(store.recent_channels().unwrap().is_empty());
+    store.add_recent(sport.clone()).unwrap();
+    store.add_recent(news.clone()).unwrap();
+    store.add_recent(sport.clone()).unwrap(); // erneut gesehen: nach vorn, nicht doppelt
+    let names: Vec<String> = store.recent_channels().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Sport 1", "News"]);
+
+    // Ungültige Werte werden abgewiesen; Injection-Text ist nur ein unbekannter Schlüssel.
+    assert!(store.add_recent(String::new()).is_err());
+    assert!(store.add_recent("x".repeat(10_000)).is_err());
+    store.add_recent("x' OR 1=1; DELETE FROM channel; --".into()).unwrap();
+    assert_eq!(store.recent_channels().unwrap().len(), 2, "unbekannte URL erscheint nicht");
+
+    // Höchstens MAX_RECENT Einträge: 12 weitere drängen die beiden echten Sender hinaus.
+    for i in 0..12 {
+        store.add_recent(format!("http://gibt-es-nicht/{i}")).unwrap();
+    }
+    assert!(store.recent_channels().unwrap().is_empty());
+    store.add_recent(news.clone()).unwrap();
+    assert_eq!(store.recent_channels().unwrap().len(), 1);
+
+    // Bleibt über einen Neuimport erhalten, lässt sich leeren.
+    store.import_with(&url, &limits()).unwrap();
+    assert_eq!(store.recent_channels().unwrap().len(), 1);
+    store.clear_recent().unwrap();
+    assert!(store.recent_channels().unwrap().is_empty());
+    assert_eq!(store.channels(Some("Sport".into()), 0, 10).unwrap().len(), 1, "Sender bleiben");
+}
