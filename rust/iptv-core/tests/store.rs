@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use iptv_core::net::FetchLimits;
-use iptv_core::store::PlaylistStore;
+use iptv_core::store::{GlobalAudioDelay, PlaylistStore};
 use iptv_core::xtream::resolve_stream_url;
 use iptv_core::CoreError;
 
@@ -282,10 +282,17 @@ fn channel_prefs_favorites_and_settings() {
     let last = LastPlayed { url: news.clone(), group: None, from_favorites: true };
     store.set_last_played(last.clone()).unwrap();
     assert!(store.set_last_played(LastPlayed { url: String::new(), group: None, from_favorites: false }).is_err());
+    store.set_global_audio_delay(GlobalAudioDelay { enabled: false, ms: -60 }).unwrap();
     drop(store);
     let store = PlaylistStore::new(path).unwrap();
     assert_eq!(store.last_played().unwrap(), Some(last));
     assert!(store.player_settings().unwrap().reverse_zapping);
+    assert_eq!(store.global_audio_delay().unwrap().ms, -60, "bleibt nach Neustart erhalten");
+
+    // Lip-Sync für alle Sender: Wert wird begrenzt.
+    store.set_global_audio_delay(GlobalAudioDelay { enabled: true, ms: 99_999 }).unwrap();
+    assert_eq!(store.global_audio_delay().unwrap(), GlobalAudioDelay { enabled: true, ms: 5000 });
+    assert!(store.global_audio_delay().unwrap().enabled);
 }
 
 const M3U_EPG: &str = "#EXTM3U url-tvg=\"http://127.0.0.1:1/epg.xml\"\n\

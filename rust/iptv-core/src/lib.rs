@@ -2,6 +2,7 @@
 
 pub mod display;
 pub mod epg;
+pub mod game;
 pub mod groups;
 pub mod ha;
 pub mod logos;
