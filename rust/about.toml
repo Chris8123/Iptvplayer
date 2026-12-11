@@ -1,0 +1,9 @@
+# Lizenzen der mitgelieferten Rust-Bibliotheken: `cargo about generate -m iptv-core/Cargo.toml about.hbs`
+accepted = [
+    "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "MIT-0", "BSD-3-Clause", "ISC",
+    "Zlib", "Unicode-3.0", "MPL-2.0", "CDLA-Permissive-2.0", "Unlicense", "CC0-1.0", "0BSD",
+]
+targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+private = { ignore = true }
