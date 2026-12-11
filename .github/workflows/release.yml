@@ -1,7 +1,8 @@
-# Baut bei jedem Tag v* (z. B. v0.8.0) die signierte Release-APK und legt ein GitHub-Release
-# mit APK + SHA-256-Datei an. Die App lädt Updates genau von dort.
-# Zwei Wege: Tag per git pushen, oder auf GitHub „Draft a new release“ mit neuem Tag v… veröffentlichen
-# (dann hängt der Workflow APK + Prüfsumme an dieses Release an).
+# Baut die signierte Release-APK und hängt APK + SHA-256-Datei an das GitHub-Release an.
+# Die App lädt Updates genau von dort.
+# Ablauf: auf GitHub „Draft a new release“ mit neuem Tag v… (z. B. v0.9.6) auf main veröffentlichen.
+# Nur dieser eine Auslöser: Früher startete zusätzlich der Tag-Push einen zweiten Lauf, der
+# doppelt bei Maven Central lud und den eigentlichen Lauf bis zu 15 Minuten warten ließ.
 #
 # Benötigte Repository-Secrets (Settings → Secrets and variables → Actions):
 #   SIGNING_KEYSTORE_BASE64  Keystore als Base64-Text
@@ -11,8 +12,6 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   release:
     types: [published]
 

@@ -1,4 +1,6 @@
-# Tests des Rust-Kerns bei jedem Pull Request und Push auf main (ohne Secrets).
+# Tests des Rust-Kerns und ein Android-Build bei jedem Pull Request und Push auf main (ohne Secrets).
+# Der Android-Build prüft die Abhängigkeiten gegen gradle/verification-metadata.xml und füllt auf
+# main den Gradle-Zwischenspeicher, den der Release-Workflow dann mitnutzt.
 name: CI
 
 on:
@@ -24,3 +26,33 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           cargo test -p iptv-core
           cargo clippy --all-targets -- -D warnings
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      NDK_VERSION: 28.2.13676358
+      CARGO_NDK_VERSION: 4.1.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Rust-Ziele und cargo-ndk
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
+      - name: Android SDK/NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Debug-APK bauen
+        working-directory: android
+        run: ./gradlew --no-daemon --max-workers=2 assembleDebug
