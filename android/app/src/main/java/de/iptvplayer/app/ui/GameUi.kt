@@ -81,7 +81,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
         while (true) {
             val now = withFrameMillis { it }
             view = game.step((now - last).coerceIn(0, 100).toUInt(), dir.toByte())
-            view.events.lastOrNull()?.let(sounds::play)
+            view.events.forEach(sounds::play)
             last = now
             if (view.score.toInt() > best) {
                 best = view.score.toInt()
@@ -101,7 +101,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { dir = if (down) -1 else if (dir == -1) 0 else dir; true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { dir = if (down) 1 else if (dir == 1) 0 else dir; true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (down && view.over) view = game.restart().also { it.events.lastOrNull()?.let(sounds::play) }
+                        if (down && view.over) view = game.restart().also { it.events.forEach(sounds::play) }
                         true
                     }
                     else -> false
@@ -111,7 +111,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
                 awaitEachGesture {
                     val start = awaitFirstDown()
                     if (view.over) {
-                        view = game.restart().also { it.events.lastOrNull()?.let(sounds::play) }
+                        view = game.restart().also { it.events.forEach(sounds::play) }
                     } else {
                         dir = if (start.position.x < size.width / 2) -1 else 1
                     }
@@ -185,32 +185,64 @@ private fun DrawScope.drawStar(c: Offset, r: Float, color: Color) {
 /**
  * Spielt die im Rust-Kern erzeugten Töne. Kanal „Spiel“ (USAGE_GAME): folgt der Medienlautstärke
  * der Fernbedienung. Fehler beim Audio (z. B. kein Ausgang) werden ignoriert – das Spiel läuft weiter.
+ * Ein durchlaufender Stream-Track mit kleinem Mischer (max. 4 Stimmen). Vorher je Ton ein
+ * MODE_STATIC-Track mit stop()/reloadStaticData(): auf manchen Geräten
+ * (u. a. Fire OS) blieben Töne stumm, kamen verspätet oder schnitten sich gegenseitig ab.
  */
 private class GameSounds {
-    private val tracks: Map<GameEvent, AudioTrack> = GameEvent.entries.mapNotNull { e ->
-        runCatching {
-            val pcm = gameSound(e).toShortArray()
-            val t = AudioTrack.Builder()
+    private val pcm: Map<GameEvent, ShortArray> =
+        GameEvent.entries.associateWith { runCatching { gameSound(it).toShortArray() }.getOrDefault(ShortArray(0)) }
+    private val queue = java.util.concurrent.ConcurrentLinkedQueue<ShortArray>()
+    @Volatile private var running = true
+
+    init { Thread({
+        val track = runCatching {
+            val min = AudioTrack.getMinBufferSize(22_050, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(22_050).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(pcm.size * 2)
-                .build()
-            t.write(pcm, 0, pcm.size)
-            e to t
-        }.getOrNull()
-    }.toMap()
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(maxOf(min, CHUNK * 4))
+                .build().also { it.play() }
+        }.getOrNull() ?: return@Thread
+        class Voice(val pcm: ShortArray, var pos: Int = 0)
+        val voices = ArrayList<Voice>()
+        val mix = IntArray(CHUNK)
+        val out = ShortArray(CHUNK)
+        try {
+            while (running) {
+                while (true) {
+                    val s = queue.poll() ?: break
+                    if (voices.size >= MAX_VOICES) voices.removeAt(0)
+                    voices += Voice(s)
+                }
+                mix.fill(0)
+                for (v in voices) {
+                    val n = minOf(CHUNK, v.pcm.size - v.pos)
+                    for (i in 0 until n) mix[i] += v.pcm[v.pos + i].toInt()
+                    v.pos += n
+                }
+                voices.removeAll { it.pos >= it.pcm.size }
+                for (i in 0 until CHUNK) out[i] = mix[i].coerceIn(-32768, 32767).toShort()
+                // blockiert, bis Platz im Puffer ist: hält den Takt (~12 ms je Block)
+                if (track.write(out, 0, CHUNK) < 0) break
+            }
+        } finally {
+            runCatching { track.pause(); track.flush(); track.release() }
+        }
+    }, "game-sound").apply { isDaemon = true; start() } }
 
     fun play(e: GameEvent) {
-        val t = tracks[e] ?: return
-        runCatching {
-            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
-            t.reloadStaticData()
-            t.play()
-        }
+        val s = pcm[e] ?: return
+        if (s.isNotEmpty() && queue.size < MAX_VOICES) queue.add(s)
     }
 
-    fun release() = tracks.values.forEach { runCatching { it.release() } }
+    fun release() { running = false }
+
+    private companion object {
+        const val CHUNK = 256
+        const val MAX_VOICES = 4
+    }
 }

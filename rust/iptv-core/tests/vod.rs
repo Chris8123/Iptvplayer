@@ -122,17 +122,21 @@ fn vod_import_lists_and_search() {
     assert_eq!(all.len(), 2);
     assert!(all.iter().any(|i| i.url.as_deref().unwrap().ends_with("/102.mp4")), "Pfad in der Endung verworfen");
     // Suche: Umlaute, Groß/klein, Satzzeichen egal; SQL-Platzhalter wirkungslos.
-    assert_eq!(store.vod_search(VodKind::Movie, "aerzte".into(), vec![], 50).unwrap().len(), 1);
-    assert_eq!(store.vod_search(VodKind::Movie, "DER PATE".into(), vec![], 50).unwrap().len(), 1);
-    assert!(store.vod_search(VodKind::Movie, "%".into(), vec![], 50).unwrap().is_empty());
+    assert_eq!(store.vod_search(VodKind::Movie, "aerzte".into(), None, vec![], 50).unwrap().len(), 1);
+    assert_eq!(store.vod_search(VodKind::Movie, "DER PATE".into(), None, vec![], 50).unwrap().len(), 1);
+    assert!(store.vod_search(VodKind::Movie, "%".into(), None, vec![], 50).unwrap().is_empty());
+    // Nur in der gewählten Kategorie suchen (Chris' Wunsch 0.9.6).
+    let pate = |cat: &str| store.vod_search(VodKind::Movie, "pate".into(), Some(cat.into()), vec![], 50).unwrap();
+    assert_eq!(pate("DE | Action").len(), 1);
+    assert!(pate("DE | Komödie").is_empty() && pate("gibt es nicht").is_empty());
     // Zahl als Titel + beide Datumsschlüssel (XUI): Eintrag bleibt erhalten.
-    let n = store.vod_search(VodKind::Movie, "1917".into(), vec![], 50).unwrap();
+    let n = store.vod_search(VodKind::Movie, "1917".into(), None, vec![], 50).unwrap();
     assert_eq!((n.len(), n[0].year), (1, Some(2019)));
     // Riesige Eingabe: wird gekürzt statt alle Titel mit 1 MB zu vergleichen.
     let t = std::time::Instant::now();
-    assert!(store.vod_search(VodKind::Movie, "x".repeat(1_000_000), vec![], 50).unwrap().is_empty());
+    assert!(store.vod_search(VodKind::Movie, "x".repeat(1_000_000), None, vec![], 50).unwrap().is_empty());
     assert!(t.elapsed() < std::time::Duration::from_secs(2));
-    assert!(store.vod_search(VodKind::Movie, "' OR 1=1 --".into(), vec![], 50).unwrap().is_empty());
+    assert!(store.vod_search(VodKind::Movie, "' OR 1=1 --".into(), None, vec![], 50).unwrap().is_empty());
     let series = store.vod_items(VodKind::Series, None, vec![], VodSort::Name, 0, 10).unwrap();
     assert_eq!((series[0].plot.as_deref(), series[0].year, series[0].url.as_deref()), (Some("Zeitreise in Winden"), Some(2017), None));
     assert_eq!(store.vod_summary().unwrap().unwrap().movies, 4);
@@ -284,10 +288,10 @@ fn vod_perf() {
     let s = store.import_vod_with(&format!("http://127.0.0.1:{port}{URL}"), &FetchLimits::default()).unwrap();
     eprintln!("{} MB, {} Filme in {:?}", BODY.get().unwrap().len() / 1_000_000, s.movies, t.elapsed());
     let t = std::time::Instant::now();
-    let r = store.vod_search(VodKind::Movie, "nummer 12345".into(), vec![], 100).unwrap();
+    let r = store.vod_search(VodKind::Movie, "nummer 12345".into(), None, vec![], 100).unwrap();
     eprintln!("Suche: {} Treffer in {:?}", r.len(), t.elapsed());
     let t = std::time::Instant::now();
-    let r = store.vod_search(VodKind::Movie, "gibtsnicht".into(), vec![], 100).unwrap();
+    let r = store.vod_search(VodKind::Movie, "gibtsnicht".into(), None, vec![], 100).unwrap();
     eprintln!("Suche ohne Treffer: {} in {:?}", r.len(), t.elapsed());
     let t = std::time::Instant::now();
     let c = store.vod_categories(VodKind::Movie).unwrap();

@@ -15,6 +15,7 @@ import de.iptvplayer.core.VodKind
 import de.iptvplayer.core.VodResume
 import de.iptvplayer.core.VodSort
 import de.iptvplayer.core.VodSummary
+import de.iptvplayer.core.searchMatches
 import de.iptvplayer.core.vodMovieDetails
 import de.iptvplayer.core.vodSeriesDetails
 import kotlinx.coroutines.Dispatchers
@@ -145,7 +146,7 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         loadItems(kind)
     }
 
-    /** Suche in der aktuellen Art (leer = zurück zur Kategorie). */
+    /** Suche in der aktuellen Kategorie (leer = zurück zur ganzen Kategorie). */
     fun search(kind: VodKind, query: String) {
         update(kind) { it.copy(query = query, loadingItems = true) }
         loadItems(kind, debounce = true)
@@ -159,10 +160,13 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
             val hidden = st.hidden.toList()
             val (items, resume) = withContext(Dispatchers.IO) {
                 runCatching {
+                    // Suche nur in der gewählten Kategorie (Weiterschauen/Merkliste: in dieser Liste).
+                    val q = st.query
                     when {
-                        st.query.isNotBlank() -> store.vodSearch(kind, st.query, hidden, 300u) to emptyList()
-                        st.selected == VOD_CONTINUE -> emptyList<VodItem>() to store.vodContinue(100u).filter { it.item.kind == kind }
-                        st.selected == VOD_FAVORITES -> store.vodFavorites(kind) to emptyList()
+                        st.selected == VOD_CONTINUE -> emptyList<VodItem>() to
+                            store.vodContinue(100u).filter { it.item.kind == kind && searchMatches(q, it.item.name) }
+                        st.selected == VOD_FAVORITES -> store.vodFavorites(kind).filter { searchMatches(q, it.name) } to emptyList()
+                        q.isNotBlank() -> store.vodSearch(kind, q, st.selected.takeIf { it != VOD_ALL }, hidden, 300u) to emptyList()
                         st.selected == VOD_ALL -> store.vodItems(kind, null, hidden, st.sort, 0u, PAGE) to emptyList()
                         else -> store.vodItems(kind, st.selected, emptyList(), st.sort, 0u, PAGE) to emptyList()
                     }
