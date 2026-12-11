@@ -138,6 +138,8 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playerUi by player.ui.collectAsStateWithLifecycle()
     val resume by vm.resume.collectAsStateWithLifecycle()
+    // Filme/Serien erst nach Senderliste und EPG im Hintergrund prüfen (nicht alles gleichzeitig).
+    LaunchedEffect(Unit) { vm.startupRefreshDone.await(); vodVm.checkOnStart() }
     LaunchedEffect(resume, state) {
         val s = state
         val last = resume

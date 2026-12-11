@@ -49,7 +49,9 @@ fun groupKey(name: String?) = name ?: ""
 /** Sender einer Gruppe werden seitenweise aus der Datenbank geholt; das ist die Obergrenze pro Gruppe. */
 private const val MAX_CHANNELS_PER_GROUP = 20_000u
 /** Programmführer automatisch neu laden, wenn älter. */
-private const val EPG_MAX_AGE_HOURS = 12
+private const val EPG_MAX_AGE_HOURS = 24
+/** Senderliste beim Start im Hintergrund neu laden, wenn der letzte Import älter ist. */
+private const val LIVE_MAX_AGE_HOURS = 24
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val iptv = app as IptvApp
@@ -75,6 +77,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playingUrl.value = url
         phoneShowsChannels.value = true
     }
+
+    /** Erfüllt, sobald die Start-Aktualisierung (Senderliste, EPG) fertig ist; danach Filme/Serien. */
+    val startupRefreshDone = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /** Beim Start fortzusetzender Sender (Einstellung „Beim Start letzten Sender“). */
     private val _resume = MutableStateFlow<LastPlayed?>(null)
@@ -106,15 +111,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     // Gespeicherte Liste sofort anzeigen, kein Download beim Start.
                     saved != null && summary != null -> {
-                        showReady(saved, summary)
+                        showReady(saved, summary, checkEpg = false)
+                        // Beim Start nacheinander im Hintergrund: Senderliste, dann EPG (je nur, wenn älter als 24 h).
+                        viewModelScope.launch {
+                            if (ageHours(summary.importedAtUnix) >= LIVE_MAX_AGE_HOURS) refreshLiveInBackground(saved)
+                            refreshEpgIfStaleAndWait(saved)
+                            startupRefreshDone.complete(Unit)
+                        }
                         _resume.value = withContext(Dispatchers.IO) {
                             if (iptv.playlistStore.playerSettings().resumeLastChannel) iptv.playlistStore.lastPlayed() else null
                         }
                     }
-                    saved != null -> load(saved)
-                    else -> _state.value = UiState.Setup()
+                    saved != null -> { load(saved); startupRefreshDone.complete(Unit) }
+                    else -> { _state.value = UiState.Setup(); startupRefreshDone.complete(Unit) }
                 }
             } catch (e: CoreException) {
+                startupRefreshDone.complete(Unit)
                 _state.value = UiState.Setup(error = e.message)
             }
         }
@@ -154,7 +166,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun showReady(url: String, summary: ImportSummary) {
+    /**
+     * Senderliste im Hintergrund neu laden: Die Übersicht bleibt bedienbar (der Rust-Kern
+     * importiert in eine Zwischen-Datenbank), danach werden Gruppen und die gewählte Gruppe
+     * still ersetzt. Fehler (z. B. offline) lassen den alten Stand stehen.
+     */
+    private suspend fun refreshLiveInBackground(url: String) {
+        val summary = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.importPlaylist(url) }.getOrNull() }
+        if (summary == null || _state.value !is UiState.Ready) return
+        showReady(url, summary, keepChannels = true, checkEpg = false)
+        when (val key = selectedGroupKey.value) {
+            null -> Unit
+            FAVORITES_KEY -> selectGroup(null, favorites = true)
+            RECENT_KEY -> selectGroup(null, recent = true)
+            else -> selectGroup(key.ifEmpty { null })
+        }
+    }
+
+
+    private fun ageHours(unix: ULong): Long = (System.currentTimeMillis() / 1000 - unix.toLong()) / 3600
+
+    private suspend fun showReady(url: String, summary: ImportSummary, keepChannels: Boolean = false, checkEpg: Boolean = true) {
         val (groups, hidden) = withContext(Dispatchers.IO) {
             iptv.playlistStore.groups() to iptv.groupVisibility.hiddenGroups().toSet()
         }
@@ -166,9 +198,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (summary.vodEntries > 0u) add("${summary.vodEntries} Filme/Serien übersprungen – sie kommen mit dem VOD-Bereich.")
             if (summary.skippedEntries > 0u) add("${summary.skippedEntries} Einträge übersprungen (Trenner wie „#####“ oder ungültig).")
         }
-        _channels.value = emptyList()
+        if (!keepChannels) _channels.value = emptyList()
         _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites, recent)
-        refreshEpgIfStale(url)
+        if (checkEpg) refreshEpgIfStale(url)
     }
 
     // --- Programmführer (EPG) ---
@@ -184,11 +216,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var epgJob: Job? = null
 
     private fun refreshEpgIfStale(url: String) {
-        viewModelScope.launch {
-            val s = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSummary() }.getOrNull() }
-            _epg.update { it.copy(summary = s) }
-            val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
-            if (s == null || ageH == null || ageH >= EPG_MAX_AGE_HOURS) loadEpg(url)
+        viewModelScope.launch { refreshEpgIfStaleAndWait(url) }
+    }
+
+    private suspend fun refreshEpgIfStaleAndWait(url: String) {
+        val s = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSummary() }.getOrNull() }
+        _epg.update { it.copy(summary = s) }
+        if (s == null || ageHours(s.importedAtUnix) >= EPG_MAX_AGE_HOURS) {
+            loadEpg(url)
+            epgJob?.join()
         }
     }
 
