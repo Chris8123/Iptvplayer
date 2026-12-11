@@ -563,7 +563,9 @@ impl PlaylistStore {
             Some(cat) => {
                 let mut st = db
                     .prepare_cached(&format!(
-                        "SELECT {ITEM_COLUMNS} FROM vitem i JOIN vcat c ON c.id = i.cat
+                        // CROSS JOIN: erst die Kategorie, dann ihre Titel über `vitem_cat`
+                        // (sonst werden alle Titel durchsucht, ~50× langsamer).
+                        "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
                          WHERE i.kind = ?1 AND c.name = ?2 ORDER BY {order} LIMIT ?3 OFFSET ?4"
                     ))
                     .map_err(db_err)?;

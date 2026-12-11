@@ -203,7 +203,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 else InfoBar(ui, engine, isTv, vm, nowNext, full = ui.overlay == Overlay.INFO_FULL, Modifier.align(Alignment.BottomCenter))
             Overlay.LIST -> ChannelListOverlay(ui, vm, nowNext, Modifier.align(Alignment.CenterStart))
             Overlay.GUIDE -> GuideScreen(
-                title = ui.group?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name ?: "Ohne Gruppe" }.orEmpty(),
+                title = ui.group?.title.orEmpty(),
                 channels = ui.channels,
                 firstNumber = ui.group?.firstNumber,
                 startIndex = ui.index,
@@ -481,7 +481,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                     Text("${hhmm(p.start)}–${hhmm(p.stop)}  ${p.title}  · noch ${((p.stop - now) / 60).coerceAtLeast(0)} min",
                         color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text(ui.group?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name?.let { n -> displayName(n).name } ?: "Ohne Gruppe" }.orEmpty(),
+                    Text(ui.group?.let { if (it.special || it.name == null) it.title else displayName(it.name).name }.orEmpty(),
                         color = Color.LightGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -593,7 +593,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("◀", color = Accent, modifier = Modifier.clickable { vm.browseGroup(-1) }.padding(8.dp))
             Text(
-                g?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name ?: "Ohne Gruppe" }.orEmpty(),
+                g?.title.orEmpty(),
                 color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )

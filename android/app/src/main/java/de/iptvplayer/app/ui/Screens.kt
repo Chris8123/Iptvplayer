@@ -87,7 +87,7 @@ import de.iptvplayer.core.Group
 import de.iptvplayer.app.player.LineupGroup
 import de.iptvplayer.app.player.PlayerScreen
 import de.iptvplayer.app.player.PlayerViewModel
-import de.iptvplayer.app.player.RECENT_TITLE
+import de.iptvplayer.app.player.title
 import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.DisplayName
 import de.iptvplayer.core.displayName
@@ -485,13 +485,10 @@ internal fun FocusRow(
     }
 }
 
-private fun LineupGroup.title() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: NO_GROUP
 
 /** Anzeigename über den Rust-Kern (Länderpräfix/Qualität abgetrennt). */
 private fun displayGroup(g: LineupGroup): DisplayName =
-    if (g.favorites) DisplayName("★ Favoriten", null, emptyList())
-    else if (g.recent) DisplayName(RECENT_TITLE, null, emptyList())
-    else displayName(g.name ?: NO_GROUP)
+    if (g.special) DisplayName(g.title, null, emptyList()) else displayName(g.name ?: NO_GROUP)
 
 @Composable
 internal fun Chip(text: String, color: Color = AppColors.textDim) {
