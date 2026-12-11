@@ -15,6 +15,9 @@ Wiedergabe mit Media3/ExoPlayer.
 
 Sicherheitsberichte aller Phasen: `PENTEST.md`.
 
+> **Hinweis:** Die App ist ein reiner Player. Sie enthält und vermittelt **keine** Sender, Filme oder
+> Playlists. Nutze sie nur mit Playlists und Diensten, für die du die nötigen Rechte hast.
+
 ```
 rust/                      Rust-Kern (Cargo-Workspace)
   iptv-core/               M3U-Parser, Download, Gruppen-Sichtbarkeit, Logo-Cache (UniFFI)
@@ -128,3 +131,26 @@ Einmalig dafür vier **Repository-Secrets** anlegen (*Settings → Secrets and v
 New repository secret*): `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`,
 `SIGNING_KEY_PASSWORD`. Der Keystore selbst gehört **nie** ins Repository (`.gitignore` sperrt
 `*.keystore`, `*.jks`, `*.p12`).
+
+## Datenschutz
+
+- Keine Werbung, kein Tracking, keine Analyse- oder Absturzdienste, kein Konto.
+- Playlist-URL (mit Zugangsdaten) und MQTT-Passwort liegen nur auf dem Gerät, verschlüsselt mit dem Android Keystore;
+  Backups der App-Daten sind abgeschaltet.
+- Netzwerkverbindungen gehen nur an: deinen Playlist-/Xtream-Anbieter, die von ihm gelieferten Logo- und Stream-Adressen,
+  die gewählte EPG-Quelle, optional deinen MQTT-Broker im Heimnetz und für Updates an GitHub (`api.github.com`,
+  Download über GitHub-Server). GitHub sieht dabei wie bei jedem Webzugriff die IP-Adresse.
+
+## Haftungsausschluss
+
+Die Software wird ohne Gewährleistung bereitgestellt (siehe `LICENSE`). Für Inhalte der Playlists, Streams und
+Programmführer sind allein deren Anbieter verantwortlich. Öffentliche EPG-Quellen wie epgshare01 oder open-epg
+werden nur als Adresse vorgeschlagen; ihre Daten stammen von Dritten und sind nur für die private Nutzung gedacht.
+
+## Lizenz
+
+Copyright (c) 2026 Chris8123. **Alle Rechte vorbehalten** – der Code ist einsehbar, aber nicht frei lizenziert
+(Details in `LICENSE`). Die enthaltenen Open-Source-Bibliotheken (Rust-Crates, AndroidX/Media3, Kotlin, OkHttp, JNA u. a.)
+stehen unter ihren eigenen Lizenzen, überwiegend MIT und Apache-2.0, einzelne MPL-2.0, ISC, BSD-3-Clause, Unicode-3.0.
+Die vollständigen Texte liegen in `android/app/src/main/assets/third_party_licenses.txt` und sind in der App unter
+*Einstellungen → App → Open-Source-Lizenzen* abrufbar. Neu erzeugen (Rust-Teil): `cd rust && cargo about generate -m iptv-core/Cargo.toml about.hbs`.

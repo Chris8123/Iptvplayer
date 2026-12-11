@@ -775,6 +775,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             HaSettingsPage(onDone = { page = "" })
             return
         }
+        "licenses" -> {
+            LicensesPage(onDone = { page = "" })
+            return
+        }
     }
     val epg by vm.epg.collectAsStateWithLifecycle()
     val vodImport by vodVm.import.collectAsStateWithLifecycle()
@@ -825,6 +829,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             SettingsSection("App")
             val updater = rememberUpdater()
             SettingsEntry("App-Update", updateSummary(updater)) { onUpdateEntry(updater) }
+            SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
             Spacer(Modifier.height(24.dp))
         }
     }
