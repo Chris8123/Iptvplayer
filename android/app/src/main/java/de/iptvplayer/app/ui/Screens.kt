@@ -812,6 +812,11 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 "Favoriten verwalten",
                 if (state.favoritesCount > 0) "${state.favoritesCount} Favoriten sortieren oder entfernen" else "Noch keine – langes OK auf einem Sender",
             ) { if (state.favoritesCount > 0) page = "favorites" }
+            val resumeLast by vm.resumeLastChannel.collectAsStateWithLifecycle()
+            SettingsEntry(
+                "Beim Start letzten Sender abspielen",
+                if (resumeLast) "An – die App startet mit dem zuletzt gesehenen Sender" else "Aus – die App startet in der Senderliste",
+            ) { vm.toggleResumeLastChannel() }
 
             SettingsSection("Programmführer (EPG)")
             EpgStatus(epg, onReload = { vm.loadEpg() }, vm = vm)

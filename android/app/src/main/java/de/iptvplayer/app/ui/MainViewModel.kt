@@ -77,7 +77,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _resume = MutableStateFlow<LastPlayed?>(null)
     val resume: StateFlow<LastPlayed?> = _resume.asStateFlow()
 
+    /** Einstellung „Beim Start letzten Sender abspielen“ (gespeichert in den Player-Einstellungen). */
+    val resumeLastChannel = MutableStateFlow(false)
+
+    fun toggleResumeLastChannel() {
+        val next = !resumeLastChannel.value
+        resumeLastChannel.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val st = iptv.playlistStore
+                st.setPlayerSettings(st.playerSettings().copy(resumeLastChannel = next))
+            }
+        }
+    }
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            resumeLastChannel.value = runCatching { iptv.playlistStore.playerSettings().resumeLastChannel }.getOrDefault(false)
+        }
         viewModelScope.launch {
             try {
                 val (saved, summary) = withContext(Dispatchers.IO) {

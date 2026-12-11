@@ -14,6 +14,16 @@ pub enum ItemKind {
     Meteor,
 }
 
+/// Ereignisse eines Schritts (für Töne).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GameEvent {
+    Star,
+    Gold,
+    Hit,
+    Over,
+    Start,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct GameItem {
     pub kind: ItemKind,
@@ -32,6 +42,8 @@ pub struct GameView {
     pub lives: u8,
     pub level: u32,
     pub over: bool,
+    /// Was in diesem Schritt passiert ist (meist leer).
+    pub events: Vec<GameEvent>,
 }
 
 const BASKET_W: f32 = 0.16;
@@ -51,11 +63,12 @@ struct State {
     lives: u8,
     over: bool,
     spawn_in: f32,
+    events: Vec<GameEvent>,
 }
 
 impl State {
     fn new(seed: u64) -> Self {
-        Self { rng: seed | 1, basket_x: 0.5, items: Vec::new(), score: 0, lives: START_LIVES, over: false, spawn_in: 0.5 }
+        Self { rng: seed | 1, basket_x: 0.5, items: Vec::new(), score: 0, lives: START_LIVES, over: false, spawn_in: 0.5, events: vec![GameEvent::Start] }
     }
 
     /// xorshift64*: reicht für ein Spiel, kein Kryptozweck.
@@ -102,15 +115,19 @@ impl State {
 
         let speed = self.fall_speed();
         let (bx, mut score, mut lives) = (self.basket_x, self.score, self.lives);
+        let events = &mut self.events;
         self.items.retain_mut(|it| {
             let mult = if it.kind == ItemKind::Meteor { 1.25 } else { 1.0 };
             it.y += speed * mult * dt;
             let caught = (it.y - BASKET_Y).abs() < ITEM_R * 1.5 && (it.x - bx).abs() < half + ITEM_R * 0.5;
             if caught {
-                match it.kind {
-                    ItemKind::Star => score = score.saturating_add(1),
-                    ItemKind::Gold => score = score.saturating_add(5),
-                    ItemKind::Meteor => lives = lives.saturating_sub(1),
+                let ev = match it.kind {
+                    ItemKind::Star => { score = score.saturating_add(1); GameEvent::Star }
+                    ItemKind::Gold => { score = score.saturating_add(5); GameEvent::Gold }
+                    ItemKind::Meteor => { lives = lives.saturating_sub(1); GameEvent::Hit }
+                };
+                if events.len() < 8 {
+                    events.push(ev);
                 }
                 return false;
             }
@@ -120,10 +137,12 @@ impl State {
         self.lives = lives;
         if self.lives == 0 {
             self.over = true;
+            self.events.push(GameEvent::Over);
         }
     }
 
-    fn view(&self) -> GameView {
+    /// Liefert den Zustand und leert die Ereignisliste.
+    fn view(&mut self) -> GameView {
         GameView {
             basket_x: self.basket_x,
             basket_w: BASKET_W,
@@ -133,6 +152,7 @@ impl State {
             lives: self.lives,
             level: self.level() + 1,
             over: self.over,
+            events: std::mem::take(&mut self.events),
         }
     }
 }
@@ -165,6 +185,37 @@ impl StarGame {
     }
 }
 
+pub const SOUND_RATE: u32 = 22_050;
+
+/// Kurzer, selbst erzeugter Ton (16-bit PCM mono, 22,05 kHz) für ein Ereignis.
+/// Keine fremden Sounddateien: Sinus-/Rechtecktöne mit Hüllkurve.
+#[uniffi::export]
+pub fn game_sound(event: GameEvent) -> Vec<i16> {
+    // (Startfrequenz Hz, Endfrequenz Hz, Dauer ms, Rechteck statt Sinus)
+    let parts: &[(f32, f32, u32, bool)] = match event {
+        GameEvent::Star => &[(880.0, 1320.0, 70, false)],
+        GameEvent::Gold => &[(988.0, 988.0, 60, false), (1319.0, 1319.0, 60, false), (1760.0, 1760.0, 110, false)],
+        GameEvent::Hit => &[(220.0, 70.0, 220, true)],
+        GameEvent::Over => &[(523.0, 523.0, 150, true), (392.0, 392.0, 150, true), (262.0, 196.0, 380, true)],
+        GameEvent::Start => &[(523.0, 523.0, 80, false), (659.0, 659.0, 80, false), (784.0, 784.0, 120, false)],
+    };
+    let mut out = Vec::new();
+    for &(f0, f1, ms, square) in parts {
+        let n = (SOUND_RATE * ms / 1000) as usize;
+        let mut phase = 0f32;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            let f = f0 + (f1 - f0) * t;
+            phase += 2.0 * std::f32::consts::PI * f / SOUND_RATE as f32;
+            let wave = if square { if phase.sin() >= 0.0 { 0.6 } else { -0.6 } } else { phase.sin() };
+            // 5 ms Ein-/Ausblenden gegen Knacken
+            let fade = (i.min(n - 1 - i) as f32 / (SOUND_RATE as f32 * 0.005)).min(1.0);
+            out.push((wave * fade * 0.35 * i16::MAX as f32) as i16);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +231,35 @@ mod tests {
         assert!((v.basket_x - BASKET_W / 2.0).abs() < 1e-6, "{}", v.basket_x);
         let v = (0..200).fold(v, |_, _| g.step(100, i8::MAX));
         assert!((v.basket_x - (1.0 - BASKET_W / 2.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn sounds_are_short_and_not_clipping() {
+        for e in [GameEvent::Star, GameEvent::Gold, GameEvent::Hit, GameEvent::Over, GameEvent::Start] {
+            let s = game_sound(e);
+            assert!(!s.is_empty() && s.len() < SOUND_RATE as usize, "{e:?}: max 1 s");
+            assert!(s.iter().all(|v| v.unsigned_abs() < (i16::MAX / 2) as u16), "{e:?}: leise genug");
+            assert!(s[0].unsigned_abs() < 500 && s[s.len() - 1].unsigned_abs() < 500, "{e:?}: kein Knacken");
+        }
+    }
+
+    #[test]
+    fn events_are_reported_once() {
+        let g = StarGame::new(7);
+        assert_eq!(g.step(0, 0).events, vec![GameEvent::Start]);
+        assert!(g.step(0, 0).events.is_empty());
+        let mut all = Vec::new();
+        for _ in 0..200_000 {
+            let v = g.step(16, 0);
+            assert!(v.events.len() <= 9);
+            all.extend(v.events);
+            if v.over {
+                break;
+            }
+        }
+        assert_eq!(all.iter().filter(|e| **e == GameEvent::Hit).count(), START_LIVES as usize);
+        assert_eq!(all.last(), Some(&GameEvent::Over));
+        assert_eq!(g.restart().events, vec![GameEvent::Start]);
     }
 
     #[test]
