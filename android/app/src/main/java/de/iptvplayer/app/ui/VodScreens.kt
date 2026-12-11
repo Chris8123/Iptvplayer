@@ -174,7 +174,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
                 }
                 val title = when {
                     editCats -> "Kategorien auswählen"
-                    searching && !wide -> "Suche in $noun"
+                    searching -> "Suche in $noun · " + categoryTitle(st.selected)
                     !wide && phoneShowsItems -> categoryTitle(st.selected)
                     else -> null
                 }
@@ -320,7 +320,7 @@ private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, 
     when {
         st.loadingItems && st.items.isEmpty() && st.resume.isEmpty() ->
             Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        st.query.isBlank() && st.selected == VOD_CONTINUE -> ResumeList(st.resume, vm, player, onDetail, modifier)
+        st.selected == VOD_CONTINUE && (st.query.isBlank() || st.resume.isNotEmpty()) -> ResumeList(st.resume, vm, player, onDetail, modifier)
         st.items.isEmpty() -> Box(modifier, contentAlignment = Alignment.Center) {
             Text(
                 when {
@@ -335,8 +335,8 @@ private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, 
             GridCells.Adaptive(posterMin), modifier,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Suche: Kategorie anzeigen, in der der Titel gefunden wurde.
-            val searching = st.query.isNotBlank()
+            // Suche über mehrere Kategorien: anzeigen, in welcher der Titel gefunden wurde.
+            val searching = st.query.isNotBlank() && (st.selected == VOD_ALL || st.selected == VOD_FAVORITES)
             items(st.items, key = { "${it.kind}|${it.id}" }) { item ->
                 PosterCard(item, onClick = { onDetail(item) }, category = if (searching) item.category else null)
             }

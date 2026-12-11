@@ -273,6 +273,14 @@ pub fn search_key(raw: &str) -> String {
     key
 }
 
+/// Passt `text` zur Suche `query`? Gleiche Regeln wie die Datenbanksuche
+/// (Groß/klein, Umlaute, Satzzeichen egal). Leere Suche passt immer.
+#[uniffi::export]
+pub fn search_matches(query: String, text: String) -> bool {
+    let q = search_key(&query);
+    q.is_empty() || search_key(&text).contains(&q)
+}
+
 /// Schlüssel, unter dem der Programmführer eines Senders gespeichert wird:
 /// die `tvg-id` oder, wenn keine da ist, `~` + Namensschlüssel.
 pub fn epg_key(tvg_id: Option<String>, name: &str) -> Option<String> {
@@ -288,6 +296,13 @@ pub fn epg_key(tvg_id: Option<String>, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_like_the_database() {
+        assert!(search_matches("ÄRZTE".into(), "Die Ärzte – Live".into()));
+        assert!(search_matches("".into(), "x".into()));
+        assert!(!search_matches("pate".into(), "Dark".into()));
+    }
 
     #[test]
     fn epg_name_keys() {
