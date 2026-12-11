@@ -623,17 +623,37 @@ impl PlaylistStore {
         self.set_setting(key, sort.code())
     }
 
-    /// Suche im Titel (Groß-/Kleinschreibung, Umlaute und Satzzeichen egal),
-    /// ohne ausgeblendete Kategorien. Höchstens `limit` (≤ 500) Treffer.
-    pub fn vod_search(&self, kind: VodKind, query: String, hidden: Vec<String>, limit: u32) -> Result<Vec<VodItem>, CoreError> {
+    /// Suche im Titel (Groß-/Kleinschreibung, Umlaute und Satzzeichen egal). Mit `category`
+    /// nur in dieser Kategorie, sonst in allen außer den ausgeblendeten. Höchstens `limit` (≤ 500) Treffer.
+    pub fn vod_search(
+        &self,
+        kind: VodKind,
+        query: String,
+        category: Option<String>,
+        hidden: Vec<String>,
+        limit: u32,
+    ) -> Result<Vec<VodItem>, CoreError> {
         // Lange Eingaben kürzen: Jeder Treffer-Vergleich läuft über alle Titel (Pentest F-50).
         let key: String = search_key(&query).chars().take(MAX_QUERY_CHARS).collect();
         if key.is_empty() {
             return Ok(Vec::new());
         }
-        let hidden: std::collections::HashSet<String> = hidden.into_iter().collect();
+        let limit = limit.min(500) as usize;
         let db = self.lock_vod();
         // `key` besteht nur aus Buchstaben/Ziffern: keine LIKE-Platzhalter möglich.
+        if let Some(cat) = category {
+            // CROSS JOIN wie in vod_items: nur die Titel dieser Kategorie prüfen.
+            let mut st = db
+                .prepare_cached(&format!(
+                    "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
+                     WHERE i.kind = ?1 AND c.name = ?3 AND i.search LIKE '%' || ?2 || '%'
+                     ORDER BY (i.search LIKE ?2 || '%') DESC, i.id LIMIT ?4"
+                ))
+                .map_err(db_err)?;
+            let rows = st.query_map(params![kind.code(), key, cat, limit as i64], row_to_item).map_err(db_err)?;
+            return rows.map(|r| r.map(fix_item)).collect::<Result<_, _>>().map_err(db_err);
+        }
+        let hidden: std::collections::HashSet<String> = hidden.into_iter().collect();
         let mut st = db
             .prepare_cached(&format!(
                 "SELECT {ITEM_COLUMNS} FROM vitem i LEFT JOIN vcat c ON c.id = i.cat
@@ -648,7 +668,7 @@ impl PlaylistStore {
                 continue;
             }
             out.push(fix_item(it));
-            if out.len() >= limit.min(500) as usize {
+            if out.len() >= limit {
                 break;
             }
         }

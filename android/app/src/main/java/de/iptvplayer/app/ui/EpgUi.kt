@@ -201,14 +201,14 @@ fun GuideScreen(
     }
 
     val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-    // Fernseher schneiden oft die Ränder ab (Overscan): Sicherheitsabstand nur auf TV.
-    BoxWithConstraints(
-        modifier.fillMaxSize().background(AppColors.background)
-            .then(if (isTv) Modifier.padding(horizontal = 40.dp, vertical = 20.dp) else Modifier),
-    ) {
+    // Ganzer Bildschirm (Chris' Wunsch 0.9.6): kein Overscan-Rand mehr, Fire TV/Android TV
+    // gleichen den Bildbereich selbst ab.
+    BoxWithConstraints(modifier.fillMaxSize().background(AppColors.background)) {
         val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
-        val slotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
-        val visibleSlots = ((maxWidth - nameCol) / slotW).toInt().coerceAtLeast(2)
+        val minSlotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
+        val visibleSlots = ((maxWidth - nameCol) / minSlotW).toInt().coerceAtLeast(2)
+        // Halbstunden-Spalten auf die volle Breite strecken: kein leerer Streifen rechts.
+        val slotW: Dp = ((maxWidth - nameCol) / visibleSlots).coerceAtLeast(minSlotW / 2)
         val span = visibleSlots * SLOT_SECS
 
         fun ensureVisible(t: Long) {
@@ -284,10 +284,12 @@ fun GuideScreen(
                     }
                 }
             }
-            // Nur ganze Zeilen anzeigen: keine halb abgeschnittene Zeile über den Details.
+            // Nur ganze Zeilen anzeigen; der Rest der Höhe geht an die Details (keine Lücke).
             val rowH = guideRowHeight(isTv)
+            val detailsMin = if (isTv) 150.dp else 116.dp
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val fullRows = (maxHeight / rowH).toInt().coerceAtLeast(1)
+            val fullRows = ((maxHeight - detailsMin) / rowH).toInt().coerceAtLeast(1)
+            Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.height(rowH * fullRows), state = listState) {
                 itemsIndexed(channels) { i, c ->
                     val id = c.tvgId?.lowercase()
@@ -307,12 +309,11 @@ fun GuideScreen(
                     )
                 }
             }
-            }
             // Details der gewählten Sendung.
             val sel = programmesOf(selRow).firstOrNull { selTime >= it.start && selTime < it.stop }
-            // Feste Höhe: Die Liste darüber springt nicht, der Text bleibt innerhalb der Fläche.
+            // Restliche Höhe (≥ detailsMin): Die Liste darüber springt nicht, der Text bleibt in der Fläche.
             Column(
-                Modifier.fillMaxWidth().height(if (isTv) 150.dp else 116.dp).clipToBounds()
+                Modifier.fillMaxWidth().weight(1f).clipToBounds()
                     .background(AppColors.surface).border(1.dp, GuideColors.rowSelected)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
@@ -333,6 +334,8 @@ fun GuideScreen(
                 sel?.description?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = GuideColors.description, maxLines = if (isTv) 3 else 2, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            }
             }
         }
     }
