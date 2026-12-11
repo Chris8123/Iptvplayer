@@ -320,6 +320,11 @@ impl PlaylistStore {
         self.import_with(&url, &FetchLimits::default())
     }
 
+    /// Wie `import_playlist`, aber aus einer lokalen M3U-Datei (Deskriptor wird übernommen).
+    pub fn import_playlist_fd(&self, fd: i32) -> Result<ImportSummary, CoreError> {
+        self.import_fd(fd)
+    }
+
     /// Zusammenfassung des letzten erfolgreichen Imports (`None` = noch keiner).
     pub fn summary(&self) -> Result<Option<ImportSummary>, CoreError> {
         let db = self.lock();
@@ -1305,39 +1310,70 @@ impl PlaylistStore {
 
         // 2. M3U streamend lesen, Filme/Serien überspringen.
         let (reader, final_url) = net::open(&agent, url, limits)?;
-        let mut w = Writer { tx: &tx, groups: HashMap::new(), live: 0, vod: 0, error: None, mask: account.as_ref(), separators: 0 };
-        let parse_limits = m3u::Limits { max_channels: MAX_M3U_ENTRIES, ..m3u::Limits::default() };
-        // Der Platzhalter für Zugangsdaten darf nur von uns stammen: Steht er schon
-        // in der Playlist, würde die Wiedergabe sonst Benutzername/Passwort an
-        // einen beliebigen Server schicken (Pentest F-18).
-        let mut planted = 0u32;
-        let pl = m3u::parse_stream(std::io::BufReader::with_capacity(64 * 1024, reader), &parse_limits, |c| {
-            if c.url.contains(xtream::CRED_PLACEHOLDER) {
-                planted = planted.saturating_add(1);
-                true
-            } else {
-                w.add(c)
-            }
-        });
-        if let Some(e) = w.error.take() {
-            return Err(db_err(e));
-        }
-        let pl = pl.map_err(|e| match e {
-            m3u::StreamError::Parse(p) => p.into(),
-            m3u::StreamError::Io(io) => net::io_error(io, &final_url, limits),
-        })?;
-        let summary = ImportSummary {
-            live_channels: w.live as u32,
-            groups: w.groups.len() as u32,
-            vod_entries: w.vod,
-            skipped_entries: pl.skipped_entries.saturating_add(planted).saturating_add(w.separators),
-            truncated: pl.truncated,
-            via_xtream_api: false,
-            imported_at_unix: now(),
-            epg_urls: pl.epg_urls,
-        };
+        let summary = import_m3u(&tx, reader, account.as_ref(), |io| net::io_error(io, &final_url, limits))?;
         finish(tx, summary)
     }
+
+    /// M3U aus einer lokalen Datei (Speicher/USB). `fd` ist ein geöffneter, lesbarer
+    /// Dateideskriptor, den der Rust-Kern übernimmt und schließt (Kotlin: `detachFd()`).
+    pub(crate) fn import_fd(&self, fd: i32) -> Result<ImportSummary, CoreError> {
+        use std::os::fd::FromRawFd;
+        if fd < 0 {
+            return Err(CoreError::NotAPlaylist);
+        }
+        // SAFETY: Kotlin übergibt mit detachFd() das alleinige Eigentum an einem gültigen
+        // Deskriptor; er wird hier genau einmal übernommen und beim Drop geschlossen.
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        let stage = Stage::open(&self.path)?;
+        let mut db = stage.conn()?;
+        let tx = db.transaction().map_err(db_err)?;
+        // Gleiche Obergrenze wie beim Download: größere Dateien werden abgeschnitten.
+        let limit = FetchLimits::default().max_bytes;
+        let summary = import_m3u(&tx, std::io::Read::take(file, limit), None, |io| CoreError::Network {
+            message: format!("Datei konnte nicht gelesen werden: {io}"),
+        })?;
+        finish(tx, summary)
+    }
+}
+
+/// Liest eine M3U streamend in die Zwischen-Datenbank (Filme/Serien werden übersprungen).
+fn import_m3u(
+    tx: &Transaction,
+    reader: impl std::io::Read,
+    mask: Option<&Account>,
+    io_err: impl Fn(std::io::Error) -> CoreError,
+) -> Result<ImportSummary, CoreError> {
+    let mut w = Writer { tx, groups: HashMap::new(), live: 0, vod: 0, error: None, mask, separators: 0 };
+    let parse_limits = m3u::Limits { max_channels: MAX_M3U_ENTRIES, ..m3u::Limits::default() };
+    // Der Platzhalter für Zugangsdaten darf nur von uns stammen: Steht er schon
+    // in der Playlist, würde die Wiedergabe sonst Benutzername/Passwort an
+    // einen beliebigen Server schicken (Pentest F-18).
+    let mut planted = 0u32;
+    let pl = m3u::parse_stream(std::io::BufReader::with_capacity(64 * 1024, reader), &parse_limits, |c| {
+        if c.url.contains(xtream::CRED_PLACEHOLDER) {
+            planted = planted.saturating_add(1);
+            true
+        } else {
+            w.add(c)
+        }
+    });
+    if let Some(e) = w.error.take() {
+        return Err(db_err(e));
+    }
+    let pl = pl.map_err(|e| match e {
+        m3u::StreamError::Parse(p) => p.into(),
+        m3u::StreamError::Io(io) => io_err(io),
+    })?;
+    Ok(ImportSummary {
+        live_channels: w.live as u32,
+        groups: w.groups.len() as u32,
+        vod_entries: w.vod,
+        skipped_entries: pl.skipped_entries.saturating_add(planted).saturating_add(w.separators),
+        truncated: pl.truncated,
+        via_xtream_api: false,
+        imported_at_unix: now(),
+        epg_urls: pl.epg_urls,
+    })
 }
 
 /// Gruppen-IDs in Panel-Reihenfolge bringen (IDs bestimmen die Sortierung).

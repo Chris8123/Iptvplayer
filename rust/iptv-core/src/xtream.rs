@@ -103,6 +103,62 @@ impl Account {
     }
 }
 
+/// Xtream-Codes-Zugang als drei getrennte Felder (Eingabe in der App).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct XtreamLogin {
+    /// Server, z. B. `http://panel.example:8080` (ohne Schema wird `http://` angenommen).
+    pub server: String,
+    pub username: String,
+    pub password: String,
+}
+
+/// Höchstlänge für Benutzername und Passwort.
+const MAX_LOGIN_LEN: usize = 256;
+
+/// Baut aus Server, Benutzer und Passwort die `get.php`-URL, die der Import und die
+/// Wiedergabe verwenden. Prüft Schema (nur http/https), Host und Länge; Benutzer und
+/// Passwort werden kodiert (kein Einschleusen weiterer Parameter).
+#[uniffi::export]
+pub fn xtream_playlist_url(login: XtreamLogin) -> Result<String, CoreError> {
+    let user = login.username.trim();
+    let pass = login.password.trim();
+    let bad = |v: &str| v.is_empty() || v.chars().count() > MAX_LOGIN_LEN || v.chars().any(char::is_control);
+    if bad(user) || bad(pass) {
+        return Err(CoreError::InvalidUrl);
+    }
+    let raw = login.server.trim();
+    let with_scheme = if raw.contains("://") { raw.to_string() } else { format!("http://{raw}") };
+    let server = Url::parse(&with_scheme).map_err(|_| CoreError::InvalidUrl)?;
+    if !matches!(server.scheme(), "http" | "https")
+        || server.host_str().is_none()
+        || !server.username().is_empty()
+        || server.password().is_some()
+        || server.query().is_some()
+        || server.fragment().is_some()
+    {
+        return Err(CoreError::InvalidUrl);
+    }
+    // Eingefügte komplette Adressen (…/get.php, …/player_api.php) auf den Panel-Pfad kürzen.
+    let path = server.path().trim_end_matches('/');
+    let path = path.strip_suffix("/get.php").or_else(|| path.strip_suffix("/player_api.php")).unwrap_or(path);
+    let mut url = server.clone();
+    url.set_path(&format!("{path}/get.php"));
+    url.query_pairs_mut()
+        .append_pair("username", user)
+        .append_pair("password", pass)
+        .append_pair("type", "m3u_plus")
+        .append_pair("output", "ts");
+    let url: String = url.into();
+    crate::net::parse_playlist_url(&url)?;
+    Ok(url)
+}
+
+/// Zerlegt eine gespeicherte `get.php`-URL wieder in die drei Felder (zum Bearbeiten).
+#[uniffi::export]
+pub fn xtream_login(url: String) -> Option<XtreamLogin> {
+    Account::from_url(&url).map(|a| XtreamLogin { server: a.base, username: a.username, password: a.password })
+}
+
 /// Setzt die Zugangsdaten aus der (verschlüsselt gespeicherten) Playlist-URL
 /// wieder in eine gespeicherte Stream-URL ein. Prüft den Host nicht – für die
 /// Wiedergabe immer `player::prepare_stream` verwenden (nicht mehr an Kotlin exportiert).
@@ -479,6 +535,39 @@ pub fn load_channel_epg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn login(server: &str, user: &str, pass: &str) -> XtreamLogin {
+        XtreamLogin { server: server.into(), username: user.into(), password: pass.into() }
+    }
+
+    #[test]
+    fn xtream_login_round_trip_and_validation() {
+        // Sonderzeichen im Passwort werden kodiert und kommen unverändert zurück.
+        let url = xtream_playlist_url(login(" panel.example:8080/ ", "max", "p&ss=1 x")).unwrap();
+        assert!(url.starts_with("http://panel.example:8080/get.php?username=max&password=p%26ss%3D1+x&"), "{url}");
+        assert_eq!(xtream_login(url.clone()), Some(login("http://panel.example:8080", "max", "p&ss=1 x")));
+        let acc = Account::from_url(&url).unwrap();
+        assert_eq!((acc.username.as_str(), acc.password.as_str(), acc.ext), ("max", "p&ss=1 x", "ts"));
+        // Komplette Adresse eingefügt / Unterpfad / https.
+        let u = xtream_playlist_url(login("https://p.example/iptv/player_api.php", "a", "b")).unwrap();
+        assert!(u.starts_with("https://p.example/iptv/get.php?username=a&password=b"), "{u}");
+        // Ungültig: anderes Schema, leere Felder, Steuerzeichen, Zugangsdaten/Query im Server.
+        for (s, u, p) in [
+            ("ftp://p.example", "a", "b"),
+            ("file:///etc/passwd", "a", "b"),
+            ("p.example", "", "b"),
+            ("p.example", "a", " "),
+            ("p.example", "a\nX-Header: 1", "b"),
+            ("http://user:pw@p.example", "a", "b"),
+            ("http://p.example/?x=1", "a", "b"),
+            ("", "a", "b"),
+        ] {
+            let l = login(s, u, p);
+            assert!(xtream_playlist_url(l).is_err(), "{s} {u} {p}");
+        }
+        assert!(xtream_playlist_url(login("p.example", &"x".repeat(300), "b")).is_err());
+        assert_eq!(xtream_login("https://p.example/list.m3u".into()), None);
+    }
 
     #[test]
     fn stream_id_and_base64_texts() {

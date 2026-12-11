@@ -114,7 +114,7 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
             _import.update { it.copy(loading = true, error = null) }
             try {
                 val s = withContext(Dispatchers.IO) {
-                    val url = iptv.secureStore.loadPlaylistUrl() ?: return@withContext null
+                    val url = iptv.playlistUrl() ?: return@withContext null
                     store.importVod(url)
                 }
                 _import.update { it.copy(loading = false, summary = s ?: it.summary) }
@@ -193,11 +193,11 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     // --- Details, Merkliste, Fortschritt ---
 
     suspend fun movieDetails(id: String): Result<MovieDetails> = withContext(Dispatchers.IO) {
-        runCatching { vodMovieDetails(iptv.secureStore.loadPlaylistUrl().orEmpty(), id) }
+        runCatching { vodMovieDetails(iptv.playlistUrl().orEmpty(), id) }
     }
 
     suspend fun seriesDetails(id: String): Result<SeriesDetails> = withContext(Dispatchers.IO) {
-        runCatching { vodSeriesDetails(iptv.secureStore.loadPlaylistUrl().orEmpty(), id) }
+        runCatching { vodSeriesDetails(iptv.playlistUrl().orEmpty(), id) }
     }
 
     suspend fun isFavorite(item: VodItem): Boolean =
