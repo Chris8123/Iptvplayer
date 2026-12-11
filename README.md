@@ -1,110 +1,63 @@
 # IPTV Player
 
-Eigener IPTV-Client für Android-Handy und Amazon Fire TV (aktuell Version 0.7.1).
-Rust-Kern (M3U, Xtream-API, EPG, VOD, Home Assistant/MQTT) über UniFFI, Oberfläche in Kotlin/Jetpack Compose,
-Wiedergabe mit Media3/ExoPlayer.
-
-| Phase | Inhalt | Stand |
-|---|---|---|
-| 1 | Grundgerüst, M3U, Gruppen ein-/ausblenden, Senderlogos | fertig |
-| 2 | Live-TV-Player, Audiospur, Lip-Sync | fertig |
-| 3 | EPG / TV-Guide | fertig |
-| 4 | Filme und Serien (VOD) | fertig |
-| 5 | Stabilität, Release-Build, Catch-up | fertig |
-| 6 | Home Assistant über MQTT (Anleitung: `docs/HOME-ASSISTANT-ANLEITUNG.md`) | fertig |
-
-Sicherheitsberichte aller Phasen: `PENTEST.md`.
+IPTV-Client für Android-Handy und Amazon Fire TV, bedienbar mit der Fernbedienung.
+Rust-Kern (Playlist, Xtream-API, EPG, VOD, Update, Home Assistant) über UniFFI, Oberfläche in
+Kotlin/Jetpack Compose, Wiedergabe mit Media3/ExoPlayer. Neueste Version: siehe [Releases](../../releases/latest).
 
 > **Hinweis:** Die App ist ein reiner Player. Sie enthält und vermittelt **keine** Sender, Filme oder
 > Playlists. Nutze sie nur mit Playlists und Diensten, für die du die nötigen Rechte hast.
 
-```
-rust/                      Rust-Kern (Cargo-Workspace)
-  iptv-core/               M3U-Parser, Download, Gruppen-Sichtbarkeit, Logo-Cache (UniFFI)
-    tests/net.rs           Netzwerk-Angriffstests (Redirects, gzip-Bombe, TLS, Timeouts)
-    fuzz/                  cargo-fuzz-Ziele (m3u_parse, url_check)
-  uniffi-bindgen/          Generator für die Kotlin-Bindings
-  kotlin-bindings-test/    JVM-Test: Kotlin → Rust über die echten Bindings
-android/                   Android-App (Kotlin, Jetpack Compose, minSdk 25 / Fire OS 6+)
-PENTEST.md                 Sicherheitsbericht (alle Phasen)
-docs/                      Anleitungen
-```
+## Funktionen
 
-## Voraussetzungen
+- **Einrichtung** per M3U-Link oder Xtream-Zugang; Zugangsdaten verschlüsselt (Android Keystore)
+- **Live-TV**: Gruppen ein-/ausblenden, Senderlogos, Favoriten, Kanalnummern, letzter Sender
+- **Player**: Audiospur, Untertitel, **Lip-Sync** pro Sender oder für alle Sender, Bildformat, Sleep-Timer,
+  Puffer-Profile, automatisches Wiederverbinden, adaptive Bitrate (HLS)
+- **EPG / TV-Guide**: Jetzt/Danach, Raster, Catch-up (Archiv) bei unterstützten Anbietern
+- **Filme & Serien** mit Fortsetzen und nächster Folge
+- **Home Assistant** über MQTT: Steuerung, Status-Sensor, Sendungs-Erinnerungen
+  ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
+- **Selbst-Update** über GitHub Releases (siehe unten)
 
-- Android Studio (aktuell) mit SDK 36 und **NDK** (SDK Manager → SDK Tools → NDK)
-- Rust: https://rustup.rs
-- Einmalig:
-  ```sh
-  rustup target add aarch64-linux-android armv7-linux-androideabi
-  cargo install cargo-ndk
-  ```
-- `ANDROID_NDK_HOME` setzen (oder `ndk.dir` wird von cargo-ndk über `ANDROID_HOME` gefunden).
+### Tasten im Player (Fire TV)
 
-## Bauen
-
-```sh
-cd android
-./gradlew assembleDebug        # baut automatisch zuerst den Rust-Kern + Bindings
-```
-Die Gradle-Tasks `cargoNdkBuild` und `generateUniffiBindings` laufen vor jedem Build.
-APK: `android/app/build/outputs/apk/debug/app-debug.apk`
-
-Auf den Fire TV Stick: Entwickleroptionen → ADB-Debugging an, dann
-`adb connect <IP-des-Sticks>` und `adb install -r app-debug.apk`.
-
-## Tests
-
-```sh
-cd rust
-cargo test                          # 83 Unit-, Netzwerk- und Fuzz-Tests
-cargo clippy --all-targets -- -D warnings
-cd kotlin-bindings-test && ./gradlew test   # Kotlin ↔ Rust (Linux; JNA lädt libiptv_core.so)
-cd ../iptv-core/fuzz && cargo +nightly fuzz run m3u_parse -- -max_total_time=300
-```
-
-## Was Phase 1 kann
-
-- M3U-URL eingeben (Warnung bei unverschlüsseltem `http://`), Playlist laden
-- Gruppen und Kanäle anzeigen; Zwei-Spalten-Ansicht auf TV/Tablet, Liste→Detail auf dem Handy
-- **Gruppen ein-/ausblenden** („Gruppen ein-/ausblenden“), dauerhaft gespeichert
-- **Senderlogos** aus `tvg-logo`, geprüft und auf der Platte gecacht (7 Tage, max. 64 MB)
-- Bedienung mit Fire-TV-Fernbedienung (D-Pad-Fokus sichtbar), Leanback-Launcher-Eintrag
-- Playlist-URL (mit Zugangsdaten) verschlüsselt per Android Keystore gespeichert
-
-## Was Phase 2 (Player) kann
-
-Media3/ExoPlayer, Stream-Prüfung im Rust-Kern (`rust/iptv-core/src/player.rs`).
-
-| Taste (Fire TV) | Funktion |
+| Taste | Funktion |
 |---|---|
-| ▲ / ▼, CH+ / CH− | Sender wechseln (innerhalb der Gruppe, umkehrbar im Menü) |
-| ◀ | Senderliste am linken Rand (dort ◀ ▶ = Gruppe wechseln) |
-| ▶, Letzter-Kanal-Taste | zurück zum letzten Sender (auch im Menü) |
-| OK | Info-Leiste (Nummer, Logo, Uhrzeit, HD/FHD, Lip-Sync, Sleep); zweites OK öffnet die Senderliste |
-| ☰ Menü | Audiospur, Untertitel, Lip-Sync (±20 ms, pro Sender gespeichert), Favorit, Bildformat (Einpassen/Zoom/Strecken), Sleep-Timer, Stream-Infos, Hardware/Software-Decoder, Puffer-Profil, Kanalwechsel umkehren, letzter Sender beim Start |
-| 0–9 | Kanalnummer eingeben (durchgehende Nummerierung über sichtbare Gruppen) |
+| ▲ / ▼, CH+ / CH− | Sender wechseln |
+| ◀ | Senderliste (dort ◀ ▶ = Gruppe) |
+| ▶ | letzter Sender |
+| OK | Info-Leiste, zweites OK = Senderliste |
+| ☰ Menü | Ton, Untertitel, Lip-Sync, Favorit, Bildformat, TV-Guide, Sleep-Timer, Einstellungen |
+| 0–9 | Kanalnummer |
 | Zurück | Overlay schließen bzw. Player verlassen |
 
-Stabilität: Puffer-Profile (Schnell/Ausgewogen/Stabil), automatisches Wiederverbinden mit wachsender
-Pause (auch bei hängendem oder beendetem Stream), adaptive Bitrate bei HLS, HLS-Rückfall für Streams ohne Dateiendung.
-Favoriten erscheinen als eigene Gruppe „★ Favoriten“. Nach dem Schließen des Players zeigt die Übersicht die Gruppe des laufenden Senders, markiert ihn (▶) und setzt den Fokus darauf. Auf dem Handy: Tippen zeigt Bedienknöpfe.
+## Aufbau
 
-Gebaut wird nur für ARM (`arm64-v8a`, `armeabi-v7a`), passend für Handys und alle Fire-TV-Sticks.
+```
+rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, game
+  tests/                   Integrations- und Angriffstests (lokale Testserver)
+  fuzz/                    cargo-fuzz-Ziele
+rust/uniffi-bindgen/       Generator für die Kotlin-Bindings
+rust/kotlin-bindings-test/ JVM-Test Kotlin ↔ Rust
+android/                   Android-App (Kotlin, Compose, minSdk 25 = Fire OS 6+, nur ARM)
+docs/                      Sicherheitsbericht (PENTEST.md), Home-Assistant-Anleitung
+.github/workflows/         CI (Tests) und Release (signierte APK)
+```
 
-## Was Phase 3 (EPG) kann
+## Bauen und testen
 
-- Programmführer aus Xtream `xmltv.php` bzw. `url-tvg` der M3U, Streaming-Parser im Rust-Kern (`epg.rs`), gzip automatisch
-- Gespeichert in `playlist.db.epg`: nur Sender sichtbarer Gruppen + Favoriten, 2 h zurück bis 4 Tage voraus
-- Lädt automatisch, wenn älter als 12 h, und nach „Aktualisieren“ – im Hintergrund, die Liste bleibt bedienbar
-- Jetzt/Danach mit Fortschrittsbalken in Senderliste, Player-Senderliste und Info-Leiste (mit Beschreibung)
-- TV-Guide-Raster: aus der Übersicht (Kalender-Symbol) oder im Player (Guide-Taste / Menü → TV-Guide);
-  ▲▼ Sender, ◀▶ Sendungen/Zeit, OK spielt ab, Zurück schließt
-- Übersicht: Länderpräfix und Qualität (4K/UHD/HD) als Kennzeichen, Trenner-Einträge („#####“) werden beim Import entfernt
+Voraussetzungen: Android SDK 36 mit NDK 28.2.13676358, Rust (rustup) mit
+`rustup target add aarch64-linux-android armv7-linux-androideabi` und `cargo install cargo-ndk`.
 
-Noch nicht: VOD (Phase 4).
+```sh
+cd android && ./gradlew assembleRelease   # baut zuerst Rust-Kern + Bindings
+cd rust && cargo test && cargo clippy --all-targets -- -D warnings
+```
 
-## App-Update über GitHub Releases (ab 0.8.0)
+Lokal signiert der Release-Build mit `~/.android/debug.keystore` (derselbe Schlüssel wie die Releases),
+in GitHub Actions mit dem Keystore aus den Secrets.
+
+## App-Update
 
 Die App sucht beim Start (höchstens alle 6 Stunden) und unter **Einstellungen → App → App-Update**
 nach einem neueren Release in diesem Repository. Ist eines da, zeigt sie die Versionshinweise,
@@ -122,10 +75,11 @@ Entwickleroptionen → Apps unbekannter Herkunft → IPTV Player*.
 
 ### Neues Release veröffentlichen
 
-1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.8.1`).
-2. Committen, dann Tag pushen: `git tag v0.8.1 && git push origin v0.8.1`.
-3. Der Workflow **Release** (`.github/workflows/release.yml`) baut die APK, signiert sie, prüft den
-   Signatur-Fingerabdruck, erzeugt `iptv-player-0.8.1.apk` + `.sha256` und legt das Release an.
+1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.9.1`), per PR nach `main`.
+2. Auf GitHub *Releases → Draft a new release*, neuen Tag `v0.9.1` (Ziel `main`) anlegen, *Publish release*.
+   (Alternativ den Tag per git pushen.)
+3. Der Workflow **Release** baut und signiert die APK, prüft den Signatur-Fingerabdruck und hängt
+   `iptv-player-0.9.1.apk` + `.sha256` an das Release. Danach melden sich die installierten Apps.
 
 Einmalig dafür vier **Repository-Secrets** anlegen (*Settings → Secrets and variables → Actions →
 New repository secret*): `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`,
