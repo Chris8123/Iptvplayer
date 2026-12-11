@@ -36,6 +36,8 @@ class AppUpdater(private val context: Context) {
         data class Downloading(val info: UpdateInfo, val progress: Float) : State
         /** „Unbekannte Apps installieren“ fehlt noch; danach erneut „Installieren“. */
         data class NeedsPermission(val info: UpdateInfo, val manual: Boolean) : State
+        /** Geprüft; die Oberfläche öffnet jetzt den Installer (aus der Activity, siehe [openInstaller]). */
+        data class Verified(val info: UpdateInfo) : State
         data class Ready(val info: UpdateInfo) : State
         data class Failed(val message: String, val info: UpdateInfo?) : State
     }
@@ -116,7 +118,7 @@ class AppUpdater(private val context: Context) {
                         return@launch
                     }
                 }
-                launchInstaller(info)
+                _state.value = State.Verified(info)
             } catch (e: Exception) {
                 apk.delete()
                 _state.value = if (cancelled) State.Available(info) else State.Failed(e.message ?: "Download fehlgeschlagen", info)
@@ -148,11 +150,29 @@ class AppUpdater(private val context: Context) {
         return null
     }
 
-    private fun launchInstaller(info: UpdateInfo) {
+    /**
+     * Öffnet den Installer. Muss mit dem Activity-Kontext im Vordergrund aufgerufen werden:
+     * Ein Start aus dem Hintergrund-Thread mit dem App-Kontext blockieren manche Systeme
+     * (z. B. MIUI/HyperOS) nach dem langen Download stillschweigend. Prüft die Datei vorher erneut.
+     */
+    fun openInstaller(activity: Context, info: UpdateInfo) {
+        if (_state.value != State.Verified(info)) return
+        _state.value = State.Ready(info)
+        scope.launch {
+            val ok = try { verified(info) } catch (_: Exception) { false }
+            if (!ok) {
+                apk.delete()
+                _state.value = State.Failed("Update-Datei wurde verändert – bitte erneut laden", info)
+                return@launch
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) { launchInstaller(activity, info) }
+        }
+    }
+
+    private fun launchInstaller(activity: Context, info: UpdateInfo) {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val manual = try { context.startActivity(intent); false } catch (_: ActivityNotFoundException) { true }
+            val manual = try { activity.startActivity(intent); false } catch (_: ActivityNotFoundException) { true }
             _state.value = State.NeedsPermission(info, manual)
             return
         }
@@ -160,9 +180,9 @@ class AppUpdater(private val context: Context) {
         @Suppress("DEPRECATION")
         val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
             .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
-            context.startActivity(intent)
+            activity.startActivity(intent)
             _state.value = State.Ready(info)
             dialog.value = false
         } catch (_: ActivityNotFoundException) {
