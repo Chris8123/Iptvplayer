@@ -202,6 +202,7 @@ pub struct ImportSummary {
 #[derive(uniffi::Object)]
 pub struct PlaylistStore {
     pub(crate) db: Mutex<Connection>,
+    path: String,
     epg: Mutex<Connection>,
     epg_path: String,
     /// Filme und Serien (eigene Datei, Import dauert lange).
@@ -310,7 +311,7 @@ impl PlaylistStore {
         let epg = open_or_recreate(&epg_path, EPG_SCHEMA)?;
         let vod_path = format!("{path}.vod");
         let vod = open_or_recreate(&vod_path, crate::vod::VOD_SCHEMA)?;
-        Ok(Self { db: Mutex::new(conn), epg: Mutex::new(epg), epg_path, vod: Mutex::new(vod), vod_path })
+        Ok(Self { db: Mutex::new(conn), path, epg: Mutex::new(epg), epg_path, vod: Mutex::new(vod), vod_path })
     }
 
     /// Lädt die Playlist und ersetzt den gespeicherten Stand. Bei einem Fehler
@@ -1246,9 +1247,12 @@ impl PlaylistStore {
         net::parse_playlist_url(url)?;
         let agent = net::make_agent(limits);
         let account = Account::from_url(url);
-        let mut db = self.lock();
+        // Import in eine eigene Zwischen-Datenbank über eine eigene Verbindung: Die App liest
+        // währenddessen ungehindert den alten Stand (auch beim Aktualisieren im Hintergrund),
+        // und die Hauptdatenbank wird erst ganz am Ende kurz zum Schreiben gesperrt.
+        let stage = Stage::open(&self.path)?;
+        let mut db = stage.conn()?;
         let tx = db.transaction().map_err(db_err)?;
-        tx.execute_batch("DELETE FROM channel; DELETE FROM grp; DELETE FROM archive;").map_err(db_err)?;
 
         // 1. Xtream-API: nur Live-TV, deutlich kleiner als die komplette M3U.
         if let Some(acc) = &account {
@@ -1352,7 +1356,60 @@ fn reorder_groups(tx: &Transaction, categories: &[String]) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Zwischen-Datenbank für den Import (`<pfad>.import`). Enthält nur grp/channel/archive;
+/// die echte Datenbank ist als `live` angehängt. Nicht qualifizierte Namen wie `setting`
+/// und `meta` gibt es nur dort, sie landen also direkt in der echten Datenbank.
+struct Stage {
+    path: String,
+    live: String,
+}
+
+impl Stage {
+    fn open(live: &str) -> Result<Self, CoreError> {
+        let s = Stage { path: format!("{live}.import"), live: live.to_string() };
+        s.remove();
+        Ok(s)
+    }
+
+    fn conn(&self) -> Result<Connection, CoreError> {
+        let c = Connection::open(&self.path).map_err(db_err)?;
+        c.execute_batch(
+            "PRAGMA journal_mode = OFF;
+             PRAGMA synchronous = OFF;
+             CREATE TABLE grp (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE channel (
+                 id INTEGER PRIMARY KEY, grp INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+                 tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT);
+             CREATE TABLE archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);",
+        )
+        .map_err(db_err)?;
+        c.execute("ATTACH DATABASE ?1 AS live", [&self.live]).map_err(db_err)?;
+        let _ = c.busy_timeout(std::time::Duration::from_secs(30));
+        Ok(c)
+    }
+
+    fn remove(&self) {
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", self.path));
+        }
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
 fn finish(tx: Transaction, summary: ImportSummary) -> Result<ImportSummary, CoreError> {
+    // Neuen Stand in einem Schritt übernehmen (sperrt die echte Datenbank nur jetzt kurz).
+    tx.execute_batch(
+        "DELETE FROM live.channel; DELETE FROM live.grp; DELETE FROM live.archive;
+         INSERT INTO live.grp SELECT * FROM main.grp;
+         INSERT INTO live.channel SELECT * FROM main.channel;
+         INSERT INTO live.archive SELECT * FROM main.archive;",
+    )
+    .map_err(db_err)?;
     tx.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('summary', ?1)",
         [encode_summary(&summary)],
