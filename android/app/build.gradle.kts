@@ -21,8 +21,8 @@ android {
         // Fire TV Stick (2. Gen.) läuft mit Fire OS 6 = Android 7.1 (API 25).
         minSdk = 25
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.9.2"
+        versionCode = 25
+        versionName = "0.9.3"
         // Nur ARM: Handys und alle Fire-TV-Sticks. x86_64 (Emulator) ließ die APK über 30 MB wachsen.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -112,7 +112,6 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.10.1")

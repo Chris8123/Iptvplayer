@@ -130,7 +130,6 @@ fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
 private fun Modifier.combinedClickableCompat(interaction: MutableInteractionSource, onClick: () -> Unit) =
     combinedClickable(interactionSource = interaction, indication = null, onClick = onClick)
 
-private fun progressKey(item: VodItem) = if (item.kind == VodKind.MOVIE) "m:${item.id}" else "s:${item.id}"
 private fun episodeKey(e: Episode) = "e:${e.id}"
 
 private fun durationText(secs: UInt?): String? = secs?.toInt()?.takeIf { it > 0 }?.let {
