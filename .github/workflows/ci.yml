@@ -1,0 +1,26 @@
+# Tests des Rust-Kerns bei jedem Pull Request und Push auf main (ohne Secrets).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Tests und Clippy
+        working-directory: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          cargo test -p iptv-core
+          cargo clippy --all-targets -- -D warnings
