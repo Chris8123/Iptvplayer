@@ -611,6 +611,7 @@ internal fun GroupEditor(
     val matches = remember(groups, needle) {
         if (needle.isEmpty()) groups else groups.filter { (it.name ?: NO_GROUP).contains(needle, ignoreCase = true) }
     }
+    val (exit, exitActions) = rememberTextFieldExit()
     Column {
         Text(help, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
@@ -619,7 +620,8 @@ internal fun GroupEditor(
             label = { Text("Filter, z. B. DE oder |DE|") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            keyboardActions = exitActions,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).then(exit),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (needle.isEmpty()) {
@@ -925,6 +927,28 @@ internal class WrapFocus(private val state: LazyListState, private val scope: ko
 internal fun rememberWrapFocus(state: LazyListState): WrapFocus {
     val scope = rememberCoroutineScope()
     return remember(state) { WrapFocus(state, scope) }
+}
+
+/**
+ * Textfeld auf dem Fire TV verlassen: ▼/▲ springen zum nächsten Element darunter/darüber,
+ * statt die Bildschirmtastatur erneut zu öffnen. „Fertig“/„Suchen“ auf der Tastatur
+ * schließt sie und springt nach unten (z. B. in die Suchergebnisse).
+ */
+@Composable
+internal fun rememberTextFieldExit(): Pair<Modifier, KeyboardActions> {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val down = { keyboard?.hide(); focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
+    val modifier = Modifier.onPreviewKeyEvent { ev ->
+        val dir = when (ev.nativeKeyEvent.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> androidx.compose.ui.focus.FocusDirection.Down
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> androidx.compose.ui.focus.FocusDirection.Up
+            else -> return@onPreviewKeyEvent false
+        }
+        if (ev.type == KeyEventType.KeyDown) { keyboard?.hide(); focusManager.moveFocus(dir) }
+        true
+    }
+    return modifier to KeyboardActions(onDone = { down() }, onSearch = { down() }, onGo = { down() })
 }
 
 /** Feste Höhe der Kopfzeile in allen Bereichen (sonst springt sie beim Tab-Wechsel). */
