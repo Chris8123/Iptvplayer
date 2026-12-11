@@ -47,27 +47,35 @@ private object LogoMemory {
  */
 @Composable
 fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modifier) {
-    val app = LocalContext.current.applicationContext as IptvApp
-    val px = with(LocalDensity.current) { size.roundToPx() }
-    // key(url): eigener Zustand je URL. Ohne key behielt produceState beim Wechsel den alten
-    // Wert (Bug: Romance TV zeigte das RTL-Logo des vorherigen Senders).
-    val bitmap by key(url) { produceState(url?.let { LogoMemory.bitmaps.get(it) }, url) {
-        if (url == null || value != null || LogoMemory.failed.get(url) == true) return@produceState
-        val bmp = withContext(LogoMemory.io) { app.logoCache.load(url)?.let { decodeScaled(it, px) } }
-        if (bmp != null) LogoMemory.bitmaps.put(url, bmp) else LogoMemory.failed.put(url, true)
-        value = bmp
-    } }
+    val bitmap = rememberCachedImage(url, size)
     val shape = RoundedCornerShape(6)
     val m = modifier.size(size).clip(shape)
-    val current = bitmap
-    if (current != null) {
-        Image(current, contentDescription = null, modifier = m, contentScale = ContentScale.Fit)
+    if (bitmap != null) {
+        Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Fit)
     } else {
         // Platzhalter: Anfangsbuchstabe des Senders
         Box(m.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
         }
     }
+}
+
+/**
+ * Bild aus dem Rust-Cache (Logos, Poster, Vorschaubilder), auf `size` heruntergerechnet.
+ * key(url): eigener Zustand je URL. Ohne key behielt produceState beim Wechsel den alten
+ * Wert (Bug: Romance TV zeigte das RTL-Logo des vorherigen Senders).
+ */
+@Composable
+private fun rememberCachedImage(url: String?, size: Dp): ImageBitmap? {
+    val app = LocalContext.current.applicationContext as IptvApp
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val bitmap by key(url) { produceState(url?.let { LogoMemory.bitmaps.get(it) }, url) {
+        if (url == null || value != null || LogoMemory.failed.get(url) == true) return@produceState
+        val bmp = withContext(LogoMemory.io) { app.logoCache.load(url)?.let { decodeScaled(it, px) } }
+        if (bmp != null) LogoMemory.bitmaps.put(url, bmp) else LogoMemory.failed.put(url, true)
+        value = bmp
+    } }
+    return bitmap
 }
 
 private fun decodeScaled(data: ByteArray, targetPx: Int): ImageBitmap? {
@@ -83,20 +91,10 @@ private fun decodeScaled(data: ByteArray, targetPx: Int): ImageBitmap? {
 /** Film-/Serienposter (Hochformat 2:3), gleicher Cache wie die Senderlogos. */
 @Composable
 fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modifier) {
-    val app = LocalContext.current.applicationContext as IptvApp
-    val px = with(LocalDensity.current) { width.roundToPx() }
-    // key(url): eigener Zustand je URL. Ohne key behielt produceState beim Wechsel den alten
-    // Wert (Bug: Romance TV zeigte das RTL-Logo des vorherigen Senders).
-    val bitmap by key(url) { produceState(url?.let { LogoMemory.bitmaps.get(it) }, url) {
-        if (url == null || value != null || LogoMemory.failed.get(url) == true) return@produceState
-        val bmp = withContext(LogoMemory.io) { app.logoCache.load(url)?.let { decodeScaled(it, px) } }
-        if (bmp != null) LogoMemory.bitmaps.put(url, bmp) else LogoMemory.failed.put(url, true)
-        value = bmp
-    } }
+    val bitmap = rememberCachedImage(url, width)
     val m = modifier.width(width).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))
-    val current = bitmap
-    if (current != null) {
-        Image(current, contentDescription = null, modifier = m, contentScale = ContentScale.Crop)
+    if (bitmap != null) {
+        Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Crop)
     } else {
         Box(m.background(AppColors.surfaceHigh).padding(8.dp), contentAlignment = Alignment.Center) {
             Text(name, style = MaterialTheme.typography.labelMedium, color = AppColors.textDim, maxLines = 4)
@@ -107,15 +105,7 @@ fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modi
 /** Vorschaubild einer Folge (16:9), gleicher Cache; ohne Bild bleibt die Fläche leer. */
 @Composable
 fun ThumbImage(url: String, width: Dp, modifier: Modifier = Modifier) {
-    val app = LocalContext.current.applicationContext as IptvApp
-    val px = with(LocalDensity.current) { width.roundToPx() }
-    val bitmap by key(url) { produceState(LogoMemory.bitmaps.get(url), url) {
-        if (value != null || LogoMemory.failed.get(url) == true) return@produceState
-        val bmp = withContext(LogoMemory.io) { app.logoCache.load(url)?.let { decodeScaled(it, px) } }
-        if (bmp != null) LogoMemory.bitmaps.put(url, bmp) else LogoMemory.failed.put(url, true)
-        value = bmp
-    } }
+    val bitmap = rememberCachedImage(url, width)
     val m = modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(AppColors.surfaceHigh)
-    val current = bitmap
-    if (current != null) Image(current, contentDescription = null, modifier = m, contentScale = ContentScale.Crop) else Box(m)
+    if (bitmap != null) Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Crop) else Box(m)
 }
