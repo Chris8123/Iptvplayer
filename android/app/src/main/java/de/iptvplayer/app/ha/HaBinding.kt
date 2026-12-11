@@ -100,7 +100,7 @@ private fun lineupOf(vm: MainViewModel, player: PlayerViewModel): List<LineupGro
     val ui = player.ui.value
     if (ui.active && ui.vod == null && ui.lineup.isNotEmpty()) return ui.lineup
     val s = vm.state.value as? UiState.Ready ?: return null
-    return buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount)
+    return buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount, s.recentCount)
 }
 
 private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, player: PlayerViewModel, audio: AudioManager) {
@@ -108,13 +108,13 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
     when (cmd) {
         is HaCommand.ChannelNumber -> {
             val lineup = lineupOf(vm, player) ?: return
-            val numbered = lineup.withIndex().filter { !it.value.favorites }
+            val numbered = lineup.withIndex().filter { !it.value.special }
             val pos = locateChannelNumber(numbered.map { it.value.count.toUInt() }, cmd.number) ?: return
             player.playExternal(lineup, numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
         }
         is HaCommand.ChannelName -> {
             val lineup = lineupOf(vm, player) ?: return
-            val numbered = lineup.withIndex().filter { !it.value.favorites }
+            val numbered = lineup.withIndex().filter { !it.value.special }
             val pos = withContext(Dispatchers.IO) {
                 runCatching { app.playlistStore.findChannel(cmd.name, numbered.map { it.value.name }) }.getOrNull()
             } ?: return
