@@ -1,6 +1,10 @@
 package de.iptvplayer.app
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -24,6 +28,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         bindHomeAssistant(viewModel, playerViewModel)
         if (savedInstanceState == null) (application as IptvApp).updater.checkOnStart()
+        // Andere Playlist aktiv: Oberfläche mit frischen ViewModels neu aufbauen.
+        lifecycleScope.launch {
+            viewModel.restart.first { it }
+            startActivity(Intent(this@MainActivity, MainActivity::class.java))
+            finish()
+        }
         setContent {
             AppTheme {
                 AppRoot(viewModel, playerViewModel, vodViewModel)

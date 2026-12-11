@@ -173,7 +173,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (lineup.isEmpty()) return
         viewModelScope.launch {
             val (url, settings, global) = withContext(Dispatchers.IO) {
-                Triple(iptv.secureStore.loadPlaylistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
+                Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
             }
             playlistUrl = url
             previous = null
@@ -215,7 +215,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun startVod(p: VodPlayback, startMs: Long) {
         viewModelScope.launch {
             val (url, settings, global) = withContext(Dispatchers.IO) {
-                Triple(iptv.secureStore.loadPlaylistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
+                Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
             }
             playlistUrl = url
             previous = null

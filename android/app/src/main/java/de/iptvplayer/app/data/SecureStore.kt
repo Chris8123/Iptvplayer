@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Speichert die Playlist-URL (enthält meist Benutzername/Passwort) und das
+ * Speichert die Quellen der Playlists (URL mit Benutzername/Passwort bzw. Datei-URI) und das
  * Passwort des MQTT-Brokers (Home Assistant) verschlüsselt.
  * Der AES-256-GCM-Schlüssel liegt im Android Keystore und verlässt ihn nie;
  * in den SharedPreferences steht nur `iv:chiffrat` (Base64).
@@ -19,10 +19,18 @@ import javax.crypto.spec.GCMParameterSpec
 class SecureStore(context: Context) {
     private val prefs = context.getSharedPreferences("secure_store", Context.MODE_PRIVATE)
 
-    fun savePlaylistUrl(url: String) = save(KEY_URL, url)
+    /** Quelle einer Playlist (Schlüssel = id aus der PlaylistRegistry). */
+    fun savePlaylistSource(id: UInt, source: String) = save("$KEY_URL.$id", source)
 
     /** `null`, wenn nichts gespeichert ist oder der Schlüssel nicht mehr passt. */
-    fun loadPlaylistUrl(): String? = load(KEY_URL)
+    fun loadPlaylistSource(id: UInt): String? = load("$KEY_URL.$id")
+
+    fun removePlaylistSource(id: UInt) = prefs.edit().remove("$KEY_URL.$id").apply()
+
+    /** Playlist-URL aus Versionen vor 0.10 (nur eine Playlist); nur für die Übernahme. */
+    fun loadLegacyPlaylistUrl(): String? = load(KEY_URL)
+
+    fun removeLegacyPlaylistUrl() = prefs.edit().remove(KEY_URL).apply()
 
     /** Passwort des MQTT-Brokers; `null` oder leer = löschen. */
     fun saveHaPassword(password: String?) {
