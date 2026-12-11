@@ -10,7 +10,7 @@ Kotlin/Jetpack Compose, Wiedergabe mit Media3/ExoPlayer. Neueste Version: siehe 
 ## Funktionen
 
 - **Einrichtung** per M3U-Link oder Xtream-Zugang; Zugangsdaten verschlüsselt (Android Keystore)
-- **Live-TV**: Gruppen ein-/ausblenden, Senderlogos, Favoriten, Kanalnummern, letzter Sender
+- **Live-TV**: Gruppen ein-/ausblenden, Senderlogos, Favoriten, „Zuletzt gesehen“ (letzte 10 Sender), Kanalnummern, letzter Sender
 - **Player**: Audiospur, Untertitel, **Lip-Sync** pro Sender oder für alle Sender, Bildformat, Sleep-Timer,
   Puffer-Profile, automatisches Wiederverbinden, adaptive Bitrate (HLS)
 - **EPG / TV-Guide**: Jetzt/Danach, Raster, Catch-up (Archiv) bei unterstützten Anbietern

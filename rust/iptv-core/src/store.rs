@@ -51,7 +51,12 @@ CREATE TABLE IF NOT EXISTS vod_pref (
 CREATE TABLE IF NOT EXISTS reminder (
     url TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     channel TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (url, start));
+-- Zuletzt gesehene Sender (maskierte URL), `at` = fortlaufende Nummer (neuester zuerst).
+CREATE TABLE IF NOT EXISTS recent (url TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
+
+/// So viele zuletzt gesehene Sender werden gemerkt.
+pub const MAX_RECENT: u32 = 10;
 
 /// Höchstzahl gespeicherter Erinnerungen.
 pub const MAX_REMINDERS: u32 = 200;
@@ -476,21 +481,54 @@ impl PlaylistStore {
                  WHERE p.favorite_at IS NOT NULL ORDER BY p.favorite_at, p.rowid LIMIT ?1",
             )
             .map_err(db_err)?;
-        let rows = st
-            .query_map([MAX_PAGE], |r| {
-                Ok(Channel {
-                    name: r.get(0)?,
-                    url: r.get(1)?,
-                    group: r.get(2)?,
-                    tvg_id: crate::display::epg_key(r.get(3)?, &r.get::<_, String>(0)?),
-                    tvg_name: r.get(4)?,
-                    logo: r.get(5)?,
-                    user_agent: r.get(6)?,
-                    referrer: r.get(7)?,
-                })
-            })
-            .map_err(db_err)?;
+        let rows = st.query_map([MAX_PAGE], channel_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Merkt einen gerade gestarteten Sender als zuletzt gesehen (neuester zuerst,
+    /// ohne Doppelte). Es bleiben höchstens [`MAX_RECENT`] Einträge.
+    pub fn add_recent(&self, url: String) -> Result<(), CoreError> {
+        if url.is_empty() || url.len() > crate::sanitize::MAX_URL_LEN {
+            return Err(CoreError::InvalidUrl);
+        }
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(db_err)?;
+        // Fortlaufende Nummer statt Uhrzeit: eindeutige Reihenfolge, auch bei schnellem Zappen
+        // oder verstellter Uhr.
+        tx.execute(
+            "INSERT INTO recent (url, at) VALUES (?1, (SELECT COALESCE(MAX(at), 0) + 1 FROM recent))
+             ON CONFLICT(url) DO UPDATE SET at = excluded.at",
+            [&url],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM recent WHERE url NOT IN (SELECT url FROM recent ORDER BY at DESC LIMIT ?1)",
+            [MAX_RECENT],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// Zuletzt gesehene Sender, neuester zuerst. Sender, die es nach einem
+    /// Neuimport nicht mehr gibt, fehlen.
+    pub fn recent_channels(&self) -> Result<Vec<Channel>, CoreError> {
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                 FROM recent r
+                 JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = r.url)
+                 JOIN grp g ON g.id = c.grp
+                 ORDER BY r.at DESC LIMIT ?1",
+            )
+            .map_err(db_err)?;
+        let rows = st.query_map([MAX_RECENT], channel_row).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Leert die Liste „Zuletzt gesehen“.
+    pub fn clear_recent(&self) -> Result<(), CoreError> {
+        self.lock().execute("DELETE FROM recent", []).map(|_| ()).map_err(db_err)
     }
 
     pub fn player_settings(&self) -> Result<PlayerSettings, CoreError> {
@@ -1333,6 +1371,20 @@ fn finish(tx: Transaction, summary: ImportSummary) -> Result<ImportSummary, Core
     .map_err(db_err)?;
     tx.commit().map_err(db_err)?;
     Ok(summary)
+}
+
+/// Sender aus einer Abfrage mit den Spalten name, url, Gruppe, tvg_id, tvg_name, logo, user_agent, referrer.
+fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Channel> {
+    Ok(Channel {
+        name: r.get(0)?,
+        url: r.get(1)?,
+        group: r.get(2)?,
+        tvg_id: crate::display::epg_key(r.get(3)?, &r.get::<_, String>(0)?),
+        tvg_name: r.get(4)?,
+        logo: r.get(5)?,
+        user_agent: r.get(6)?,
+        referrer: r.get(7)?,
+    })
 }
 
 pub(crate) fn now() -> u64 {

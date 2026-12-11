@@ -89,6 +89,7 @@ import de.iptvplayer.app.ui.NowLine
 import de.iptvplayer.app.ui.ProgrammeProgress
 import de.iptvplayer.app.ui.hhmm
 import de.iptvplayer.app.ui.rememberNow
+import de.iptvplayer.app.ui.rememberWrapFocus
 import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.displayName
 import de.iptvplayer.core.vodDisplayName
@@ -202,7 +203,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 else InfoBar(ui, engine, isTv, vm, nowNext, full = ui.overlay == Overlay.INFO_FULL, Modifier.align(Alignment.BottomCenter))
             Overlay.LIST -> ChannelListOverlay(ui, vm, nowNext, Modifier.align(Alignment.CenterStart))
             Overlay.GUIDE -> GuideScreen(
-                title = ui.group?.let { if (it.favorites) "★ Favoriten" else it.name ?: "Ohne Gruppe" }.orEmpty(),
+                title = ui.group?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name ?: "Ohne Gruppe" }.orEmpty(),
                 channels = ui.channels,
                 firstNumber = ui.group?.firstNumber,
                 startIndex = ui.index,
@@ -480,7 +481,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                     Text("${hhmm(p.start)}–${hhmm(p.stop)}  ${p.title}  · noch ${((p.stop - now) / 60).coerceAtLeast(0)} min",
                         color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text(ui.group?.let { if (it.favorites) "★ Favoriten" else it.name?.let { n -> displayName(n).name } ?: "Ohne Gruppe" }.orEmpty(),
+                    Text(ui.group?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name?.let { n -> displayName(n).name } ?: "Ohne Gruppe" }.orEmpty(),
                         color = Color.LightGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -569,6 +570,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
     val state = rememberLazyListState()
     val focus = remember { FocusRequester() }
     val target = if (ui.listGroupIndex == ui.groupIndex) ui.index.coerceAtLeast(0) else 0
+    val wrap = rememberWrapFocus(state)
     LaunchedEffect(ui.listGroupIndex, ui.listChannels.size) {
         if (ui.listChannels.isEmpty()) return@LaunchedEffect
         state.scrollToItem((target - 3).coerceAtLeast(0))
@@ -591,21 +593,21 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("◀", color = Accent, modifier = Modifier.clickable { vm.browseGroup(-1) }.padding(8.dp))
             Text(
-                g?.let { if (it.favorites) "★ Favoriten" else it.name ?: "Ohne Gruppe" }.orEmpty(),
+                g?.let { if (it.favorites) "★ Favoriten" else if (it.recent) RECENT_TITLE else it.name ?: "Ohne Gruppe" }.orEmpty(),
                 color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Text("▶", color = Accent, modifier = Modifier.clickable { vm.browseGroup(+1) }.padding(8.dp))
         }
         if (ui.listChannels.isEmpty()) Text("Keine Sender", color = Color.LightGray, modifier = Modifier.padding(12.dp))
-        LazyColumn(state = state) {
+        LazyColumn(wrap.list(ui.listChannels.size), state = state) {
             itemsIndexed(ui.listChannels, key = { i, c -> "$i|${c.url}" }) { i, c ->
                 val playing = ui.listGroupIndex == ui.groupIndex && i == ui.index
                 OverlayRow(
                     onClick = { vm.playFromList(i) },
                     onLongClick = { vm.toggleFavoriteOf(c) },
                     selected = playing,
-                    modifier = if (i == target) Modifier.focusRequester(focus) else Modifier,
+                    modifier = wrap.item(i, ui.listChannels.size).then(if (i == target) Modifier.focusRequester(focus) else Modifier),
                 ) {
                     ui.numberOf(ui.listGroupIndex, i)?.let {
                         Text("$it", color = Accent, modifier = Modifier.width(56.dp), maxLines = 1)
