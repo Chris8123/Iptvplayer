@@ -50,6 +50,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Zwischenspeicher für Gradle-Abhängigkeiten: weniger Downloads von Maven Central (HTTP 429).
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
       - name: Tag muss zur App-Version passen
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -92,7 +95,13 @@ jobs:
           export SIGNING_KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
           umask 077
           echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$SIGNING_KEYSTORE_PATH"
-          ./gradlew --no-daemon --max-workers=2 assembleRelease
+          # Maven Central antwortet bei Last mit HTTP 429: bis zu 3 Versuche mit Pause.
+          for i in 1 2 3; do
+            if ./gradlew --no-daemon --max-workers=2 assembleRelease; then break; fi
+            if [ "$i" = 3 ]; then rm -f "$SIGNING_KEYSTORE_PATH"; exit 1; fi
+            echo "::warning::Build-Versuch $i fehlgeschlagen, neuer Versuch in $((i * 60)) s"
+            sleep $((i * 60))
+          done
           rm -f "$SIGNING_KEYSTORE_PATH"
 
       - name: Signatur prüfen, umbenennen, Prüfsumme
