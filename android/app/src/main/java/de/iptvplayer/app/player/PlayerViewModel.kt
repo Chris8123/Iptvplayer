@@ -38,7 +38,12 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** Eine Gruppe in der Reihenfolge der Senderliste. `firstNumber` = null bei Favoriten. */
-data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean, val firstNumber: Int?)
+data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean, val firstNumber: Int?, val recent: Boolean = false) {
+    /** Favoriten und „Zuletzt gesehen“: ohne Kanalnummern. */
+    val special: Boolean get() = favorites || recent
+}
+
+const val RECENT_TITLE = "🕘 Zuletzt gesehen"
 
 enum class Overlay { NONE, INFO, INFO_FULL, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
@@ -188,7 +193,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** Spielt den zuletzt gesehenen Sender, falls er noch in der Liste ist. */
     fun resume(lineup: List<LineupGroup>, last: LastPlayed) {
         viewModelScope.launch {
-            val gi = lineup.indexOfFirst { if (last.fromFavorites) it.favorites else !it.favorites && it.name == last.group }
+            val gi = lineup.indexOfFirst { if (last.fromFavorites) it.favorites else !it.special && it.name == last.group }
             if (gi < 0) return@launch
             val list = withContext(Dispatchers.IO) { loadGroup(lineup[gi]) }
             val idx = list.indexOfFirst { it.url == last.url }
@@ -322,7 +327,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadGroup(g: LineupGroup): List<Channel> = try {
-        if (g.favorites) store.favorites() else store.channels(g.name, 0u, MAX_CHANNELS)
+        when {
+            g.favorites -> store.favorites()
+            g.recent -> store.recentChannels()
+            else -> store.channels(g.name, 0u, MAX_CHANNELS)
+        }
     } catch (e: CoreException) {
         emptyList()
     }
@@ -372,6 +381,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         engine.play(src)
         withContext(Dispatchers.IO) {
             runCatching { store.setLastPlayed(LastPlayed(ch.url, ch.group, fromFavorites)) }
+            runCatching { store.addRecent(ch.url) }
         }
     }
 
@@ -445,7 +455,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val n = s.digits.toUIntOrNull()
         _ui.update { it.copy(digits = "") }
         if (n == null) return
-        val numbered = s.lineup.withIndex().filter { !it.value.favorites }
+        val numbered = s.lineup.withIndex().filter { !it.value.special }
         val pos = locateChannelNumber(numbered.map { it.value.count.toUInt() }, n)
         if (pos == null) {
             _ui.update { it.copy(message = "Kanal $n gibt es nicht") }

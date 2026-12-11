@@ -38,6 +38,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.DisposableEffect
@@ -84,6 +87,7 @@ import de.iptvplayer.core.Group
 import de.iptvplayer.app.player.LineupGroup
 import de.iptvplayer.app.player.PlayerScreen
 import de.iptvplayer.app.player.PlayerViewModel
+import de.iptvplayer.app.player.RECENT_TITLE
 import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.DisplayName
 import de.iptvplayer.core.displayName
@@ -99,6 +103,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -115,8 +120,9 @@ internal const val NO_GROUP = "Ohne Gruppe"
 private const val FAV_KEY = FAVORITES_KEY
 
 /** Senderliste für den Player: Favoriten (falls vorhanden), dann sichtbare Gruppen mit durchgehender Nummerierung. */
-fun buildLineup(visible: List<Group>, favoritesCount: Int): List<LineupGroup> = buildList {
+fun buildLineup(visible: List<Group>, favoritesCount: Int, recentCount: Int): List<LineupGroup> = buildList {
     if (favoritesCount > 0) add(LineupGroup(null, favoritesCount, favorites = true, firstNumber = null))
+    if (recentCount > 0) add(LineupGroup(null, recentCount, favorites = false, firstNumber = null, recent = true))
     var next = 1
     for (g in visible) {
         val n = g.channelCount.toInt()
@@ -125,7 +131,7 @@ fun buildLineup(visible: List<Group>, favoritesCount: Int): List<LineupGroup> = 
     }
 }
 
-private fun LineupGroup.key() = if (favorites) FAV_KEY else groupKey(name)
+private fun LineupGroup.key() = if (favorites) FAV_KEY else if (recent) RECENT_KEY else groupKey(name)
 
 @Composable
 fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
@@ -137,7 +143,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
         val last = resume
         if (last != null && s is UiState.Ready) {
             vm.consumeResume()
-            player.resume(buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount), last)
+            player.resume(buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount, s.recentCount), last)
         }
     }
     if (playerUi.active) {
@@ -244,13 +250,13 @@ private fun ChannelsScreen(
 ) {
     val groups = state.groups
     val visibleGroups = remember(groups, state.hidden) { groups.filter { groupKey(it.name) !in state.hidden } }
-    val lineup = remember(visibleGroups, state.favoritesCount) { buildLineup(visibleGroups, state.favoritesCount) }
+    val lineup = remember(visibleGroups, state.favoritesCount, state.recentCount) { buildLineup(visibleGroups, state.favoritesCount, state.recentCount) }
     val selected by vm.selectedGroupKey.collectAsStateWithLifecycle()
     val playingUrl by vm.playingUrl.collectAsStateWithLifecycle()
     val selectedIndex = lineup.indexOfFirst { it.key() == selected }.let { if (it < 0) 0 else it }
     val selectedGroup = lineup.getOrNull(selectedIndex)
     val channels by vm.channels.collectAsStateWithLifecycle()
-    LaunchedEffect(selectedGroup) { if (selectedGroup != null) vm.selectGroup(selectedGroup.name, selectedGroup.favorites) }
+    LaunchedEffect(selectedGroup) { if (selectedGroup != null) vm.selectGroup(selectedGroup.name, selectedGroup.favorites, selectedGroup.recent) }
     val play = { i: Int -> player.start(lineup, selectedIndex, i) }
     val showChannelsOnPhone by vm.phoneShowsChannels.collectAsStateWithLifecycle()
     val nowNext by vm.nowNext.collectAsStateWithLifecycle()
@@ -309,11 +315,17 @@ private fun ChannelsScreen(
                         vm.selectedGroupKey.value = it.key()
                     }
                     Spacer(Modifier.width(16.dp))
-                    ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxHeight(), favToggle, play)
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        if (selectedGroup?.recent == true) ClearRecentRow(vm::clearRecent)
+                        ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
+                    }
                 }
             } else if (phoneChannels) {
                 BackHandler { vm.phoneShowsChannels.value = false }
-                ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.fillMaxSize(), favToggle, play)
+                Column(Modifier.fillMaxSize()) {
+                    if (selectedGroup?.recent == true) ClearRecentRow { vm.clearRecent(); vm.phoneShowsChannels.value = false }
+                    ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
+                }
             } else {
                 GroupList(lineup, selectedGroup, Modifier.fillMaxSize()) {
                     vm.selectedGroupKey.value = it.key()
@@ -325,6 +337,16 @@ private fun ChannelsScreen(
             Text(it, color = AppColors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
                 .background(AppColors.surfaceHigh, RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 10.dp))
         }
+    }
+}
+
+/** Erste Zeile in „Zuletzt gesehen“: Liste leeren. */
+@Composable
+private fun ClearRecentRow(onClear: () -> Unit) {
+    FocusRow(onClick = onClear) {
+        Icon(Icons.Filled.Delete, contentDescription = null, tint = AppColors.textDim, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text("Liste leeren", color = AppColors.textDim)
     }
 }
 
@@ -463,11 +485,13 @@ internal fun FocusRow(
     }
 }
 
-private fun LineupGroup.title() = if (favorites) "★ Favoriten" else name ?: NO_GROUP
+private fun LineupGroup.title() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: NO_GROUP
 
 /** Anzeigename über den Rust-Kern (Länderpräfix/Qualität abgetrennt). */
 private fun displayGroup(g: LineupGroup): DisplayName =
-    if (g.favorites) DisplayName("★ Favoriten", null, emptyList()) else displayName(g.name ?: NO_GROUP)
+    if (g.favorites) DisplayName("★ Favoriten", null, emptyList())
+    else if (g.recent) DisplayName(RECENT_TITLE, null, emptyList())
+    else displayName(g.name ?: NO_GROUP)
 
 @Composable
 internal fun Chip(text: String, color: Color = AppColors.textDim) {
@@ -485,7 +509,7 @@ private fun GroupList(groups: List<LineupGroup>, selected: LineupGroup?, modifie
     LaunchedEffect(Unit) { if (selectedIndex > 3) listState.scrollToItem(selectedIndex - 3) }
     LazyColumn(modifier, state = listState) {
         items(groups, key = { it.key() }) { g ->
-            val dn = remember(g.name, g.favorites) { displayGroup(g) }
+            val dn = remember(g.name, g.favorites, g.recent) { displayGroup(g) }
             FocusRow(onClick = { onSelect(g) }, highlighted = g == selected) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -519,6 +543,7 @@ private fun ChannelList(
     val playing = remember(channels, playingUrl) { channels.indexOfFirst { it.url == playingUrl } }
     val listState = rememberLazyListState()
     val focus = remember { FocusRequester() }
+    val wrap = rememberWrapFocus(listState)
     LaunchedEffect(playing) {
         if (playing < 0) return@LaunchedEffect
         listState.scrollToItem((playing - 3).coerceAtLeast(0))
@@ -528,7 +553,7 @@ private fun ChannelList(
         withFrameNanos { }
         runCatching { focus.requestFocus() }
     }
-    LazyColumn(modifier, state = listState) {
+    LazyColumn(modifier.then(wrap.list(channels.size)), state = listState) {
         itemsIndexed(channels) { i, c ->
             val active = i == playing
             val dn = remember(c.name) { displayName(c.name) }
@@ -536,7 +561,7 @@ private fun ChannelList(
                 onClick = { onPlay(i) },
                 onLongClick = { onFavorite(c) },
                 highlighted = active,
-                modifier = if (active) Modifier.focusRequester(focus) else Modifier,
+                modifier = wrap.item(i, channels.size).then(if (active) Modifier.focusRequester(focus) else Modifier),
             ) {
                 firstNumber?.let {
                     Text("${it + i}", style = MaterialTheme.typography.labelMedium, maxLines = 1,
@@ -864,6 +889,43 @@ private fun SettingsEntry(title: String, subtitle: String, modifier: Modifier = 
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/**
+ * Fernbedienung: ▼ auf dem letzten Eintrag springt zum ersten, ▲ auf dem ersten zum letzten.
+ * Nur bei einem neuen Tastendruck (gehaltene Taste bleibt am Ende stehen).
+ * `list` kommt an die LazyColumn, `item(i)` an jeden Eintrag.
+ */
+internal class WrapFocus(private val state: LazyListState, private val scope: kotlinx.coroutines.CoroutineScope) {
+    private val first = FocusRequester()
+    private val last = FocusRequester()
+    private var focused by mutableIntStateOf(-1)
+
+    fun item(i: Int, count: Int): Modifier = Modifier
+        .onFocusChanged { if (it.hasFocus) focused = i else if (focused == i) focused = -1 }
+        .then(if (i == 0) Modifier.focusRequester(first) else Modifier)
+        .then(if (i == count - 1) Modifier.focusRequester(last) else Modifier)
+
+    fun list(count: Int): Modifier = Modifier.onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown || count < 2 || ev.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
+        val (index, target) = when {
+            ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN && focused == count - 1 -> 0 to first
+            ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && focused == 0 -> count - 1 to last
+            else -> return@onPreviewKeyEvent false
+        }
+        scope.launch {
+            state.scrollToItem(index)
+            withFrameNanos { }
+            runCatching { target.requestFocus() }
+        }
+        true
+    }
+}
+
+@Composable
+internal fun rememberWrapFocus(state: LazyListState): WrapFocus {
+    val scope = rememberCoroutineScope()
+    return remember(state) { WrapFocus(state, scope) }
 }
 
 /** Feste Höhe der Kopfzeile in allen Bereichen (sonst springt sie beim Tab-Wechsel). */
