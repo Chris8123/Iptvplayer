@@ -43,7 +43,11 @@ data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean
     val special: Boolean get() = favorites || recent
 }
 
-const val RECENT_TITLE = "🕘 Zuletzt gesehen"
+private const val RECENT_TITLE = "🕘 Zuletzt gesehen"
+
+/** Anzeigename der Gruppe (Favoriten, Zuletzt gesehen oder Gruppenname). */
+val LineupGroup.title: String
+    get() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: "Ohne Gruppe"
 
 enum class Overlay { NONE, INFO, INFO_FULL, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 

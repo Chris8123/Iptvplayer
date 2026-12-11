@@ -342,29 +342,18 @@ impl PlaylistStore {
     }
 
     /// Sender einer Gruppe (`None` = ohne Gruppe), seitenweise.
+    /// `CROSS JOIN` legt die Reihenfolge fest: erst die Gruppe, dann ihre Sender über den
+    /// Index `channel_grp`. Sonst durchsucht SQLite alle Sender (300 000 → ~30× langsamer).
     pub fn channels(&self, group: Option<String>, offset: u32, limit: u32) -> Result<Vec<Channel>, CoreError> {
         let db = self.lock();
         let mut st = db
             .prepare_cached(
                 "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
-                 FROM channel c JOIN grp g ON g.id = c.grp
-                 WHERE g.name IS ?1 ORDER BY c.id LIMIT ?2 OFFSET ?3",
+                 FROM grp g CROSS JOIN channel c ON c.grp = g.id
+                 WHERE g.name IS ?1 ORDER BY g.id, c.id LIMIT ?2 OFFSET ?3",
             )
             .map_err(db_err)?;
-        let rows = st
-            .query_map(params![group, limit.min(MAX_PAGE), offset], |r| {
-                Ok(Channel {
-                    name: r.get(0)?,
-                    url: r.get(1)?,
-                    group: r.get(2)?,
-                    tvg_id: crate::display::epg_key(r.get(3)?, &r.get::<_, String>(0)?),
-                    tvg_name: r.get(4)?,
-                    logo: r.get(5)?,
-                    user_agent: r.get(6)?,
-                    referrer: r.get(7)?,
-                })
-            })
-            .map_err(db_err)?;
+        let rows = st.query_map(params![group, limit.min(MAX_PAGE), offset], channel_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
@@ -782,7 +771,7 @@ impl PlaylistStore {
         }
         let db = self.lock();
         let mut st = db
-            .prepare_cached("SELECT c.name FROM channel c JOIN grp g ON g.id = c.grp WHERE g.name IS ?1 ORDER BY c.id LIMIT ?2")
+            .prepare_cached("SELECT c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 ORDER BY g.id, c.id LIMIT ?2")
             .map_err(db_err)?;
         let mut best: Option<(u8, ChannelPosition)> = None;
         for (gi, g) in groups.iter().enumerate().take(5000) {

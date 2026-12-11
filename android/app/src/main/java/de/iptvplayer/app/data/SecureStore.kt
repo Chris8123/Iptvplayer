@@ -24,10 +24,6 @@ class SecureStore(context: Context) {
     /** `null`, wenn nichts gespeichert ist oder der Schlüssel nicht mehr passt. */
     fun loadPlaylistUrl(): String? = load(KEY_URL)
 
-    fun clear() {
-        prefs.edit().remove(KEY_URL).apply()
-    }
-
     /** Passwort des MQTT-Brokers; `null` oder leer = löschen. */
     fun saveHaPassword(password: String?) {
         if (password.isNullOrEmpty()) prefs.edit().remove(KEY_HA).apply() else save(KEY_HA, password)
