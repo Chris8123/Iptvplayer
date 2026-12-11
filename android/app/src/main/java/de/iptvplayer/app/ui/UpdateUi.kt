@@ -40,6 +40,7 @@ internal fun updateSummary(updater: AppUpdater): String {
         is State.Available -> "$v · Version ${st.info.version} verfügbar – OK zum Installieren"
         is State.Downloading -> "$v · Lädt ${(st.progress * 100).toInt()} % …"
         is State.NeedsPermission -> "$v · Installation erlauben, dann erneut OK"
+        is State.Verified -> "$v · Installer wird geöffnet …"
         is State.Ready -> "$v · Installation von ${st.info.version} gestartet"
         is State.Failed -> "$v · ⚠ ${st.message}"
     }
@@ -47,7 +48,7 @@ internal fun updateSummary(updater: AppUpdater): String {
 
 internal fun onUpdateEntry(updater: AppUpdater) {
     when (val s = updater.state.value) {
-        is State.Available, is State.NeedsPermission, is State.Ready, is State.Downloading -> updater.dialog.value = true
+        is State.Available, is State.NeedsPermission, is State.Ready, is State.Downloading, is State.Verified -> updater.dialog.value = true
         is State.Failed -> if (s.info != null) updater.dialog.value = true else updater.check()
         else -> updater.check()
     }
@@ -58,6 +59,10 @@ internal fun onUpdateEntry(updater: AppUpdater) {
 internal fun UpdateDialog(updater: AppUpdater) {
     val visible by updater.dialog.collectAsStateWithLifecycle()
     val state by updater.state.collectAsStateWithLifecycle()
+    // Installer direkt nach dem Download aus der Activity öffnen (auch wenn der Dialog ausgeblendet ist;
+    // ist die App im Hintergrund, erst bei der Rückkehr).
+    val activity = LocalContext.current
+    LaunchedEffect(state) { (state as? State.Verified)?.let { updater.openInstaller(activity, it.info) } }
     if (!visible) return
     val focus = remember { FocusRequester() }
     LaunchedEffect(state::class) { runCatching { focus.requestFocus() } }
@@ -124,6 +129,12 @@ internal fun UpdateDialog(updater: AppUpdater) {
             text = { Text("Der Android-Installer wurde geöffnet. Falls er geschlossen wurde, hier erneut starten.") },
             confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text("Installieren") } },
             dismissButton = { TextButton(close) { Text("Schließen") } },
+        )
+        is State.Verified -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Update ${s.info.version}") },
+            text = { Text("Geprüft – der Installer wird geöffnet …") },
+            confirmButton = {},
         )
         State.Checking -> AlertDialog(
             onDismissRequest = close,

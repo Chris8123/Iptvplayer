@@ -905,3 +905,62 @@ fn recent_channels_newest_first_capped_and_clearable() {
     assert!(store.recent_channels().unwrap().is_empty());
     assert_eq!(store.channels(Some("Sport".into()), 0, 10).unwrap().len(), 1, "Sender bleiben");
 }
+
+/// Aktualisieren im Hintergrund: Während ein (langsamer) Import läuft, kann die App
+/// den alten Stand lesen und Einstellungen speichern; danach gilt der neue Stand.
+#[test]
+fn background_import_does_not_block_readers_or_writers() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    static SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if !req.starts_with("GET /get.php") {
+                    let _ = s.write_all(&not_found());
+                    return;
+                }
+                let body = if SLOW.load(std::sync::atomic::Ordering::SeqCst) {
+                    M3U_MIXED.replace("Sport 1", "Sport Neu")
+                } else {
+                    M3U_MIXED.to_string()
+                };
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(head.as_bytes());
+                let (a, b) = body.split_at(body.len() / 2);
+                let _ = s.write_all(a.as_bytes());
+                let _ = s.flush();
+                if SLOW.load(std::sync::atomic::Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1500));
+                }
+                let _ = s.write_all(b.as_bytes());
+            });
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = std::sync::Arc::new(PlaylistStore::new(path.clone()).unwrap());
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim");
+    store.import_with(&url, &limits()).unwrap();
+    let sport = store.channels(Some("Sport".into()), 0, 10).unwrap()[0].url.clone();
+
+    SLOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    let bg = {
+        let (store, url) = (store.clone(), url.clone());
+        thread::spawn(move || store.import_with(&url, &limits()))
+    };
+    thread::sleep(Duration::from_millis(300));
+    let t = std::time::Instant::now();
+    assert_eq!(store.channels(Some("Sport".into()), 0, 10).unwrap()[0].name, "Sport 1", "alter Stand lesbar");
+    store.add_recent(sport.clone()).unwrap();
+    assert!(t.elapsed() < Duration::from_millis(500), "Lesen/Schreiben blockiert: {:?}", t.elapsed());
+    assert!(std::path::Path::new(&format!("{path}.import")).exists(), "Import läuft noch");
+
+    bg.join().unwrap().unwrap();
+    assert_eq!(store.channels(Some("Sport".into()), 0, 10).unwrap()[0].name, "Sport Neu");
+    assert_eq!(store.recent_channels().unwrap().len(), 1, "während des Imports gespeichert, bleibt erhalten");
+    assert!(!std::path::Path::new(&format!("{path}.import")).exists(), "Zwischendatei aufgeräumt");
+}

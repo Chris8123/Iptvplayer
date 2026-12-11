@@ -86,15 +86,24 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     /** Beim ersten Öffnen: gespeicherten Stand zeigen, bei Bedarf im Hintergrund neu laden. */
     fun open(kind: VodKind) {
         viewModelScope.launch {
-            if (!_import.value.checked) {
-                val s = withContext(Dispatchers.IO) { runCatching { store.vodSummary() }.getOrNull() }
-                _import.update { it.copy(summary = s, checked = true) }
-                val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
-                // Leer gebliebene Art (z. B. Serien vor 0.5.3): beim Start erneut versuchen.
-                if (s == null || ageH == null || ageH >= VOD_MAX_AGE_HOURS || s.movies == 0u || s.series == 0u) refresh()
-            }
+            refreshIfStale()
             reloadCategories(kind)
         }
+    }
+
+    /** Beim App-Start und beim ersten Öffnen: neu laden, wenn der letzte Import älter als 24 h ist. */
+    fun checkOnStart() {
+        viewModelScope.launch { refreshIfStale() }
+    }
+
+    private suspend fun refreshIfStale() {
+        if (_import.value.checked) return
+        _import.update { it.copy(checked = true) }
+        val s = withContext(Dispatchers.IO) { runCatching { store.vodSummary() }.getOrNull() }
+        _import.update { it.copy(summary = s) }
+        val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
+        // Leer gebliebene Art (z. B. Serien vor 0.5.3): beim Start erneut versuchen.
+        if (s == null || ageH == null || ageH >= VOD_MAX_AGE_HOURS || s.movies == 0u || s.series == 0u) refresh()
     }
 
     /** Filme und Serien vom Server neu laden (dauert bei großen Panels einige Minuten). */
