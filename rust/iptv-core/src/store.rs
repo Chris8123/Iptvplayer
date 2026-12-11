@@ -157,6 +157,15 @@ impl Default for PlayerSettings {
     }
 }
 
+/// Lip-Sync für alle Sender gemeinsam statt pro Sender.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
+pub struct GlobalAudioDelay {
+    /// `true` = `ms` gilt für alle Sender, Filme und Folgen.
+    pub enabled: bool,
+    /// Positiv = Ton später. Begrenzt auf ±5000 ms.
+    pub ms: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LastPlayed {
     pub url: String,
@@ -501,6 +510,25 @@ impl PlaylistStore {
             reverse_zapping: b("reverse", d.reverse_zapping),
             resume_last_channel: b("resume", d.resume_last_channel),
         })
+    }
+
+    pub fn global_audio_delay(&self) -> Result<GlobalAudioDelay, CoreError> {
+        let json: Option<String> = self
+            .lock()
+            .query_row("SELECT value FROM setting WHERE key = 'lipsync'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        let Some(v) = json.and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) else { return Ok(GlobalAudioDelay::default()) };
+        let ms = v.get("ms").and_then(|x| x.as_i64()).unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        Ok(GlobalAudioDelay {
+            enabled: v.get("all").and_then(|x| x.as_bool()).unwrap_or(false),
+            ms: crate::player::clamp_audio_delay(ms),
+        })
+    }
+
+    pub fn set_global_audio_delay(&self, d: GlobalAudioDelay) -> Result<(), CoreError> {
+        let json = serde_json::json!({ "all": d.enabled, "ms": crate::player::clamp_audio_delay(d.ms) });
+        self.set_setting("lipsync", &json.to_string())
     }
 
     pub fn set_player_settings(&self, s: PlayerSettings) -> Result<(), CoreError> {

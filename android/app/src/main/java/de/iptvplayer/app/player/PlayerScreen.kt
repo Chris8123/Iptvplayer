@@ -495,7 +495,8 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                 Text(it, color = Color.LightGray, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-                if (ui.prefs.audioDelayMs != 0) Badge("Lip-Sync ${signed(ui.prefs.audioDelayMs)} ms")
+                val delayMs = if (ui.globalDelay.enabled) ui.globalDelay.ms else ui.prefs.audioDelayMs
+                if (delayMs != 0) Badge("Lip-Sync ${signed(delayMs)} ms")
                 ui.sleepEndsAtMs?.let { Badge("Sleep ${((it - System.currentTimeMillis()) / 60_000) + 1} min") }
                 if (ui.settings.preferSoftwareDecoder) Badge("SW-Decoder")
             }
@@ -644,12 +645,21 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text("Audio-Versatz (Lip-Sync)", color = Color.White)
-                        Text("${signed(ui.prefs.audioDelayMs)} ms · + = Ton später" + if (ui.vod != null) " (für diesen Titel)" else "", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        val delayMs = if (ui.globalDelay.enabled) ui.globalDelay.ms else ui.prefs.audioDelayMs
+                        val scope = when {
+                            ui.globalDelay.enabled -> " (alle Sender)"
+                            ui.vod != null -> " (für diesen Titel)"
+                            else -> " (dieser Sender)"
+                        }
+                        Text("${signed(delayMs)} ms · + = Ton später$scope", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                     SmallButton("−") { vm.changeAudioDelay(-1) }
                     SmallButton("0") { vm.resetAudioDelay() }
                     SmallButton("+") { vm.changeAudioDelay(+1) }
                 }
+            }
+            item {
+                MenuRow("Lip-Sync gilt für", if (ui.globalDelay.enabled) "Alle Sender" else "Jeden Sender einzeln") { vm.toggleGlobalDelay() }
             }
             if (ui.vod == null) {
                 item { MenuRow("TV-Guide", "") { vm.showOverlay(Overlay.GUIDE) } }

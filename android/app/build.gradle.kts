@@ -21,8 +21,8 @@ android {
         // Fire TV Stick (2. Gen.) läuft mit Fire OS 6 = Android 7.1 (API 25).
         minSdk = 25
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.8.1"
+        versionCode = 22
+        versionName = "0.9.0"
         // Nur ARM: Handys und alle Fire-TV-Sticks. x86_64 (Emulator) ließ die APK über 30 MB wachsen.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

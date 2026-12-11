@@ -111,9 +111,23 @@ pub fn clamp_audio_delay(ms: i32) -> i32 {
     ms.clamp(-MAX_AUDIO_DELAY_MS, MAX_AUDIO_DELAY_MS)
 }
 
+/// Wirksamer Versatz: global (für alle Sender) oder der des Senders/Titels.
+#[uniffi::export]
+pub fn effective_audio_delay(channel_ms: i32, global: crate::store::GlobalAudioDelay) -> i32 {
+    clamp_audio_delay(if global.enabled { global.ms } else { channel_ms })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_delay_prefers_global_when_enabled() {
+        use crate::store::GlobalAudioDelay;
+        assert_eq!(effective_audio_delay(120, GlobalAudioDelay { enabled: false, ms: -80 }), 120);
+        assert_eq!(effective_audio_delay(120, GlobalAudioDelay { enabled: true, ms: -80 }), -80);
+        assert_eq!(effective_audio_delay(0, GlobalAudioDelay { enabled: true, ms: i32::MAX }), MAX_AUDIO_DELAY_MS);
+    }
 
     const PL: &str = "http://panel.example:8080/get.php?username=max&password=geheim&type=m3u_plus&output=ts";
 
