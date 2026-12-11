@@ -1,5 +1,8 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -197,7 +200,12 @@ fun GuideScreen(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(AppColors.background)) {
+    val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+    // Fernseher schneiden oft die Ränder ab (Overscan): Sicherheitsabstand nur auf TV.
+    BoxWithConstraints(
+        modifier.fillMaxSize().background(AppColors.background)
+            .then(if (isTv) Modifier.padding(horizontal = 40.dp, vertical = 20.dp) else Modifier),
+    ) {
         val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
         val slotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
         val visibleSlots = ((maxWidth - nameCol) / slotW).toInt().coerceAtLeast(2)
@@ -247,14 +255,19 @@ fun GuideScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Schließen", tint = AppColors.text,
                         modifier = Modifier.size(40.dp).clickable(onClick = onClose).padding(8.dp))
                     Column {
-                        Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(dayFmt.format(Date(windowStart * 1000)), style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
+                        Text(title, style = MaterialTheme.typography.labelLarge, color = AppColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(dayFmt.format(Date(windowStart * 1000)), style = MaterialTheme.typography.labelSmall, color = GuideColors.time)
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
                     for (i in 0 until visibleSlots) {
-                        Text(hhmm(windowStart + i * SLOT_SECS), style = MaterialTheme.typography.labelMedium, color = AppColors.textDim,
+                        Text(hhmm(windowStart + i * SLOT_SECS), style = MaterialTheme.typography.labelLarge, color = AppColors.text,
                             modifier = Modifier.offset(x = slotW * i).align(Alignment.CenterStart).padding(start = 6.dp))
+                    }
+                    // Jetzt-Markierung nur in der Zeitleiste (keine Linie quer durch die Titel).
+                    if (now in windowStart until windowStart + span) {
+                        Box(Modifier.offset(x = slotW * ((now - windowStart).toFloat() / SLOT_SECS) - 1.dp).align(Alignment.BottomStart)
+                            .width(3.dp).height(14.dp).background(GuideColors.now))
                     }
                     Row(Modifier.align(Alignment.CenterEnd)) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Früher", tint = AppColors.text,
@@ -274,7 +287,7 @@ fun GuideScreen(
                     }
                     GuideRow(
                         number = firstNumber?.let { it + i }, channel = c, programmes = id?.let { cache[it] } ?: emptyList(),
-                        windowStart = windowStart, span = span, slotW = slotW, nameCol = nameCol, now = now,
+                        windowStart = windowStart, span = span, slotW = slotW, nameCol = nameCol, now = now, isTv = isTv,
                         selectedTime = if (i == selRow) selTime else null,
                         archived = archive.containsKey(c.url),
                         reminded = { p -> (c.url to p.start) in reminders },
@@ -288,9 +301,10 @@ fun GuideScreen(
             Column(Modifier.fillMaxWidth().background(AppColors.surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(
                     channels.getOrNull(selRow)?.name.orEmpty() + (sel?.let { " · ${hhmm(it.start)}–${hhmm(it.stop)}" } ?: ""),
-                    style = MaterialTheme.typography.labelMedium, color = AppColors.accent, maxLines = 1,
+                    style = MaterialTheme.typography.labelLarge, color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(sel?.title ?: "Keine Programminformationen", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sel?.title ?: "Keine Programminformationen", style = MaterialTheme.typography.titleMedium, color = AppColors.text,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (sel != null && sel.stop <= now && replayable(channels.getOrNull(selRow), sel)) {
                     Text("↺ OK = Sendung nachschauen (Archiv des Anbieters)", style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
                 }
@@ -300,7 +314,7 @@ fun GuideScreen(
                         style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
                 }
                 sel?.description?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = GuideColors.description, maxLines = if (isTv) 3 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -317,6 +331,7 @@ private fun GuideRow(
     slotW: Dp,
     nameCol: Dp,
     now: Long,
+    isTv: Boolean,
     selectedTime: Long?,
     archived: Boolean,
     reminded: (Programme) -> Boolean,
@@ -324,22 +339,24 @@ private fun GuideRow(
     onProgramme: (Programme) -> Unit,
 ) {
     val rowSel = selectedTime != null
-    Row(Modifier.fillMaxWidth().height(52.dp).padding(vertical = 1.dp)) {
+    Row(Modifier.fillMaxWidth().height(if (isTv) 60.dp else 52.dp).padding(vertical = 1.dp)) {
         Row(
             Modifier.width(nameCol).fillMaxHeight()
-                .background(if (rowSel) AppColors.surfaceHigh else AppColors.surface)
+                .background(if (rowSel) GuideColors.rowSelected else AppColors.surface)
                 .clickable(onClick = onClick).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            number?.let { Text("$it", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, modifier = Modifier.width(34.dp), maxLines = 1) }
+            number?.let { Text("$it", style = MaterialTheme.typography.labelMedium, color = GuideColors.time, modifier = Modifier.width(34.dp), maxLines = 1) }
             ChannelLogo(channel.logo, channel.name, 28.dp)
             Spacer(Modifier.width(6.dp))
-            Text(channel.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(channel.name, style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelMedium,
+                color = AppColors.text, fontWeight = if (rowSel) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             val end = windowStart + span
             if (programmes.isEmpty()) {
-                Text("Keine Programminformationen", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim,
+                Text("Keine Programminformationen", style = MaterialTheme.typography.labelMedium, color = GuideColors.time,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
             }
             for (p in programmes) {
@@ -353,26 +370,42 @@ private fun GuideRow(
                 val shape = RoundedCornerShape(4.dp)
                 Box(
                     Modifier.offset(x = x).width(w).fillMaxHeight().padding(1.dp)
-                        .background(if (selected) AppColors.accent.copy(alpha = 0.30f) else if (live) AppColors.surfaceHigh else AppColors.surface, shape)
+                        .clip(shape)
+                        .background(if (selected) GuideColors.selected else if (live) GuideColors.live else GuideColors.block)
                         .then(if (selected) Modifier.border(2.dp, AppColors.accent, shape) else Modifier)
-                        .clickable { onProgramme(p) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .clickable { onProgramme(p) },
                 ) {
-                    Column {
-                        Text((if (reminded(p)) "🔔 " else "") + p.title, style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal,
+                    // Laufende Sendung: bereits gesehener Teil leicht heller (statt einer Linie durch den Text).
+                    if (live && !selected) {
+                        val done = ((now - s).toFloat() / (e - s).coerceAtLeast(1)).coerceIn(0f, 1f)
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(done).background(GuideColors.progress))
+                    }
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Text((if (reminded(p)) "🔔 " else "") + p.title,
+                            style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium,
+                            color = if (selected) Color.Black else Color.White,
+                            fontWeight = if (live || selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         // ↺ = im Archiv, kann nachgeschaut werden.
                         val replay = archived && p.stop <= now
-                        Text((if (replay) "↺ " else "") + "${hhmm(p.start)}–${hhmm(p.stop)}", style = MaterialTheme.typography.labelSmall,
-                            color = if (replay) AppColors.accent else AppColors.textDim, maxLines = 1)
+                        Text((if (replay) "↺ " else "") + "${hhmm(p.start)}–${hhmm(p.stop)}",
+                            style = if (isTv) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
+                            color = if (selected) Color(0xFF0D1117) else if (replay) AppColors.accent else GuideColors.time, maxLines = 1)
                     }
                 }
             }
-            // Rote Linie: jetzt.
-            if (now in windowStart until end) {
-                Box(Modifier.offset(x = slotW * ((now - windowStart).toFloat() / SLOT_SECS)).width(2.dp).fillMaxHeight().background(Color(0xFFE53935)))
-            }
         }
     }
+}
+
+/** Farben des TV-Guides: hoher Kontrast auch auf Fernsehern mit kräftigem Bildmodus. */
+private object GuideColors {
+    val block = Color(0xFF1B2430)
+    val live = Color(0xFF263447)
+    val progress = Color(0x334FC3F7)
+    val selected = Color(0xFF4FC3F7)
+    val rowSelected = Color(0xFF2B3A4E)
+    val time = Color(0xFFC9D1D9)
+    val description = Color(0xFFD0D7DE)
+    val now = Color(0xFFFF5252)
 }
