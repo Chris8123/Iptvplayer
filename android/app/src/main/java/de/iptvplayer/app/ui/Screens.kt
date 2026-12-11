@@ -162,6 +162,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
                   true
               },
       ) {
+        UpdateDialog(rememberUpdater())
         when (val s = state) {
             UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -820,6 +821,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
 
             SettingsSection("Smart Home")
             SettingsEntry("Home Assistant (MQTT)", haSummary()) { page = "ha" }
+
+            SettingsSection("App")
+            val updater = rememberUpdater()
+            SettingsEntry("App-Update", updateSummary(updater)) { onUpdateEntry(updater) }
             Spacer(Modifier.height(24.dp))
         }
     }

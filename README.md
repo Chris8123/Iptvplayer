@@ -100,3 +100,31 @@ Gebaut wird nur für ARM (`arm64-v8a`, `armeabi-v7a`), passend für Handys und a
 - Übersicht: Länderpräfix und Qualität (4K/UHD/HD) als Kennzeichen, Trenner-Einträge („#####“) werden beim Import entfernt
 
 Noch nicht: VOD (Phase 4).
+
+## App-Update über GitHub Releases (ab 0.8.0)
+
+Die App sucht beim Start (höchstens alle 6 Stunden) und unter **Einstellungen → App → App-Update**
+nach einem neueren Release in diesem Repository. Ist eines da, zeigt sie die Versionshinweise,
+lädt die APK, prüft sie und öffnet den Android-Installer. Du bestätigst die Installation einmal,
+die App wird ohne Datenverlust aktualisiert.
+
+Geprüft wird vor der Installation:
+1. nur HTTPS, nur dieses Repository (`Chris8123/Iptvplayer`), Weiterleitungen nur zu GitHub-Servern,
+2. Größe und **SHA-256** der APK gegen die Datei `<apk>.sha256` im selben Release,
+3. Paketname, höhere Versionsnummer und **Signatur-Zertifikat** gegen die installierte App.
+
+Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für den IPTV Player.
+Die App öffnet die Einstellung selbst; auf dem Fire TV: *Einstellungen → Mein Fire TV →
+Entwickleroptionen → Apps unbekannter Herkunft → IPTV Player*.
+
+### Neues Release veröffentlichen
+
+1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.8.1`).
+2. Committen, dann Tag pushen: `git tag v0.8.1 && git push origin v0.8.1`.
+3. Der Workflow **Release** (`.github/workflows/release.yml`) baut die APK, signiert sie, prüft den
+   Signatur-Fingerabdruck, erzeugt `iptv-player-0.8.1.apk` + `.sha256` und legt das Release an.
+
+Einmalig dafür vier **Repository-Secrets** anlegen (*Settings → Secrets and variables → Actions →
+New repository secret*): `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`,
+`SIGNING_KEY_PASSWORD`. Der Keystore selbst gehört **nie** ins Repository (`.gitignore` sperrt
+`*.keystore`, `*.jks`, `*.p12`).
