@@ -287,11 +287,13 @@ private fun categoryTitle(key: String) = when (key) {
 private fun SearchField(query: String, onChange: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val (exit, exitActions) = rememberTextFieldExit()
     OutlinedTextField(
         value = query, onValueChange = onChange, singleLine = true,
         label = { Text("Titel suchen") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).focusRequester(focus),
+        keyboardActions = exitActions,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).focusRequester(focus).then(exit),
     )
 }
 
@@ -333,14 +335,18 @@ private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, 
             GridCells.Adaptive(posterMin), modifier,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(st.items, key = { "${it.kind}|${it.id}" }) { item -> PosterCard(item, onClick = { onDetail(item) }) }
+            // Suche: Kategorie anzeigen, in der der Titel gefunden wurde.
+            val searching = st.query.isNotBlank()
+            items(st.items, key = { "${it.kind}|${it.id}" }) { item ->
+                PosterCard(item, onClick = { onDetail(item) }, category = if (searching) item.category else null)
+            }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterCard(item: VodItem, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, progress: Float? = null, subtitle: String? = null) {
+private fun PosterCard(item: VodItem, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, progress: Float? = null, subtitle: String? = null, category: String? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val dn = remember(item.name) { vodDisplayName(item.name) }
@@ -370,6 +376,11 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, onLongClick: (() -> U
             color = if (focused) AppColors.accent else AppColors.text, modifier = Modifier.padding(top = 4.dp))
         val meta = subtitle ?: listOfNotNull(item.year?.toString(), item.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
         if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, maxLines = 1)
+        category?.let { c ->
+            val d = remember(c) { displayName(c) }
+            Text("📁 " + listOfNotNull(d.country, d.name).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
