@@ -10,6 +10,7 @@ pub mod net;
 pub mod player;
 pub mod sanitize;
 pub mod store;
+pub mod update;
 pub mod vod;
 pub mod xtream;
 
@@ -42,6 +43,8 @@ pub enum CoreError {
     Epg { message: String },
     #[error("{message}")]
     Vod { message: String },
+    #[error("{message}")]
+    Update { message: String },
 }
 
 impl From<m3u::ParseError> for CoreError {

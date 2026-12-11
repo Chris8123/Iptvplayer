@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         bindHomeAssistant(viewModel, playerViewModel)
+        if (savedInstanceState == null) (application as IptvApp).updater.checkOnStart()
         setContent {
             AppTheme {
                 AppRoot(viewModel, playerViewModel, vodViewModel)

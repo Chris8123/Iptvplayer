@@ -21,10 +21,23 @@ android {
         // Fire TV Stick (2. Gen.) läuft mit Fire OS 6 = Android 7.1 (API 25).
         minSdk = 25
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.7.1"
+        versionCode = 20
+        versionName = "0.8.0"
         // Nur ARM: Handys und alle Fire-TV-Sticks. x86_64 (Emulator) ließ die APK über 30 MB wachsen.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    // CI (GitHub Actions): Schlüssel kommt aus GitHub Secrets über Umgebungsvariablen.
+    val ciKeystore = System.getenv("SIGNING_KEYSTORE_PATH")
+    signingConfigs {
+        if (ciKeystore != null) {
+            create("ci") {
+                storeFile = file(ciKeystore)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -32,9 +45,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Gleicher Schlüssel wie die bisherigen Debug-APKs: Update ohne Deinstallieren.
-            // (Vor dem Bauen phase2/signing/debug.keystore nach ~/.android/ kopieren.)
-            signingConfig = signingConfigs.getByName("debug")
+            // Gleicher Schlüssel wie die bisherigen APKs: Update ohne Deinstallieren.
+            // Lokal: phase2/signing/debug.keystore nach ~/.android/ kopieren. CI: Secrets (siehe README).
+            signingConfig = signingConfigs.getByName(if (ciKeystore != null) "ci" else "debug")
         }
     }
     compileOptions {

@@ -3,6 +3,7 @@ package de.iptvplayer.app
 import android.app.Application
 import de.iptvplayer.app.data.SecureStore
 import de.iptvplayer.app.ha.HomeAssistant
+import de.iptvplayer.app.update.AppUpdater
 import de.iptvplayer.core.GroupVisibility
 import de.iptvplayer.core.LogoCache
 import de.iptvplayer.core.PlaylistStore
@@ -26,6 +27,9 @@ class IptvApp : Application() {
 
     /** Home Assistant über MQTT (standardmäßig aus). */
     val homeAssistant by lazy { HomeAssistant(this, secureStore) }
+
+    /** App-Update über GitHub Releases. */
+    val updater by lazy { AppUpdater(this) }
 
     override fun onCreate() {
         super.onCreate()
