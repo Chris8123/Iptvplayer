@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Playlist-, Xtream-API- und Logo-Downloads laufen im Rust-Kern (rustls, eigene Prüfungen,
+     kein Downgrade bei Weiterleitungen). Java/Kotlin macht nur die Stream-Wiedergabe (ExoPlayer/OkHttp).
+
+     Klartext (http://) muss für Streams erlaubt sein: Xtream-Panels liefern Live-TV fast immer per
+     http aus und leiten auf wechselnde Server/IP-Adressen weiter, die hier nicht vorab bekannt
+     sind. Eine Domain-Liste ist deshalb nicht möglich. Ausgleich: Jede Weiterleitung prüft der
+     Rust-Kern (kein HTTPS→HTTP, nicht aufs Gerät selbst), und die App warnt bei http-Playlists. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <!-- Keine Nutzer-Zertifikate: verhindert Mitlesen per installiertem Proxy-Zertifikat. -->
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

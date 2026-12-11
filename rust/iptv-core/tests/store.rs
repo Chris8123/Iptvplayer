@@ -1,0 +1,861 @@
+//! Import in die lokale Datenbank gegen einen lokalen Testserver.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+use std::time::Duration;
+
+use iptv_core::net::FetchLimits;
+use iptv_core::store::PlaylistStore;
+use iptv_core::xtream::resolve_stream_url;
+use iptv_core::CoreError;
+
+fn server(handler: fn(&str) -> Vec<u8>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let _ = s.write_all(&handler(&path));
+            });
+        }
+    });
+    port
+}
+
+fn ok(body: &str) -> Vec<u8> {
+    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+}
+fn not_found() -> Vec<u8> {
+    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+}
+
+fn limits() -> FetchLimits {
+    FetchLimits { total_timeout: Duration::from_secs(5), ..FetchLimits::default() }
+}
+
+fn tmp_db() -> (tempdir::Dir, String) {
+    let d = tempdir::Dir::new();
+    let p = d.0.join("pl.db").to_string_lossy().to_string();
+    (d, p)
+}
+
+mod tempdir {
+    pub struct Dir(pub std::path::PathBuf);
+    impl Dir {
+        pub fn new() -> Self {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let p = std::env::temp_dir().join(format!("iptv-store-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+            std::fs::create_dir_all(&p).unwrap();
+            Dir(p)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+const M3U_MIXED: &str = "#EXTM3U\n\
+#EXTINF:-1 group-title=\"Sport\",Sport 1\nhttp://h.example/live/chris/geheim/1.ts\n\
+#EXTINF:-1 group-title=\"Filme\",Film A\nhttp://h.example/movie/chris/geheim/2.mkv\n\
+#EXTINF:-1 group-title=\"Serien\",Serie S01E01\nhttp://h.example/series/chris/geheim/3.mp4\n\
+#EXTINF:-1 group-title=\"'); DROP TABLE channel;--\",News\nhttp://h.example/chris/geheim/4\n";
+
+#[test]
+fn m3u_import_skips_vod_and_masks_credentials() {
+    let port = server(|p| if p.starts_with("/get.php") { ok(M3U_MIXED) } else { not_found() });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path.clone()).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim&type=m3u_plus");
+    let s = store.import_with(&url, &limits()).unwrap();
+    assert!(!s.via_xtream_api, "player_api.php gibt 404 → M3U-Rückfall");
+    assert_eq!((s.live_channels, s.vod_entries, s.groups), (2, 2, 2));
+    let groups = store.groups().unwrap();
+    assert_eq!(groups[0].name.as_deref(), Some("Sport"));
+    assert_eq!(groups[1].name.as_deref(), Some("'); DROP TABLE channel;--"));
+    let ch = store.channels(Some("Sport".into()), 0, 100).unwrap();
+    assert_eq!(ch[0].url, "http://h.example/live/{U}/{P}/1.ts");
+    assert_eq!(resolve_stream_url(ch[0].url.clone(), url.clone()), "http://h.example/live/chris/geheim/1.ts");
+    assert_eq!(store.channels(Some("'); DROP TABLE channel;--".into()), 0, 100).unwrap().len(), 1);
+    drop(store);
+    // Passwort darf nicht in der Datenbankdatei stehen.
+    let mut all = Vec::new();
+    for suffix in ["", "-wal"] {
+        if let Ok(b) = std::fs::read(format!("{path}{suffix}")) {
+            all.extend(b);
+        }
+    }
+    assert!(!all.windows(6).any(|w| w == b"geheim"), "Passwort im Klartext in der DB");
+    // Daten überleben einen Neustart.
+    let store = PlaylistStore::new(path).unwrap();
+    assert_eq!(store.summary().unwrap().unwrap().live_channels, 2);
+}
+
+#[test]
+fn xtream_api_loads_live_only_in_panel_order() {
+    let port = server(|p| {
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"2","category_name":"Nachrichten"},{"category_id":"1","category_name":"Sport"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            ok(r#"[{"name":"Sport 1","stream_id":10,"category_id":"1"},{"name":"N24","stream_id":"11","category_id":"2","stream_icon":"http://l.example/n.png"},{"name":"X","stream_id":"../1","category_id":"2"}]"#)
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let s = store
+        .import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=m3u8"), &limits())
+        .unwrap();
+    assert!(s.via_xtream_api);
+    assert_eq!((s.live_channels, s.groups, s.skipped_entries), (2, 2, 1));
+    let g: Vec<_> = store.groups().unwrap().into_iter().map(|g| g.name.unwrap()).collect();
+    assert_eq!(g, ["Nachrichten", "Sport"]);
+    let ch = store.channels(Some("Nachrichten".into()), 0, 10).unwrap();
+    assert_eq!(ch[0].url, format!("http://127.0.0.1:{port}/live/{{U}}/{{P}}/11.m3u8"));
+    assert_eq!(ch[0].logo.as_deref(), Some("http://l.example/n.png"));
+}
+
+#[test]
+fn failed_import_keeps_old_data() {
+    let port = server(|p| match p {
+        "/gut.m3u" => ok("#EXTM3U\n#EXTINF:-1,A\nhttp://a.example/1\n"),
+        "/html" => ok("<html>Fehler</html>"),
+        _ => not_found(),
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/gut.m3u"), &limits()).unwrap();
+    assert_eq!(store.import_with(&format!("http://127.0.0.1:{port}/html"), &limits()), Err(CoreError::NotAPlaylist));
+    assert!(matches!(store.import_with(&format!("http://127.0.0.1:{port}/weg"), &limits()), Err(CoreError::Http { status: 404 })));
+    assert_eq!(store.channels(None, 0, 10).unwrap().len(), 1);
+    assert_eq!(store.summary().unwrap().unwrap().live_channels, 1);
+}
+
+#[test]
+fn corrupt_database_is_recreated() {
+    let (_d, path) = tmp_db();
+    std::fs::write(&path, b"das ist keine sqlite-datei, sondern muell".repeat(200)).unwrap();
+    let store = PlaylistStore::new(path).unwrap();
+    assert_eq!(store.summary().unwrap(), None);
+    assert!(store.groups().unwrap().is_empty());
+}
+
+#[test]
+fn paging_and_page_cap() {
+    let port = server(|_| {
+        let mut s = String::from("#EXTM3U\n");
+        for i in 0..1000 {
+            s.push_str(&format!("#EXTINF:-1 group-title=\"G\",K{i}\nhttp://a.example/{i}\n"));
+        }
+        ok(&s)
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/x.m3u"), &limits()).unwrap();
+    let p = store.channels(Some("G".into()), 990, 100).unwrap();
+    assert_eq!(p.len(), 10);
+    assert_eq!(p[0].name, "K990");
+    assert_eq!(store.channels(Some("G".into()), 0, u32::MAX).unwrap().len(), 1000);
+}
+
+#[test]
+fn oversized_api_answer_falls_back_to_m3u() {
+    let port = server(|p| {
+        if p.contains("get_live_categories") {
+            ok("[]")
+        } else if p.contains("get_live_streams") {
+            // Behauptet 200 MB → über dem API-Limit → Rückfall auf get.php
+            b"HTTP/1.1 200 OK\r\nContent-Length: 209715200\r\nConnection: close\r\n\r\n[".to_vec()
+        } else if p.starts_with("/get.php") {
+            ok("#EXTM3U\n#EXTINF:-1,A\nhttp://h.example/live/u/p/1.ts\n")
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let s = store.import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p"), &limits()).unwrap();
+    assert!(!s.via_xtream_api);
+    assert_eq!(s.live_channels, 1);
+}
+
+#[test]
+fn deeply_nested_json_is_rejected_without_crash() {
+    let port = server(|p| {
+        if p.contains("get_live_categories") {
+            ok(&"[".repeat(100_000))
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    // API kaputt → Rückfall → get.php 404
+    let r = store.import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p"), &limits());
+    assert_eq!(r, Err(CoreError::Http { status: 404 }));
+}
+
+const M3U_PLANTED: &str = "#EXTM3U\n\
+#EXTINF:-1 group-title=\"A\",Echt\nhttp://h.example/live/chris/geheim/1.ts\n\
+#EXTINF:-1 group-title=\"A\",Falle\nhttp://evil.example/live/{U}/{P}/2.ts\n";
+
+/// Pentest F-18: Ein Playlist-Eintrag mit dem Platzhalter darf beim Abspielen
+/// nicht die Zugangsdaten an einen fremden Server bekommen.
+#[test]
+fn planted_placeholder_is_rejected() {
+    let port = server(|p| if p.starts_with("/get.php") { ok(M3U_PLANTED) } else { not_found() });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim");
+    let s = store.import_with(&url, &limits()).unwrap();
+    assert_eq!((s.live_channels, s.skipped_entries), (1, 1));
+    let ch = store.channels(Some("A".into()), 0, 10).unwrap();
+    assert_eq!(ch.len(), 1);
+    let src = iptv_core::player::prepare_stream(ch[0].url.clone(), url, None, None).unwrap();
+    assert_eq!(src.url, "http://h.example/live/chris/geheim/1.ts");
+}
+
+#[test]
+fn channel_prefs_favorites_and_settings() {
+    use iptv_core::store::{ChannelPrefs, LastPlayed, PlayerSettings};
+    let port = server(|p| if p.starts_with("/get.php") { ok(M3U_MIXED) } else { not_found() });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path.clone()).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim");
+    store.import_with(&url, &limits()).unwrap();
+    let sport = store.channels(Some("Sport".into()), 0, 10).unwrap()[0].url.clone();
+    let news = store.channels(Some("'); DROP TABLE channel;--".into()), 0, 10).unwrap()[0].url.clone();
+
+    assert_eq!(store.channel_prefs(sport.clone()).unwrap(), ChannelPrefs::default());
+    // Werte werden begrenzt und bereinigt.
+    store
+        .set_channel_prefs(
+            news.clone(),
+            ChannelPrefs { favorite: true, audio_delay_ms: 99_999, audio_lang: Some("de\u{202E}u".into()), subtitle_lang: Some("x".repeat(500)) },
+        )
+        .unwrap();
+    let p = store.channel_prefs(news.clone()).unwrap();
+    assert_eq!(p.audio_delay_ms, 5000);
+    assert_eq!(p.audio_lang.as_deref(), Some("deu"));
+    assert_eq!(p.subtitle_lang.unwrap().len(), 64);
+    std::thread::sleep(Duration::from_millis(1100));
+    store.set_channel_prefs(sport.clone(), ChannelPrefs { favorite: true, audio_delay_ms: -120, ..Default::default() }).unwrap();
+    // Änderung an anderen Werten behält die Favoriten-Reihenfolge.
+    store.set_channel_prefs(news.clone(), ChannelPrefs { favorite: true, audio_delay_ms: 40, ..Default::default() }).unwrap();
+    let favs: Vec<String> = store.favorites().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(favs, ["News", "Sport 1"]);
+
+    // Sortieren (Favoriten-Verwaltung): unbekannte URLs/Injection wirkungslos.
+    store.reorder_favorites(vec![sport.clone(), "x' OR 1=1 --".into(), news.clone()]).unwrap();
+    let favs: Vec<String> = store.favorites().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(favs, ["Sport 1", "News"]);
+    // Mehrere entfernen: Lip-Sync bleibt erhalten.
+    assert_eq!(store.remove_favorites(vec![sport.clone(), news.clone(), "nix".into()]).unwrap(), 2);
+    assert!(store.favorites().unwrap().is_empty());
+    assert_eq!(store.channel_prefs(sport.clone()).unwrap().audio_delay_ms, -120);
+    store.set_channel_prefs(news.clone(), ChannelPrefs { favorite: true, audio_delay_ms: 40, ..Default::default() }).unwrap();
+    store.set_channel_prefs(sport.clone(), ChannelPrefs { favorite: true, audio_delay_ms: -120, ..Default::default() }).unwrap();
+
+    // Favoriten und Lip-Sync überleben einen Neuimport.
+    store.import_with(&url, &limits()).unwrap();
+    assert_eq!(store.channel_prefs(sport.clone()).unwrap().audio_delay_ms, -120);
+    assert_eq!(store.favorites().unwrap().len(), 2);
+    // Standardwerte löschen den Eintrag.
+    store.set_channel_prefs(sport.clone(), ChannelPrefs::default()).unwrap();
+    assert_eq!(store.favorites().unwrap().len(), 1);
+
+    assert_eq!(store.player_settings().unwrap(), PlayerSettings::default());
+    let s = PlayerSettings { prefer_software_decoder: true, buffer_profile: 200, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true };
+    store.set_player_settings(s).unwrap();
+    assert_eq!(store.player_settings().unwrap().buffer_profile, 2, "Profil wird begrenzt");
+
+    assert_eq!(store.last_played().unwrap(), None);
+    let last = LastPlayed { url: news.clone(), group: None, from_favorites: true };
+    store.set_last_played(last.clone()).unwrap();
+    assert!(store.set_last_played(LastPlayed { url: String::new(), group: None, from_favorites: false }).is_err());
+    drop(store);
+    let store = PlaylistStore::new(path).unwrap();
+    assert_eq!(store.last_played().unwrap(), Some(last));
+    assert!(store.player_settings().unwrap().reverse_zapping);
+}
+
+const M3U_EPG: &str = "#EXTM3U url-tvg=\"http://127.0.0.1:1/epg.xml\"\n\
+#EXTINF:-1 tvg-id=\"Erste.de\" group-title=\"DE\",Das Erste\nhttp://h.example/1.ts\n\
+#EXTINF:-1 tvg-id=\"bbc.uk\" group-title=\"UK\",BBC\nhttp://h.example/2.ts\n";
+
+fn epg_xml() -> String {
+    // Sendungen relativ zu „jetzt“ (Server-Handler sind fn-Zeiger, daher hier berechnet).
+    let fmt = |t: i64| {
+        let d = t.div_euclid(86_400);
+        let s = t.rem_euclid(86_400);
+        // civil_from_days (Hinnant)
+        let z = d + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+        format!("{y:04}{m:02}{day:02}{:02}{:02}{:02} +0000", s / 3600, s % 3600 / 60, s % 60)
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let p = |ch: &str, a: i64, b: i64, t: &str| {
+        format!("<programme start=\"{}\" stop=\"{}\" channel=\"{ch}\"><title>{t}</title></programme>", fmt(now + a), fmt(now + b))
+    };
+    format!(
+        "<tv>{}{}{}{}{}</tv>",
+        p("erste.de", -600, 600, "Jetzt"),
+        p("ERSTE.DE", 600, 1800, "Danach"),
+        p("erste.de", -86_400, -80_000, "Uralt"),
+        p("erste.de", 30 * 86_400, 30 * 86_400 + 60, "Zu weit"),
+        p("bbc.uk", -60, 60, "BBC News"),
+    )
+}
+
+#[test]
+fn epg_import_now_next_and_filters() {
+    let port = server(|p| {
+        if p.starts_with("/list.m3u") {
+            ok(M3U_EPG)
+        } else if p.starts_with("/epg.xml") {
+            ok(&epg_xml())
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/list.m3u"), &limits()).unwrap();
+    let epg = format!("http://127.0.0.1:{port}/epg.xml");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+
+    // Playlist-EPG-URLs auf das Gerät selbst sind gesperrt.
+    assert!(matches!(store.import_epg_from(&[(epg.clone(), true)], &["erste.de".into()].into(), &limits(), now), Err(CoreError::BlockedHost)));
+
+    // Gruppe „UK“ ausgeblendet: BBC wird nicht gespeichert.
+    let wanted: std::collections::HashSet<String> = ["erste.de".to_string()].into();
+    let s = store.import_epg_from(&[(epg.clone(), false)], &wanted, &limits(), now).unwrap();
+    assert_eq!((s.programmes, s.channels), (2, 1), "alt/zu weit/BBC aussortiert");
+    let nn = store.now_next(vec!["Erste.de".into(), "bbc.uk".into(), "fehlt".into()], now).unwrap();
+    assert_eq!(nn[0].current.as_ref().unwrap().title, "Jetzt");
+    assert_eq!(nn[0].next.as_ref().unwrap().title, "Danach");
+    assert_eq!(nn[0].tvg_id, "Erste.de");
+    assert!(nn[1].current.is_none() && nn[2].next.is_none());
+    assert_eq!(store.programmes("erste.de".into(), now, now + 3600).unwrap().len(), 2);
+    assert_eq!(store.epg_summary().unwrap().unwrap().programmes, 2);
+
+    // Fehlgeschlagener Import behält den alten Stand.
+    let bad = format!("http://127.0.0.1:{port}/nix.xml");
+    assert!(store.import_epg_from(&[(bad, false)], &wanted, &limits(), now).is_err());
+    assert_eq!(store.now_next(vec!["erste.de".into()], now).unwrap()[0].current.as_ref().unwrap().title, "Jetzt");
+}
+
+/// Der minutenlange EPG-Import darf Favoriten/Lip-Sync nicht blockieren (eigene Datei).
+#[test]
+fn epg_write_lock_does_not_block_main_db() {
+    let (_d, path) = tmp_db();
+    std::fs::write(format!("{path}.epg"), b"kaputt".repeat(500)).unwrap();
+    let store = PlaylistStore::new(path.clone()).unwrap();
+    assert_eq!(store.epg_summary().unwrap(), None, "defekte EPG-Datei neu angelegt");
+    let lock = rusqlite::Connection::open(format!("{path}.epg")).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE; DELETE FROM epg;").unwrap();
+    let t = std::time::Instant::now();
+    store
+        .set_channel_prefs("http://a.example/1.ts".into(), iptv_core::store::ChannelPrefs { favorite: true, ..Default::default() })
+        .unwrap();
+    assert!(t.elapsed() < Duration::from_secs(1));
+    // Lesen des Programmführers geht während des Imports weiter (WAL).
+    assert!(store.now_next(vec!["x".into()], 0).is_ok());
+    lock.execute_batch("ROLLBACK").unwrap();
+}
+
+/// Leistung: 300 000 Sendungen (≈ 60 MB XMLTV), davon 1/3 gewünscht. `cargo test --release -- --ignored epg_perf`
+#[test]
+#[ignore]
+fn epg_perf() {
+    use std::io::Write;
+    let (d, path) = tmp_db();
+    let xml_path = d.0.join("big.xml");
+    let mut f = std::io::BufWriter::new(std::fs::File::create(&xml_path).unwrap());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    writeln!(f, "<tv>").unwrap();
+    for ch in 0..3000 {
+        for i in 0..100 {
+            // Zeiten ohne Formatierungsaufwand: fester Tag, Testfenster unten weit gefasst.
+            writeln!(f, "<programme start=\"2026121{}{:02}{:02}00 +0000\" stop=\"2026121{}{:02}{:02}59 +0000\" channel=\"ch{ch}.de\"><title>Sendung {i} mit etwas Text</title><desc>Beschreibung der Sendung {i} auf Kanal {ch}, ein paar Sätze lang, damit es realistisch wird.</desc></programme>",
+                i / 24 % 10, i % 24, (ch % 6) * 10, i / 24 % 10, i % 24, (ch % 6) * 10 + 9).unwrap();
+        }
+    }
+    writeln!(f, "</tv>").unwrap();
+    drop(f);
+    let size = std::fs::metadata(&xml_path).unwrap().len();
+    let store = PlaylistStore::new(path).unwrap();
+    let wanted: std::collections::HashSet<String> = (0..3000).filter(|c| c % 3 == 0).map(|c| format!("ch{c}.de")).collect();
+    let body = std::fs::read(&xml_path).unwrap();
+    static BODY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BODY.set(body).ok();
+    let port = server(|_| {
+        let b = BODY.get().unwrap();
+        let mut r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len()).into_bytes();
+        r.extend_from_slice(b);
+        r
+    });
+    let t = std::time::Instant::now();
+    let _ = now;
+    let s = store.import_epg_from(&[(format!("http://127.0.0.1:{port}/e.xml"), false)], &wanted, &limits(), parse_now()).unwrap();
+    eprintln!("EPG {} MB: {} Sendungen in {:?}", size / 1_000_000, s.programmes, t.elapsed());
+    assert!(s.programmes > 20_000);
+}
+
+fn parse_now() -> i64 {
+    iptv_core::epg::parse_time("20261213000000 +0000").unwrap()
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+fn status(code: u16) -> Vec<u8> {
+    format!("HTTP/1.1 {code} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+}
+
+/// Xtream-Panel, dessen xmltv.php gesperrt ist (Chris' Fall): Rückfall auf die API pro Sender.
+fn xtream_panel(p: &str) -> Vec<u8> {
+    use base64::Engine;
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let now = unix_now();
+    if p.contains("action=get_live_categories") {
+        ok(r#"[{"category_id":"1","category_name":"DE"},{"category_id":"2","category_name":"UK"}]"#)
+    } else if p.contains("action=get_live_streams") {
+        ok(r#"[{"name":"Das Erste","stream_id":10,"category_id":"1","epg_channel_id":"Erste.de"},
+               {"name":"ZDF","stream_id":11,"category_id":"1","epg_channel_id":"zdf.de"},
+               {"name":"BBC","stream_id":12,"category_id":"2","epg_channel_id":"bbc.uk"},
+               {"name":"Ohne","stream_id":13,"category_id":"1"}]"#)
+    } else if p.starts_with("/xmltv.php") {
+        status(403)
+    } else if p.contains("get_simple_data_table") && p.contains("stream_id=10") {
+        ok(&format!(
+            r#"{{"epg_listings":[
+              {{"title":"{}","description":"{}","start_timestamp":"{}","stop_timestamp":{}}},
+              {{"title":"{}","start_timestamp":{},"stop_timestamp":"{}"}},
+              {{"title":"{}","start_timestamp":"x","stop_timestamp":"y"}},
+              {{"title":"!!kein base64!!","start_timestamp":{},"stop_timestamp":{}}},
+              {{"title":"{}","start_timestamp":{},"stop_timestamp":{}}},
+              {{"title":"{}","start_timestamp":{},"stop_timestamp":{}}}
+            ]}}"#,
+            b64("Tagesschau"), b64("Nachrichten\nmit Umbruch"), now - 600, now + 600,
+            b64("Tatort"), now + 600, now + 1800,
+            b64("Kaputte Zeit"),
+            now + 1800, now + 2400,
+            b64("Rückwärts"), now + 3000, now + 2900,
+            b64("Zwei Tage lang"), now + 4000, now + 4000 + 2 * 86_400,
+        ))
+    } else if p.contains("get_simple_data_table") && p.contains("stream_id=11") {
+        status(500)
+    } else if p.contains("get_simple_data_table") {
+        // BBC ist ausgeblendet und darf gar nicht abgefragt werden.
+        assert!(!p.contains("stream_id=12"), "ausgeblendete Gruppe abgefragt");
+        not_found()
+    } else {
+        not_found()
+    }
+}
+
+#[test]
+fn xtream_epg_falls_back_to_api_per_channel() {
+    let port = server(xtream_panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let s = store.import_epg(url, vec!["UK".into()]).unwrap();
+    assert_eq!(s.source, "Xtream-API");
+    assert_eq!((s.programmes, s.channels), (3, 1), "Klartext-Titel bleibt, kaputte Zeiten fliegen raus");
+    let note = s.note.clone().unwrap();
+    assert!(note.contains("xmltv.php: Server antwortete mit HTTP 403"), "{note}");
+    assert!(note.contains("1 von 3 Sendern mit Sendungen"), "{note}");
+    assert!(!note.contains("geheim") && !note.contains("127.0.0.1"), "keine URL/Zugangsdaten: {note}");
+    let nn = store.now_next(vec!["erste.de".into()], unix_now()).unwrap();
+    assert_eq!(nn[0].current.as_ref().unwrap().title, "Tagesschau");
+    assert_eq!(nn[0].current.as_ref().unwrap().description.as_deref(), Some("Nachrichten mit Umbruch"));
+    assert_eq!(nn[0].next.as_ref().unwrap().title, "Tatort");
+    // Zusammenfassung übersteht den Neustart samt Quelle und Hinweis.
+    let again = store.epg_summary().unwrap().unwrap();
+    assert_eq!((again.source.as_str(), again.note), ("Xtream-API", Some(note)));
+}
+
+#[test]
+fn xtream_epg_error_has_reason_but_no_url() {
+    fn panel(p: &str) -> Vec<u8> {
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"1","category_name":"DE"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            ok(r#"[{"name":"A","stream_id":10,"category_id":"1","epg_channel_id":"a.de"}]"#)
+        } else if p.starts_with("/xmltv.php") {
+            status(404)
+        } else if p.contains("get_simple_data_table") {
+            ok("<html>kein json</html>")
+        } else {
+            not_found()
+        }
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=chris&password=geheim&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let msg = store.import_epg(url, vec![]).unwrap_err().to_string();
+    assert!(msg.contains("HTTP 404") && msg.contains("API: Antwort ist kein gültiges JSON/XML"), "{msg}");
+    assert!(msg.contains("Tipp"), "{msg}");
+    assert!(!msg.contains("geheim") && !msg.contains("chris") && !msg.contains("127.0.0.1"), "{msg}");
+}
+
+/// Pentest: Server antwortet auf jede EPG-Anfrage mit Fehler → nach wenigen Versuchen aufgeben,
+/// nicht 3000 Sender × Timeout durchprobieren.
+#[test]
+fn api_epg_gives_up_when_everything_fails() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn panel(p: &str) -> Vec<u8> {
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"1","category_name":"DE"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            let items: Vec<String> =
+                (0..500).map(|i| format!(r#"{{"name":"S{i}","stream_id":{i},"category_id":"1","epg_channel_id":"s{i}.de"}}"#)).collect();
+            ok(&format!("[{}]", items.join(",")))
+        } else if p.contains("get_simple_data_table") {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            status(503)
+        } else {
+            status(403)
+        }
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let msg = store.import_epg(url, vec![]).unwrap_err().to_string();
+    assert!(msg.contains("HTTP 503"), "{msg}");
+    let n = CALLS.load(Ordering::SeqCst);
+    assert!(n <= 24, "{n} Anfragen trotz durchgehender Fehler");
+}
+
+/// Wie `server`, der Handler sieht aber die ganze Anfrage (Kopfzeilen).
+fn server_req(handler: fn(&str) -> Vec<u8>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let _ = s.write_all(&handler(&String::from_utf8_lossy(&buf[..n])));
+            });
+        }
+    });
+    port
+}
+
+fn path_of(req: &str) -> &str {
+    req.split_whitespace().nth(1).unwrap_or("/")
+}
+
+fn panel_lists(p: &str) -> Option<Vec<u8>> {
+    if p.contains("action=get_live_categories") {
+        Some(ok(r#"[{"category_id":"1","category_name":"DE"}]"#))
+    } else if p.contains("action=get_live_streams") {
+        Some(ok(r#"[{"name":"DE: ARD HD","stream_id":10,"category_id":"1","epg_channel_id":"ard.panel"},
+                    {"name":"DE: ZDF HD","stream_id":11,"category_id":"1"}]"#))
+    } else {
+        None
+    }
+}
+
+/// Panel sperrt xmltv.php für unbekannte Clients (503), liefert aber an „okhttp“.
+#[test]
+fn xmltv_retry_with_player_user_agent() {
+    fn panel(req: &str) -> Vec<u8> {
+        let p = path_of(req);
+        if let Some(r) = panel_lists(p) {
+            return r;
+        }
+        if p.starts_with("/xmltv.php") {
+            if req.to_ascii_lowercase().contains("user-agent: okhttp/") {
+                let now = unix_now();
+                let t = |s: i64| iptv_core::epg::format_time_for_tests(s);
+                return ok(&format!(
+                    r#"<tv><programme start="{}" stop="{}" channel="ard.panel"><title>Tagesschau</title></programme></tv>"#,
+                    t(now - 60),
+                    t(now + 600)
+                ));
+            }
+            return status(503);
+        }
+        not_found()
+    }
+    let port = server_req(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let s = store.import_epg(url, vec![]).unwrap();
+    assert_eq!((s.programmes, s.source.as_str()), (1, "Anbieter (XMLTV)"));
+    assert!(s.note.unwrap().contains("zweiter Versuch"));
+}
+
+/// get_simple_data_table liefert leere Listen, get_short_epg die Sendungen.
+#[test]
+fn api_switches_to_short_epg() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static FULL: AtomicUsize = AtomicUsize::new(0);
+    fn panel(p: &str) -> Vec<u8> {
+        use base64::Engine;
+        if let Some(r) = panel_lists(p) {
+            return r;
+        }
+        if p.contains("get_simple_data_table") {
+            FULL.fetch_add(1, Ordering::SeqCst);
+            return ok(r#"{"epg_listings":[]}"#);
+        }
+        if p.contains("get_short_epg") && p.contains("limit=") {
+            let now = unix_now();
+            let b = base64::engine::general_purpose::STANDARD.encode("Kurz-EPG");
+            // Zweiter Eintrag mit stop_ *und* end_timestamp: darf nicht verworfen werden.
+            return ok(&format!(
+                r#"{{"epg_listings":[{{"title":"{b}","start_timestamp":"{}","end_timestamp":"{}"}},{{"title":"{b}","start_timestamp":"{}","stop_timestamp":"{}","end_timestamp":"{}"}}]}}"#,
+                now - 60, now + 600, now + 600, now + 1200, now + 1200
+            ));
+        }
+        status(503)
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let s = store.import_epg(url, vec![]).unwrap();
+    assert_eq!((s.programmes, s.channels), (4, 2), "auch der Sender ohne tvg-id (Namensschlüssel), Eintrag mit beiden End-Feldern");
+    assert!(s.note.as_deref().unwrap().contains("get_short_epg"), "{:?}", s.note);
+    assert!(FULL.load(Ordering::SeqCst) <= 2, "nach dem Wechsel kein get_simple_data_table mehr");
+    let nn = store.now_next(vec!["~zdf".into()], unix_now()).unwrap();
+    assert_eq!(nn[0].current.as_ref().unwrap().title, "Kurz-EPG");
+    // Der Sender ohne tvg-id bekommt den Schlüssel, unter dem die App fragt.
+    let ch = store.channels(Some("DE".into()), 0, 10).unwrap();
+    assert_eq!(ch[1].tvg_id.as_deref(), Some("~zdf"));
+}
+
+/// Chris' Fall: xmltv.php 503, API liefert Einträge ohne Zeitstempel → Diagnose in der Meldung,
+/// dann eigene Quelle mit fremden IDs, Zuordnung über den Namen.
+#[test]
+fn api_diagnostics_and_custom_source_by_name() {
+    fn panel(p: &str) -> Vec<u8> {
+        if let Some(r) = panel_lists(p) {
+            return r;
+        }
+        if p.contains("get_simple_data_table") || p.contains("get_short_epg") {
+            return ok(r#"{"epg_listings":[{"title":"QQ==","start":"2026-12-11 20:00:00","end":"2026-12-11 21:00:00"}]}"#);
+        }
+        if p.starts_with("/fremd.xml") {
+            let now = unix_now();
+            let t = iptv_core::epg::format_time_for_tests;
+            return ok(&format!(
+                r#"<tv><channel id="Das.Erste.de"><display-name>Das Erste</display-name></channel>
+                <channel id="ZDF.at"><display-name>ZDF</display-name></channel>
+                <channel id="ZDF.de"><display-name>ZDF</display-name></channel>
+                <channel id="RTL.de"><display-name>RTL</display-name></channel>
+                <programme start="{a}" stop="{b}" channel="Das.Erste.de"><title>Tagesschau</title></programme>
+                <programme start="{a}" stop="{b}" channel="ZDF.at"><title>heute</title></programme>
+                <programme start="{a}" stop="{b}" channel="ZDF.de"><title>heute (doppelt)</title></programme>
+                <programme start="{a}" stop="{b}" channel="RTL.de"><title>Nicht in der Liste</title></programme></tv>"#,
+                a = t(now - 60),
+                b = t(now + 600)
+            ));
+        }
+        status(503)
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+
+    let msg = store.import_epg(url.clone(), vec![]).unwrap_err().to_string();
+    assert!(msg.contains("xmltv.php: Server antwortete mit HTTP 503"), "{msg}");
+    assert!(msg.contains("2 Einträge erhalten, davon 2 ohne Zeitstempel"), "{msg}");
+
+    // Eigene Quelle: nur http(s), Länge begrenzt.
+    for bad in ["file:///etc/passwd", "javascript:alert(1)", "ftp://x.example/e.xml", &format!("https://x.example/{}", "a".repeat(3000))] {
+        assert!(store.set_epg_source_url(Some(bad.to_string())).is_err(), "{bad}");
+    }
+    store.set_epg_source_url(Some(format!(" http://127.0.0.1:{port}/fremd.xml "))).unwrap();
+    assert!(store.epg_source_url().unwrap().unwrap().ends_with("/fremd.xml"));
+    let s = store.import_epg(url, vec![]).unwrap();
+    assert_eq!(s.source, "Eigene EPG-Quelle");
+    assert_eq!((s.programmes, s.channels), (2, 2), "ARD→Das Erste, ZDF einmal, RTL nicht");
+    let now = unix_now();
+    let nn = store.now_next(vec!["ard.panel".into(), "~zdf".into()], now).unwrap();
+    assert_eq!(nn[0].current.as_ref().unwrap().title, "Tagesschau");
+    assert_eq!(nn[1].current.as_ref().unwrap().title, "heute");
+    assert!(s.note.unwrap().contains("xmltv.php"));
+    store.set_epg_source_url(None).unwrap();
+    assert_eq!(store.epg_source_url().unwrap(), None);
+}
+
+/// Echte öffentliche EPG-Datei gegen typische Panel-Namen ohne passende tvg-id.
+/// `EPG_FILE=/pfad/epg.xml.gz cargo test --test store -- --ignored real_public_epg`
+#[test]
+#[ignore]
+fn real_public_epg_matches_by_name() {
+    static BODY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BODY.set(std::fs::read(std::env::var("EPG_FILE").unwrap()).unwrap()).ok();
+    const NAMES: &[&str] = &[
+        "DE: DAS ERSTE HD", "DE: ZDF HD", "DE: RTL HD", "DE: SAT.1 HD", "DE: PRO 7 HD", "DE: KABEL 1 HD", "DE: RTL 2 HD", "DE: VOX HD",
+        "DE: 3SAT HD", "DE: ARTE HD", "DE: PHOENIX HD", "DE: ZDFNEO HD", "DE: ZDF INFO HD", "DE: WELT HD", "DE: N-TV HD", "DE: SPORT 1 HD",
+        "DE: DMAX HD", "DE: SIXX HD", "DE: TELE 5 HD", "DE: SUPER RTL HD", "DE: KIKA HD", "DE: WDR HD", "DE: NDR HD", "DE: BR HD",
+        "DE: EURONEWS", "DE: SPIEGEL TV WISSEN", "DE: WELT DER WUNDER TV SD", "DE: NITRO HD", "DE: ONE HD", "DE: TAGESSCHAU 24 HD",
+    ];
+    fn panel(p: &str) -> Vec<u8> {
+        if p.contains("action=get_live_categories") {
+            return ok(r#"[{"category_id":"1","category_name":"DE"}]"#);
+        }
+        if p.contains("action=get_live_streams") {
+            let items: Vec<String> =
+                NAMES.iter().enumerate().map(|(i, n)| format!(r#"{{"name":"{n}","stream_id":{i},"category_id":"1"}}"#)).collect();
+            return ok(&format!("[{}]", items.join(",")));
+        }
+        if p.starts_with("/epg") {
+            let b = BODY.get().unwrap();
+            let mut r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len()).into_bytes();
+            r.extend_from_slice(b);
+            return r;
+        }
+        status(503)
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    store.set_epg_source_url(Some(format!("http://127.0.0.1:{port}/epg"))).unwrap();
+    let s = store.import_epg(url, vec![]).unwrap();
+    let keys: Vec<String> = store.channels(Some("DE".into()), 0, 100).unwrap().into_iter().filter_map(|c| c.tvg_id).collect();
+    let nn = store.now_next(keys.clone(), unix_now()).unwrap();
+    let missing: Vec<&str> = nn.iter().filter(|n| n.current.is_none() && n.next.is_none()).map(|n| n.tvg_id.as_str()).collect();
+    eprintln!("{} Sendungen, {} von {} Sendern zugeordnet; ohne: {missing:?}", s.programmes, s.channels, keys.len());
+}
+
+/// Catch-up: Archivtage aus der API, Server-Zeitzone aus server_info, Timeshift-URL
+/// mit Platzhalter; außerhalb des Archivs / in der Zukunft / ohne Archiv: keine URL.
+#[test]
+fn catchup_from_xtream_archive() {
+    fn panel(p: &str) -> Vec<u8> {
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"1","category_name":"DE"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            ok(r#"[{"name":"ARD","stream_id":10,"category_id":"1","tv_archive":1,"tv_archive_duration":"3"},
+                   {"name":"ZDF","stream_id":"11","category_id":"1","tv_archive":"0","tv_archive_duration":7},
+                   {"name":"RTL","stream_id":12,"category_id":"1","tv_archive":1,"tv_archive_duration":"999"}]"#)
+        } else if p.starts_with("/player_api.php") && !p.contains("action=") {
+            // Server läuft auf UTC+1 (Ortszeit = Unix + 3600).
+            let now = unix_now();
+            let t = iptv_core::epg::format_time_for_tests(now + 3600);
+            let local = format!("{}-{}-{} {}:{}:{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12], &t[12..14]);
+            ok(&format!(r#"{{"user_info":{{"auth":1}},"server_info":{{"timestamp_now":{now},"time_now":"{local}"}}}}"#))
+        } else {
+            not_found()
+        }
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let ch = store.channels(Some("DE".into()), 0, 10).unwrap();
+    let urls: Vec<String> = ch.iter().map(|c| c.url.clone()).collect();
+    assert_eq!(store.archive_days(urls.clone()).unwrap(), vec![3, 0, 30], "999 Tage auf 30 begrenzt");
+    let now = unix_now();
+    // Sendung vor 2 h, 90 min lang → Startzeit in Server-Ortszeit (UTC+1), 90 Minuten.
+    let start = (now - 7200) / 60 * 60;
+    let u = store.catchup_url(urls[0].clone(), start, start + 5400, 0).unwrap().expect("im Archiv");
+    let t = iptv_core::epg::format_time_for_tests(start + 3600);
+    let stamp = format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12]);
+    assert_eq!(u, format!("http://127.0.0.1:{port}/timeshift/{{U}}/{{P}}/90/{stamp}/10.ts"));
+    assert!(!u.contains("/u/p/"), "Zugangsdaten erst beim Abspielen");
+    // Kein Archiv, zu alt, Zukunft, Unsinn.
+    assert_eq!(store.catchup_url(urls[1].clone(), start, start + 5400, 0).unwrap(), None);
+    assert_eq!(store.catchup_url(urls[0].clone(), now - 4 * 86_400, now - 4 * 86_400 + 600, 0).unwrap(), None);
+    assert_eq!(store.catchup_url(urls[0].clone(), now + 600, now + 1200, 0).unwrap(), None);
+    assert_eq!(store.catchup_url(urls[0].clone(), start, start - 1, 0).unwrap(), None);
+    assert_eq!(store.catchup_url(urls[0].clone(), i64::MIN, i64::MAX, 0).unwrap(), None);
+    assert_eq!(store.catchup_url("http://evil.example/live/{U}/{P}/10.ts".into(), start, start + 60, 0).unwrap(), None, "unbekannte URL");
+}
+
+#[test]
+fn reminders_limits_and_due() {
+    use iptv_core::store::{Reminder, MAX_REMINDERS};
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let now = unix_now();
+    let r = |start: i64, title: &str| Reminder { url: "http://x/live/{U}/{P}/1.ts".into(), channel: "ARD\u{0}".into(), title: title.into(), start, stop: start + 600 };
+    assert!(store.add_reminder(r(now + 120, "Tagesschau")).unwrap());
+    assert!(store.add_reminder(r(now + 7200, "Tatort")).unwrap());
+    assert!(!store.add_reminder(r(now - 10, "vorbei")).unwrap(), "schon begonnen");
+    assert!(!store.add_reminder(r(now + 40 * 86_400, "zu weit")).unwrap());
+    assert!(!store.add_reminder(Reminder { stop: now, ..r(now + 60, "x") }).unwrap(), "Ende vor Beginn");
+    let all = store.reminders().unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].channel, "ARD", "Steuerzeichen entfernt");
+    // Fällig mit 5 Minuten Vorlauf: nur die erste, danach weg.
+    let due = store.take_due_reminders(now, 300).unwrap();
+    assert_eq!(due.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Tagesschau"]);
+    assert!(store.take_due_reminders(now, 300).unwrap().is_empty());
+    // App war lange aus: alte Erinnerung wird gelöscht, aber nicht mehr gemeldet.
+    assert!(store.take_due_reminders(now + 7200 + 3600, 0).unwrap().is_empty());
+    assert!(store.reminders().unwrap().is_empty());
+    // Obergrenze
+    for i in 0..MAX_REMINDERS + 5 {
+        store.add_reminder(r(now + 1000 + i64::from(i), "n")).unwrap();
+    }
+    assert_eq!(store.reminders().unwrap().len(), MAX_REMINDERS as usize);
+    store.remove_reminder("http://x/live/{U}/{P}/1.ts".into(), now + 1000).unwrap();
+    assert_eq!(store.reminders().unwrap().len(), MAX_REMINDERS as usize - 1);
+}
+
+const M3U_NAMES: &str = "#EXTM3U
+#EXTINF:-1 group-title=\"DE|\",DE: ZDFneo HD
+http://h.example/live/a/b/1.ts
+#EXTINF:-1 group-title=\"DE|\",DE: ZDF HD
+http://h.example/live/a/b/2.ts
+#EXTINF:-1 group-title=\"Sport\",Sky Sport Bundesliga 1
+http://h.example/live/a/b/3.ts
+";
+
+#[test]
+fn find_channel_by_name() {
+    use iptv_core::player::ChannelPosition;
+    let port = server(|p| if p.starts_with("/list.m3u") { ok(M3U_NAMES) } else { not_found() });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/list.m3u"), &limits()).unwrap();
+    let groups = vec![Some("DE|".to_string()), Some("Sport".to_string())];
+    let pos = |g, i| Some(ChannelPosition { group_index: g, index: i });
+    assert_eq!(store.find_channel("zdf".into(), groups.clone()).unwrap(), pos(0, 1), "genauer Name vor „beginnt mit“");
+    assert_eq!(store.find_channel("ZDF neo".into(), groups.clone()).unwrap(), pos(0, 0));
+    assert_eq!(store.find_channel("bundesliga".into(), groups.clone()).unwrap(), pos(1, 0), "enthält");
+    assert_eq!(store.find_channel("bundesliga".into(), vec![Some("DE|".into())]).unwrap(), None, "ausgeblendete Gruppe");
+    assert_eq!(store.find_channel("' OR 1=1 --".into(), groups.clone()).unwrap(), None);
+    assert_eq!(store.find_channel("  ".into(), groups).unwrap(), None);
+}

@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "de.iptvplayer.core"
+cdylib_name = "iptv_core"
