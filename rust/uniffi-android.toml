@@ -1,0 +1,7 @@
+# Nur für die Android-App (siehe android/app/build.gradle.kts, generateUniffiBindings).
+# minSdk 25 (Fire OS 6): java.lang.ref.Cleaner gibt es erst ab API 33,
+# Reference.reachabilityFence erst ab API 28. Ohne diese Schalter stürzt die
+# App auf älteren Fire-TV-Sticks mit NoSuchMethodError ab.
+[defaults.bindings.kotlin]
+android = true
+java_8_compatible = true

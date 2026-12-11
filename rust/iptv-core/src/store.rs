@@ -1,0 +1,1339 @@
+//! Lokale Datenbank (SQLite) für die Live-TV-Liste.
+//!
+//! Die Playlist wird beim Import direkt aus dem Netz in die Datenbank gestreamt.
+//! Die App holt sich danach nur Gruppen und die Sender der gewählten Gruppe; die
+//! komplette Liste liegt nie im Java-Heap (wichtig für den Fire TV Stick).
+//! Filme und Serien werden in Phase 1 nicht gespeichert, nur gezählt.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+
+use crate::m3u::{self, Channel, Group};
+use crate::net::{self, FetchLimits};
+use crate::xtream::{self, Account};
+use crate::player::ChannelPosition;
+use crate::CoreError;
+
+/// Höchstzahl gespeicherter Live-Sender (Schutz gegen Platz-/Zeitfresser).
+pub const MAX_LIVE: usize = 300_000;
+/// Höchstzahl gelesener M3U-Einträge insgesamt (Live + VOD).
+const MAX_M3U_ENTRIES: usize = 5_000_000;
+/// Höchstzahl Sender, die pro Abfrage an die App gehen.
+const MAX_PAGE: u32 = 50_000;
+
+const SCHEMA: &str = "
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS grp (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE IF NOT EXISTS channel (
+    id INTEGER PRIMARY KEY, grp INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+    tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT);
+CREATE INDEX IF NOT EXISTS channel_grp ON channel (grp, id);
+CREATE INDEX IF NOT EXISTS channel_url ON channel (url);
+-- Nutzer-Einstellungen pro Sender. Schlüssel ist die gespeicherte (maskierte)
+-- Stream-URL: Sie bleibt bei Xtream über Neuimporte hinweg gleich.
+CREATE TABLE IF NOT EXISTS channel_pref (
+    url TEXT PRIMARY KEY, favorite_at INTEGER, audio_delay_ms INTEGER NOT NULL DEFAULT 0,
+    audio_lang TEXT, subtitle_lang TEXT);
+CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Catch-up: Sender (maskierte URL) mit Archiv beim Panel, Aufbewahrung in Tagen.
+CREATE TABLE IF NOT EXISTS archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);
+-- Filme/Serien: Merkliste und Wiedergabeposition. Schlüssel m:/s:/e: + Panel-ID
+-- (bleibt über Neuimporte gleich), `item` = Anzeige-Daten als JSON.
+CREATE TABLE IF NOT EXISTS vod_pref (
+    key TEXT PRIMARY KEY, kind INTEGER NOT NULL, item TEXT NOT NULL, episode TEXT,
+    position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+    watched_at INTEGER, favorite_at INTEGER);
+-- Erinnerungen an Sendungen (Home Assistant / Hinweis in der App).
+CREATE TABLE IF NOT EXISTS reminder (
+    url TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+    channel TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (url, start));
+";
+
+/// Höchstzahl gespeicherter Erinnerungen.
+pub const MAX_REMINDERS: u32 = 200;
+/// Verpasste Erinnerungen (App war aus) werden nur bis so lange nach Beginn noch gemeldet.
+const REMINDER_GRACE_SECS: i64 = 15 * 60;
+
+/// Erinnerung an eine Sendung. `url` ist die gespeicherte (maskierte) Sender-URL.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Reminder {
+    pub url: String,
+    pub channel: String,
+    pub title: String,
+    pub start: i64,
+    pub stop: i64,
+}
+
+/// Programmführer in einer eigenen Datei: Der minutenlange Import sperrt so
+/// nicht die Hauptdatenbank (Favoriten, Lip-Sync, letzter Sender).
+const EPG_SCHEMA: &str = "
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS epg (channel TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+    title TEXT NOT NULL, descr TEXT);
+CREATE INDEX IF NOT EXISTS epg_ch ON epg (channel, start);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+";
+
+/// EPG: so weit zurück/voraus werden Sendungen gespeichert.
+const EPG_PAST_SECS: i64 = 2 * 3600;
+const EPG_FUTURE_SECS: i64 = 4 * 86_400;
+/// Höchstzahl gespeicherter Sendungen insgesamt.
+pub const MAX_EPG_PROGRAMMES: u64 = 1_000_000;
+/// Höchstzahl Sendungen pro Abfrage (TV-Guide-Zeile).
+const MAX_EPG_PAGE: u32 = 500;
+/// Höchstzahl Sender für den API-Rückfall (eine Anfrage pro Sender).
+const MAX_API_EPG_CHANNELS: usize = 3_000;
+/// Gesamtfrist für den API-Rückfall.
+const API_EPG_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+/// So viele Fehlschläge ohne einen Erfolg → Server liefert offenbar nichts, abbrechen.
+const API_EPG_GIVE_UP: usize = 20;
+/// Höchstzahl Sender, die über einen Namen einem XMLTV-Kanal zugeordnet werden.
+const MAX_NAME_TARGETS: usize = 8;
+/// Höchstzahl Kanäle einer XMLTV-Datei, die über den Namen zugeordnet werden.
+const MAX_XMLTV_ALIASES: usize = 50_000;
+/// Höchstzahl Sender pro Jetzt/Danach-Abfrage.
+const MAX_NOW_NEXT: usize = 20_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EpgSummary {
+    pub programmes: u64,
+    /// Sender mit mindestens einer Sendung.
+    pub channels: u64,
+    pub imported_at_unix: u64,
+    /// Ungültige/abgelehnte Einträge.
+    pub invalid: u64,
+    /// `true`, wenn das Limit erreicht wurde.
+    pub truncated: bool,
+    /// Woher die Daten stammen: `XMLTV` oder `Xtream-API`.
+    pub source: String,
+    /// Hinweis für die Anzeige, z. B. warum der Rückfall genutzt wurde (ohne URL).
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NowNext {
+    pub tvg_id: String,
+    pub current: Option<crate::epg::Programme>,
+    pub next: Option<crate::epg::Programme>,
+}
+
+/// Höchstzahl gespeicherter Sender-Einstellungen (Favoriten, Lip-Sync, Spuren).
+pub const MAX_CHANNEL_PREFS: u32 = 50_000;
+/// Höchstlänge einer Sprach-/Spurkennung.
+const MAX_LANG_LEN: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct ChannelPrefs {
+    pub favorite: bool,
+    /// Positiv = Ton später, negativ = Ton früher. Begrenzt auf ±5000 ms.
+    pub audio_delay_ms: i32,
+    /// Bevorzugte Audiospur (Sprache oder Spurname), `None` = Standard.
+    pub audio_lang: Option<String>,
+    /// Untertitel (Sprache oder Spurname), `None` = aus.
+    pub subtitle_lang: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlayerSettings {
+    /// Software-Decoder bevorzugen (hilft bei Bildfehlern einzelner Geräte).
+    pub prefer_software_decoder: bool,
+    /// 0 = schnelles Umschalten, 1 = ausgewogen, 2 = maximale Stabilität.
+    pub buffer_profile: u8,
+    /// 0 = einpassen, 1 = zoomen (Ränder abschneiden), 2 = strecken.
+    pub aspect_mode: u8,
+    /// Kanal hoch/runter vertauschen.
+    pub reverse_zapping: bool,
+    /// Beim Start der App den zuletzt gesehenen Sender abspielen.
+    pub resume_last_channel: bool,
+}
+
+impl Default for PlayerSettings {
+    fn default() -> Self {
+        Self { prefer_software_decoder: false, buffer_profile: 1, aspect_mode: 0, reverse_zapping: false, resume_last_channel: false }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LastPlayed {
+    pub url: String,
+    /// Gruppe, aus der gespielt wurde (`None` = ohne Gruppe).
+    pub group: Option<String>,
+    /// `true`, wenn aus den Favoriten gespielt wurde.
+    pub from_favorites: bool,
+}
+
+fn clean_lang(v: Option<String>) -> Option<String> {
+    v.map(|s| crate::sanitize::clean_text(&s, MAX_LANG_LEN)).filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportSummary {
+    pub live_channels: u32,
+    pub groups: u32,
+    /// Übersprungene Filme/Serien (kommen mit VOD in Phase 4).
+    pub vod_entries: u32,
+    pub skipped_entries: u32,
+    /// `true`, wenn mehr als [`MAX_LIVE`] Live-Sender vorhanden waren.
+    pub truncated: bool,
+    /// `true`, wenn über die Xtream-API geladen wurde.
+    pub via_xtream_api: bool,
+    pub imported_at_unix: u64,
+    pub epg_urls: Vec<String>,
+}
+
+#[derive(uniffi::Object)]
+pub struct PlaylistStore {
+    pub(crate) db: Mutex<Connection>,
+    epg: Mutex<Connection>,
+    epg_path: String,
+    /// Filme und Serien (eigene Datei, Import dauert lange).
+    pub(crate) vod: Mutex<Connection>,
+    pub(crate) vod_path: String,
+}
+
+/// Öffnet eine Datenbank; eine defekte Datei wird gelöscht und neu angelegt (nur Cache).
+pub(crate) fn open_or_recreate(path: &str, schema: &str) -> Result<Connection, CoreError> {
+    let open = |p: &str| -> rusqlite::Result<Connection> {
+        let c = Connection::open(p)?;
+        c.execute_batch(schema)?;
+        Ok(c)
+    };
+    let conn = match open(path) {
+        Ok(c) => c,
+        Err(_) => {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{path}{suffix}"));
+            }
+            open(path).map_err(db_err)?
+        }
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(10));
+    Ok(conn)
+}
+
+pub(crate) fn db_err(e: rusqlite::Error) -> CoreError {
+    CoreError::Database { message: e.to_string() }
+}
+
+/// Erkennt Filme/Serien in M3U-Listen von Xtream-Panels am URL-Pfad.
+fn is_vod(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.contains("/movie/") || path.contains("/series/")
+}
+
+struct Writer<'a> {
+    tx: &'a Transaction<'a>,
+    groups: HashMap<Option<String>, i64>,
+    live: usize,
+    vod: u32,
+    error: Option<rusqlite::Error>,
+    mask: Option<&'a Account>,
+    /// Übersprungene Trenner-Einträge („##### DE #####“).
+    separators: u32,
+}
+
+impl Writer<'_> {
+    fn group_id(&mut self, name: Option<String>) -> rusqlite::Result<i64> {
+        if let Some(&id) = self.groups.get(&name) {
+            return Ok(id);
+        }
+        self.tx.execute("INSERT INTO grp (name) VALUES (?1)", params![name])?;
+        let id = self.tx.last_insert_rowid();
+        self.groups.insert(name, id);
+        Ok(id)
+    }
+
+    /// Rückgabe `false` = abbrechen (Limit erreicht oder Datenbankfehler).
+    fn add(&mut self, c: Channel) -> bool {
+        if is_vod(&c.url) {
+            self.vod = self.vod.saturating_add(1);
+            return true;
+        }
+        if crate::display::is_separator(&c.name) {
+            self.separators = self.separators.saturating_add(1);
+            return true;
+        }
+        if self.live >= MAX_LIVE {
+            return false;
+        }
+        let url = match self.mask {
+            Some(acc) => acc.mask(&c.url),
+            None => c.url,
+        };
+        let res = self.group_id(c.group).and_then(|g| {
+            self.tx
+                .prepare_cached(
+                    "INSERT INTO channel (grp, name, url, tvg_id, tvg_name, logo, user_agent, referrer)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )?
+                .execute(params![g, c.name, url, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer])
+        });
+        match res {
+            Ok(_) => {
+                self.live += 1;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+}
+
+#[uniffi::export]
+impl PlaylistStore {
+    /// Öffnet (oder legt an) die Datenbank unter `path`. Eine defekte Datei wird
+    /// gelöscht und neu angelegt – sie enthält nur einen Cache.
+    #[uniffi::constructor]
+    pub fn new(path: String) -> Result<Self, CoreError> {
+        let conn = open_or_recreate(&path, SCHEMA)?;
+        let epg_path = format!("{path}.epg");
+        let epg = open_or_recreate(&epg_path, EPG_SCHEMA)?;
+        let vod_path = format!("{path}.vod");
+        let vod = open_or_recreate(&vod_path, crate::vod::VOD_SCHEMA)?;
+        Ok(Self { db: Mutex::new(conn), epg: Mutex::new(epg), epg_path, vod: Mutex::new(vod), vod_path })
+    }
+
+    /// Lädt die Playlist und ersetzt den gespeicherten Stand. Bei einem Fehler
+    /// bleibt der alte Stand erhalten. Blockiert; im Hintergrund aufrufen.
+    pub fn import_playlist(&self, url: String) -> Result<ImportSummary, CoreError> {
+        self.import_with(&url, &FetchLimits::default())
+    }
+
+    /// Zusammenfassung des letzten erfolgreichen Imports (`None` = noch keiner).
+    pub fn summary(&self) -> Result<Option<ImportSummary>, CoreError> {
+        let db = self.lock();
+        let json: Option<String> = db
+            .query_row("SELECT value FROM meta WHERE key = 'summary'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(json.and_then(|j| decode_summary(&j)))
+    }
+
+    /// Gruppen in Reihenfolge des ersten Auftretens, mit Anzahl Sender.
+    pub fn groups(&self) -> Result<Vec<Group>, CoreError> {
+        let db = self.lock();
+        let mut st = db
+            .prepare("SELECT g.name, COUNT(c.id) FROM grp g JOIN channel c ON c.grp = g.id GROUP BY g.id ORDER BY g.id")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| Ok(Group { name: r.get(0)?, channel_count: r.get(1)? }))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Sender einer Gruppe (`None` = ohne Gruppe), seitenweise.
+    pub fn channels(&self, group: Option<String>, offset: u32, limit: u32) -> Result<Vec<Channel>, CoreError> {
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                 FROM channel c JOIN grp g ON g.id = c.grp
+                 WHERE g.name IS ?1 ORDER BY c.id LIMIT ?2 OFFSET ?3",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map(params![group, limit.min(MAX_PAGE), offset], |r| {
+                Ok(Channel {
+                    name: r.get(0)?,
+                    url: r.get(1)?,
+                    group: r.get(2)?,
+                    tvg_id: crate::display::epg_key(r.get(3)?, &r.get::<_, String>(0)?),
+                    tvg_name: r.get(4)?,
+                    logo: r.get(5)?,
+                    user_agent: r.get(6)?,
+                    referrer: r.get(7)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Einstellungen eines Senders (Standardwerte, wenn nichts gespeichert ist).
+    pub fn channel_prefs(&self, url: String) -> Result<ChannelPrefs, CoreError> {
+        let db = self.lock();
+        let p = db
+            .query_row(
+                "SELECT favorite_at IS NOT NULL, audio_delay_ms, audio_lang, subtitle_lang FROM channel_pref WHERE url = ?1",
+                [&url],
+                |r| {
+                    Ok(ChannelPrefs {
+                        favorite: r.get(0)?,
+                        audio_delay_ms: crate::player::clamp_audio_delay(r.get(1)?),
+                        audio_lang: clean_lang(r.get(2)?),
+                        subtitle_lang: clean_lang(r.get(3)?),
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(p.unwrap_or_default())
+    }
+
+    /// Speichert die Einstellungen eines Senders. Werte werden begrenzt/bereinigt;
+    /// reine Standardwerte löschen den Eintrag.
+    pub fn set_channel_prefs(&self, url: String, prefs: ChannelPrefs) -> Result<(), CoreError> {
+        if url.is_empty() || url.len() > crate::sanitize::MAX_URL_LEN {
+            return Err(CoreError::InvalidUrl);
+        }
+        let p = ChannelPrefs {
+            favorite: prefs.favorite,
+            audio_delay_ms: crate::player::clamp_audio_delay(prefs.audio_delay_ms),
+            audio_lang: clean_lang(prefs.audio_lang),
+            subtitle_lang: clean_lang(prefs.subtitle_lang),
+        };
+        let db = self.lock();
+        if p == ChannelPrefs::default() {
+            db.execute("DELETE FROM channel_pref WHERE url = ?1", [&url]).map_err(db_err)?;
+            return Ok(());
+        }
+        let exists: bool = db
+            .query_row("SELECT 1 FROM channel_pref WHERE url = ?1", [&url], |_| Ok(true))
+            .optional()
+            .map_err(db_err)?
+            .unwrap_or(false);
+        if !exists {
+            let n: u32 = db.query_row("SELECT COUNT(*) FROM channel_pref", [], |r| r.get(0)).map_err(db_err)?;
+            if n >= MAX_CHANNEL_PREFS {
+                return Err(CoreError::Database { message: "zu viele gespeicherte Sender-Einstellungen".into() });
+            }
+        }
+        // favorite_at behält beim Ändern anderer Werte seinen Zeitpunkt (Reihenfolge der Favoriten).
+        db.execute(
+            "INSERT INTO channel_pref (url, favorite_at, audio_delay_ms, audio_lang, subtitle_lang)
+             VALUES (?1, CASE WHEN ?2 THEN ?6 END, ?3, ?4, ?5)
+             ON CONFLICT(url) DO UPDATE SET
+               favorite_at = CASE WHEN ?2 THEN COALESCE(favorite_at, ?6) END,
+               audio_delay_ms = ?3, audio_lang = ?4, subtitle_lang = ?5",
+            params![url, p.favorite, p.audio_delay_ms, p.audio_lang, p.subtitle_lang, now() as i64],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Neue Reihenfolge der Favoriten (gespeicherte URLs in Wunschreihenfolge).
+    /// Nicht genannte Favoriten bleiben dahinter; neu markierte kommen ans Ende.
+    pub fn reorder_favorites(&self, urls: Vec<String>) -> Result<(), CoreError> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(db_err)?;
+        {
+            let mut st = tx
+                .prepare_cached("UPDATE channel_pref SET favorite_at = ?1 WHERE url = ?2 AND favorite_at IS NOT NULL")
+                .map_err(db_err)?;
+            for (i, url) in urls.iter().take(MAX_CHANNEL_PREFS as usize).enumerate() {
+                st.execute(params![i as i64 + 1, url]).map_err(db_err)?;
+            }
+        }
+        tx.commit().map_err(db_err)
+    }
+
+    /// Entfernt mehrere Favoriten auf einmal (andere Einstellungen bleiben). Gibt die Anzahl zurück.
+    pub fn remove_favorites(&self, urls: Vec<String>) -> Result<u32, CoreError> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(db_err)?;
+        let mut n = 0u32;
+        {
+            let mut st = tx
+                .prepare_cached("UPDATE channel_pref SET favorite_at = NULL WHERE url = ?1 AND favorite_at IS NOT NULL")
+                .map_err(db_err)?;
+            for url in urls.iter().take(MAX_CHANNEL_PREFS as usize) {
+                n += st.execute([url]).map_err(db_err)? as u32;
+            }
+        }
+        tx.execute(
+            "DELETE FROM channel_pref WHERE favorite_at IS NULL AND audio_delay_ms = 0 AND audio_lang IS NULL AND subtitle_lang IS NULL",
+            [],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(n)
+    }
+
+    /// Favoriten in der Reihenfolge, in der sie markiert wurden. Sender, die es
+    /// nach einem Neuimport nicht mehr gibt, fehlen (bleiben aber gemerkt).
+    pub fn favorites(&self) -> Result<Vec<Channel>, CoreError> {
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                 FROM channel_pref p
+                 JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = p.url)
+                 JOIN grp g ON g.id = c.grp
+                 WHERE p.favorite_at IS NOT NULL ORDER BY p.favorite_at, p.rowid LIMIT ?1",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([MAX_PAGE], |r| {
+                Ok(Channel {
+                    name: r.get(0)?,
+                    url: r.get(1)?,
+                    group: r.get(2)?,
+                    tvg_id: crate::display::epg_key(r.get(3)?, &r.get::<_, String>(0)?),
+                    tvg_name: r.get(4)?,
+                    logo: r.get(5)?,
+                    user_agent: r.get(6)?,
+                    referrer: r.get(7)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub fn player_settings(&self) -> Result<PlayerSettings, CoreError> {
+        let json: Option<String> = self
+            .lock()
+            .query_row("SELECT value FROM setting WHERE key = 'player'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        let d = PlayerSettings::default();
+        let Some(v) = json.and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) else { return Ok(d) };
+        let b = |k: &str, def: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(def);
+        let n = |k: &str, def: u8, max: u8| v.get(k).and_then(|x| x.as_u64()).map(|x| x.min(max as u64) as u8).unwrap_or(def);
+        Ok(PlayerSettings {
+            prefer_software_decoder: b("sw", d.prefer_software_decoder),
+            buffer_profile: n("buffer", d.buffer_profile, 2),
+            aspect_mode: n("aspect", d.aspect_mode, 2),
+            reverse_zapping: b("reverse", d.reverse_zapping),
+            resume_last_channel: b("resume", d.resume_last_channel),
+        })
+    }
+
+    pub fn set_player_settings(&self, s: PlayerSettings) -> Result<(), CoreError> {
+        let json = serde_json::json!({
+            "sw": s.prefer_software_decoder, "buffer": s.buffer_profile.min(2), "aspect": s.aspect_mode.min(2),
+            "reverse": s.reverse_zapping, "resume": s.resume_last_channel,
+        });
+        self.set_setting("player", &json.to_string())
+    }
+
+    pub fn last_played(&self) -> Result<Option<LastPlayed>, CoreError> {
+        let json: Option<String> = self
+            .lock()
+            .query_row("SELECT value FROM setting WHERE key = 'last'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(json.and_then(|j| {
+            let v: serde_json::Value = serde_json::from_str(&j).ok()?;
+            Some(LastPlayed {
+                url: v.get("url")?.as_str()?.to_string(),
+                group: v.get("group").and_then(|g| g.as_str()).map(String::from),
+                from_favorites: v.get("fav").and_then(|f| f.as_bool()).unwrap_or(false),
+            })
+        }))
+    }
+
+    pub fn set_last_played(&self, last: LastPlayed) -> Result<(), CoreError> {
+        if last.url.is_empty() || last.url.len() > crate::sanitize::MAX_URL_LEN {
+            return Err(CoreError::InvalidUrl);
+        }
+        let json = serde_json::json!({ "url": last.url, "group": last.group, "fav": last.from_favorites });
+        self.set_setting("last", &json.to_string())
+    }
+
+    /// Lädt den Programmführer neu (Xtream `xmltv.php` bzw. `url-tvg` der M3U).
+    /// Gespeichert werden nur Sendungen der Sender in sichtbaren Gruppen und
+    /// Favoriten, von 2 h zurück bis 4 Tage voraus. Bei einem Fehler bleibt der
+    /// alte Stand erhalten. Läuft über eine eigene Verbindung: Die App kann
+    /// währenddessen weiter lesen. Blockiert (Minuten); im Hintergrund aufrufen.
+    pub fn import_epg(&self, playlist_url: String, hidden_groups: Vec<String>) -> Result<EpgSummary, CoreError> {
+        let wanted = self.epg_wanted(&hidden_groups)?;
+        let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
+        let limits = FetchLimits { total_timeout: std::time::Duration::from_secs(1200), ..FetchLimits::default() };
+        let now = now() as i64;
+        let acc = Account::from_url(&playlist_url);
+        let mut reasons: Vec<String> = Vec::new();
+        let note = |r: &[String]| (!r.is_empty()).then(|| r.join("; "));
+
+        // 1. Programmführer des Anbieters: xmltv.php bzw. url-tvg aus der Playlist.
+        let (label, provider): (&str, Vec<(String, bool)>) = match &acc {
+            Some(a) => ("xmltv.php", vec![(a.xmltv_url(), false)]),
+            // URLs aus der Playlist sind nicht vertrauenswürdig: keine Ziele auf dem Gerät.
+            None => ("Playlist-EPG", self.summary()?.map(|s| s.epg_urls.into_iter().take(4).map(|u| (u, true)).collect()).unwrap_or_default()),
+        };
+        if !provider.is_empty() {
+            match self.xmltv_with_retry(&provider, &ids, &wanted.by_name, &limits, now) {
+                Ok(s) => return Ok(s),
+                Err(e) => reasons.push(format!("{label}: {}", short_error(&e))),
+            }
+        }
+        // 2. Xtream-API pro Sender.
+        if let Some(acc) = &acc {
+            let api_limits = FetchLimits { total_timeout: std::time::Duration::from_secs(30), ..FetchLimits::default() };
+            match self.import_epg_api(acc, &wanted.keys, &api_limits, now, &reasons) {
+                Ok(s) => return Ok(s),
+                Err(e) => reasons.push(format!("API: {}", short_error(&e))),
+            }
+        }
+        // 3. Selbst gewählte EPG-Quelle (Zuordnung auch über den Sendernamen).
+        match self.epg_source_url()? {
+            Some(url) => match self.import_xmltv(&[(url, false)], &ids, &wanted.by_name, &limits, now, ("Eigene EPG-Quelle", note(&reasons))) {
+                Ok(s) => return Ok(s),
+                Err(e) => reasons.push(format!("Eigene EPG-Quelle: {}", short_error(&e))),
+            },
+            None => {
+                if reasons.is_empty() {
+                    reasons.push("Die Playlist nennt keinen Programmführer".into());
+                }
+                reasons.push("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen".into());
+            }
+        }
+        Err(CoreError::Epg { message: reasons.join("; ") })
+    }
+
+    /// Archivtage (Catch-up) je Sender-URL, 0 = kein Archiv. Höchstens 2 000 URLs.
+    pub fn archive_days(&self, urls: Vec<String>) -> Result<Vec<u32>, CoreError> {
+        let db = self.lock();
+        let mut st = db.prepare_cached("SELECT days FROM archive WHERE url = ?1").map_err(db_err)?;
+        urls.iter()
+            .take(2000)
+            .map(|u| {
+                st.query_row([u], |r| r.get::<_, i64>(0))
+                    .optional()
+                    .map(|d| d.unwrap_or(0).clamp(0, i64::from(xtream::MAX_ARCHIVE_DAYS)) as u32)
+                    .map_err(db_err)
+            })
+            .collect()
+    }
+
+    /// Abspiel-URL (mit Platzhalter) für eine vergangene Sendung aus dem Archiv des
+    /// Panels, oder `None`, wenn der Sender kein Archiv hat oder die Sendung nicht im
+    /// Archivzeitraum liegt. `fallback_offset_secs`: Zeitzone des Geräts, falls das
+    /// Panel seine nicht verraten hat.
+    pub fn catchup_url(&self, url: String, start_unix: i64, stop_unix: i64, fallback_offset_secs: i32) -> Result<Option<String>, CoreError> {
+        let days = self.archive_days(vec![url.clone()])?.first().copied().unwrap_or(0);
+        let now = now() as i64;
+        let len = stop_unix.saturating_sub(start_unix);
+        // Nur abgeschlossene oder laufende Sendungen im Archivzeitraum, max. 12 h lang.
+        if days == 0 || len <= 0 || len > 12 * 3600 || start_unix >= now || start_unix < now - i64::from(days) * 86_400 {
+            return Ok(None);
+        }
+        let offset = self
+            .lock()
+            .query_row("SELECT value FROM setting WHERE key = 'xt_tz_offset'", [], |r| r.get::<_, String>(0))
+            .optional()
+            .map_err(db_err)?
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|o| o.abs() <= 14 * 3600)
+            .unwrap_or_else(|| i64::from(fallback_offset_secs).clamp(-14 * 3600, 14 * 3600));
+        let minutes = (len + 59) / 60;
+        Ok(xtream::timeshift_url(&url, start_unix, minutes, offset))
+    }
+
+    /// Selbst gewählte EPG-Quelle (XMLTV, auch `.xml.gz`); `None` = keine.
+    pub fn epg_source_url(&self) -> Result<Option<String>, CoreError> {
+        self.lock()
+            .query_row("SELECT value FROM setting WHERE key = 'epg_url'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)
+    }
+
+    /// Setzt oder löscht (`None`/leer) die eigene EPG-Quelle. Nur http/https.
+    pub fn set_epg_source_url(&self, url: Option<String>) -> Result<(), CoreError> {
+        match url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
+            None => self.lock().execute("DELETE FROM setting WHERE key = 'epg_url'", []).map(|_| ()).map_err(db_err),
+            Some(u) => {
+                if u.len() > 2048 {
+                    return Err(CoreError::InvalidUrl);
+                }
+                let checked = net::parse_playlist_url(&u)?;
+                self.set_setting("epg_url", checked.as_str())
+            }
+        }
+    }
+
+    /// Wie viele Sendungen gespeichert sind und wann geladen wurde.
+    pub fn epg_summary(&self) -> Result<Option<EpgSummary>, CoreError> {
+        let json: Option<String> = self
+            .lock_epg()
+            .query_row("SELECT value FROM meta WHERE key = 'epg'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(json.and_then(|j| {
+            let v: serde_json::Value = serde_json::from_str(&j).ok()?;
+            let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+            Some(EpgSummary {
+                programmes: n("programmes"),
+                channels: n("channels"),
+                imported_at_unix: n("at"),
+                invalid: n("invalid"),
+                truncated: v.get("truncated").and_then(|x| x.as_bool()).unwrap_or(false),
+                source: v.get("source").and_then(|x| x.as_str()).unwrap_or("XMLTV").to_string(),
+                note: v.get("note").and_then(|x| x.as_str()).map(String::from),
+            })
+        }))
+    }
+
+    /// Laufende und nächste Sendung je `tvg-id` (Reihenfolge wie übergeben).
+    pub fn now_next(&self, tvg_ids: Vec<String>, now: i64) -> Result<Vec<NowNext>, CoreError> {
+        let db = self.lock_epg();
+        let mut st = db
+            .prepare_cached("SELECT channel, start, stop, title, descr FROM epg WHERE channel = ?1 AND stop > ?2 ORDER BY start LIMIT 2")
+            .map_err(db_err)?;
+        let mut out = Vec::with_capacity(tvg_ids.len().min(MAX_NOW_NEXT));
+        for id in tvg_ids.into_iter().take(MAX_NOW_NEXT) {
+            let key = id.to_lowercase();
+            let rows: Vec<crate::epg::Programme> = st
+                .query_map(params![key, now], row_to_programme)
+                .map_err(db_err)?
+                .collect::<Result<_, _>>()
+                .map_err(db_err)?;
+            let mut it = rows.into_iter();
+            let first = it.next();
+            let (current, next) = match first {
+                Some(p) if p.start <= now => (Some(p), it.next()),
+                other => (None, other),
+            };
+            out.push(NowNext { tvg_id: id, current, next });
+        }
+        Ok(out)
+    }
+
+    /// Sendungen eines Senders, die `[from, to)` überlappen (für den TV-Guide).
+    pub fn programmes(&self, tvg_id: String, from: i64, to: i64) -> Result<Vec<crate::epg::Programme>, CoreError> {
+        let db = self.lock_epg();
+        let mut st = db
+            .prepare_cached(
+                "SELECT channel, start, stop, title, descr FROM epg
+                 WHERE channel = ?1 AND stop > ?2 AND start < ?3 ORDER BY start LIMIT ?4",
+            )
+            .map_err(db_err)?;
+        let rows = st.query_map(params![tvg_id.to_lowercase(), from, to, MAX_EPG_PAGE], row_to_programme).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Sender über den Namen finden (z. B. „ZDF“ aus Home Assistant), nur in den
+    /// übergebenen (sichtbaren) Gruppen, in deren Reihenfolge. Gleicher Name schlägt
+    /// „beginnt mit“, das schlägt „enthält“; bei Gleichstand gewinnt der erste.
+    pub fn find_channel(&self, query: String, groups: Vec<Option<String>>) -> Result<Option<ChannelPosition>, CoreError> {
+        let q = crate::display::epg_name_key(&crate::sanitize::clean_text(&query, 100));
+        if q.is_empty() {
+            return Ok(None);
+        }
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached("SELECT c.name FROM channel c JOIN grp g ON g.id = c.grp WHERE g.name IS ?1 ORDER BY c.id LIMIT ?2")
+            .map_err(db_err)?;
+        let mut best: Option<(u8, ChannelPosition)> = None;
+        for (gi, g) in groups.iter().enumerate().take(5000) {
+            let mut rows = st.query(params![g, MAX_PAGE]).map_err(db_err)?;
+            let mut i = 0u32;
+            while let Some(r) = rows.next().map_err(db_err)? {
+                let key = crate::display::epg_name_key(&r.get::<_, String>(0).map_err(db_err)?);
+                let rank = if key == q { 0 } else if key.starts_with(&q) { 1 } else if key.contains(&q) { 2 } else { 3 };
+                if rank < best.as_ref().map_or(3, |b| b.0) {
+                    best = Some((rank, ChannelPosition { group_index: gi as u32, index: i }));
+                    if rank == 0 {
+                        return Ok(best.map(|b| b.1));
+                    }
+                }
+                i += 1;
+            }
+        }
+        Ok(best.map(|b| b.1))
+    }
+
+    /// Erinnerung merken. `false`, wenn die Sendung schon begonnen hat oder die Liste voll ist.
+    pub fn add_reminder(&self, r: Reminder) -> Result<bool, CoreError> {
+        let now = now() as i64;
+        if r.start <= now || r.stop <= r.start || r.start > now + 30 * 86_400 || r.url.is_empty() || r.url.len() > 4096 {
+            return Ok(false);
+        }
+        let db = self.lock();
+        let n: u32 = db.query_row("SELECT COUNT(*) FROM reminder", [], |x| x.get(0)).map_err(db_err)?;
+        let exists: bool = db
+            .query_row("SELECT 1 FROM reminder WHERE url = ?1 AND start = ?2", params![r.url, r.start], |_| Ok(true))
+            .optional()
+            .map_err(db_err)?
+            .is_some();
+        if n >= MAX_REMINDERS && !exists {
+            return Ok(false);
+        }
+        db.execute(
+            "INSERT OR REPLACE INTO reminder (url, start, stop, channel, title) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![r.url, r.start, r.stop, crate::sanitize::clean_text(&r.channel, 100), crate::sanitize::clean_text(&r.title, 200)],
+        )
+        .map_err(db_err)?;
+        Ok(true)
+    }
+
+    pub fn remove_reminder(&self, url: String, start: i64) -> Result<(), CoreError> {
+        self.lock().execute("DELETE FROM reminder WHERE url = ?1 AND start = ?2", params![url, start]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Alle offenen Erinnerungen, nach Beginn sortiert.
+    pub fn reminders(&self) -> Result<Vec<Reminder>, CoreError> {
+        let db = self.lock();
+        let mut st = db.prepare_cached("SELECT url, channel, title, start, stop FROM reminder ORDER BY start LIMIT ?1").map_err(db_err)?;
+        let rows = st
+            .query_map([MAX_REMINDERS], |x| Ok(Reminder { url: x.get(0)?, channel: x.get(1)?, title: x.get(2)?, start: x.get(3)?, stop: x.get(4)? }))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// Fällige Erinnerungen (Beginn in höchstens `lead_secs`) abholen und löschen.
+    /// Längst vergangene werden still gelöscht.
+    pub fn take_due_reminders(&self, now_unix: i64, lead_secs: u32) -> Result<Vec<Reminder>, CoreError> {
+        let limit = now_unix.saturating_add(i64::from(lead_secs.min(3600)));
+        let due: Vec<Reminder> = self.reminders()?.into_iter().filter(|r| r.start <= limit).collect();
+        let db = self.lock();
+        db.execute("DELETE FROM reminder WHERE start <= ?1", [limit]).map_err(db_err)?;
+        Ok(due.into_iter().filter(|r| r.start >= now_unix - REMINDER_GRACE_SECS).collect())
+    }
+
+    /// Löscht alle gespeicherten Sender (z. B. beim Wechsel der Playlist).
+    pub fn clear(&self) -> Result<(), CoreError> {
+        self.lock()
+            .execute_batch("DELETE FROM channel; DELETE FROM grp; DELETE FROM meta; VACUUM;")
+            .map_err(db_err)
+    }
+}
+
+/// Fehlertext für die EPG-Meldung: ohne URL (auch nicht maskiert), ohne Präfix.
+fn short_error(e: &CoreError) -> String {
+    match e {
+        CoreError::Network { message } => message.split(": ").next().unwrap_or("Netzwerkfehler").to_string(),
+        CoreError::Epg { message } => message.clone(),
+        CoreError::NotAPlaylist => "Antwort ist kein gültiges JSON/XML".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Zählt, speichert die Zusammenfassung und schließt die EPG-Transaktion ab.
+fn finish_epg(
+    tx: Transaction,
+    total: u64,
+    invalid: u64,
+    truncated: bool,
+    now: i64,
+    source: &str,
+    note: Option<String>,
+) -> Result<EpgSummary, CoreError> {
+    // Doppelte Sendungen (gleicher Sender, gleicher Beginn, z. B. aus zwei zugeordneten Quellen) entfernen.
+    let dupes = tx
+        .execute("DELETE FROM epg WHERE rowid NOT IN (SELECT MIN(rowid) FROM epg GROUP BY channel, start)", [])
+        .map_err(db_err)?;
+    let total = total.saturating_sub(dupes as u64);
+    let channels: i64 = tx.query_row("SELECT COUNT(DISTINCT channel) FROM epg", [], |r| r.get(0)).map_err(db_err)?;
+    let summary = EpgSummary {
+        programmes: total,
+        channels: channels.max(0) as u64,
+        imported_at_unix: now.max(0) as u64,
+        invalid,
+        truncated,
+        source: source.to_string(),
+        note,
+    };
+    let json = serde_json::json!({
+        "programmes": summary.programmes, "channels": summary.channels, "at": summary.imported_at_unix,
+        "invalid": summary.invalid, "truncated": summary.truncated, "source": summary.source, "note": summary.note,
+    });
+    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('epg', ?1)", [json.to_string()]).map_err(db_err)?;
+    tx.commit().map_err(db_err)?;
+    Ok(summary)
+}
+
+fn row_to_programme(r: &rusqlite::Row) -> rusqlite::Result<crate::epg::Programme> {
+    Ok(crate::epg::Programme { channel_id: r.get(0)?, start: r.get(1)?, stop: r.get(2)?, title: r.get(3)?, description: r.get(4)? })
+}
+
+#[derive(Default)]
+struct EpgWanted {
+    /// EPG-Schlüssel (klein) → Xtream-Stream-ID.
+    keys: HashMap<String, Option<String>>,
+    /// Namensschlüssel → EPG-Schlüssel der Sender mit diesem Namen.
+    by_name: HashMap<String, Vec<String>>,
+}
+
+impl PlaylistStore {
+    /// Anbieter-XMLTV; bei Sperre/Überlastung (403, 429, 5xx, Netzwerk) ein zweiter
+    /// Versuch nach kurzer Pause mit verbreitetem Player-User-Agent.
+    fn xmltv_with_retry(
+        &self,
+        sources: &[(String, bool)],
+        ids: &std::collections::HashSet<String>,
+        by_name: &HashMap<String, Vec<String>>,
+        limits: &FetchLimits,
+        now: i64,
+    ) -> Result<EpgSummary, CoreError> {
+        let first = self.import_xmltv(sources, ids, by_name, limits, now, ("Anbieter (XMLTV)", None));
+        let retry = matches!(&first, Err(CoreError::Http { status }) if *status == 403 || *status == 429 || *status >= 500)
+            || matches!(&first, Err(CoreError::Network { .. }));
+        if !retry {
+            return first;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let alt = FetchLimits { user_agent: Some(net::ALT_USER_AGENT), ..*limits };
+        self.import_xmltv(sources, ids, by_name, &alt, now, ("Anbieter (XMLTV)", Some("zweiter Versuch mit Player-Kennung".into())))
+            .map_err(|e| match (e, first) {
+                // Beide Male derselbe Fehler: einmal melden.
+                (e2, Err(e1)) if e2 == e1 => e1,
+                (e2, Err(e1)) => CoreError::Epg { message: format!("{}, dann {}", short_error(&e1), short_error(&e2)) },
+                (e2, Ok(_)) => e2,
+            })
+    }
+
+    /// EPG-Schlüssel (klein) der Sender in sichtbaren Gruppen und der Favoriten,
+    /// jeweils mit der Xtream-Stream-ID (für den API-Rückfall), falls vorhanden,
+    /// plus Zuordnung Namensschlüssel → EPG-Schlüssel (für fremde XMLTV-Quellen).
+    fn epg_wanted(&self, hidden_groups: &[String]) -> Result<EpgWanted, CoreError> {
+        let hidden: std::collections::HashSet<&str> = hidden_groups.iter().map(String::as_str).collect();
+        let db = self.lock();
+        let mut st = db
+            .prepare(
+                "SELECT c.tvg_id, c.url, COALESCE(g.name, ''), EXISTS(SELECT 1 FROM channel_pref p WHERE p.url = c.url AND p.favorite_at IS NOT NULL), c.name
+                 FROM channel c JOIN grp g ON g.id = c.grp ORDER BY g.id, c.id",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, String>(4)?))
+            })
+            .map_err(db_err)?;
+        let mut out = EpgWanted::default();
+        for row in rows {
+            let (tvg, url, group, fav, name) = row.map_err(db_err)?;
+            if !(fav || !hidden.contains(group.as_str())) {
+                continue;
+            }
+            let Some(key) = crate::display::epg_key(tvg, &name).map(|k| k.to_lowercase()) else { continue };
+            let sid = xtream::stream_id_of(&url);
+            let e = out.keys.entry(key.clone()).or_insert(None);
+            if e.is_none() {
+                *e = sid;
+            }
+            let nk = crate::display::epg_name_key(&name);
+            if !nk.is_empty() {
+                let targets = out.by_name.entry(nk).or_default();
+                if targets.len() < MAX_NAME_TARGETS && !targets.contains(&key) {
+                    targets.push(key);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Rückfall: Programmführer pro Sender über die API (4 parallel). Erst
+    /// `get_simple_data_table`; liefert das nichts, `get_short_epg`.
+    fn import_epg_api(
+        &self,
+        acc: &Account,
+        wanted: &HashMap<String, Option<String>>,
+        limits: &FetchLimits,
+        now: i64,
+        reasons: &[String],
+    ) -> Result<EpgSummary, CoreError> {
+        use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
+        use xtream::EpgAction;
+        let (from, to) = (now - EPG_PAST_SECS, now + EPG_FUTURE_SECS);
+        let mut jobs: Vec<(&String, &String)> = wanted.iter().filter_map(|(id, sid)| sid.as_ref().map(|s| (id, s))).collect();
+        jobs.sort();
+        let truncated_channels = jobs.len() > MAX_API_EPG_CHANNELS;
+        jobs.truncate(MAX_API_EPG_CHANNELS);
+        if jobs.is_empty() {
+            return Err(CoreError::Epg { message: "keine Sender mit Xtream-Stream-ID".into() });
+        }
+        let agent = net::make_agent(limits);
+        let next = AtomicUsize::new(0);
+        // Hängender Server: Gesamtfrist statt 3000 × Einzel-Timeout. Liefern die ersten
+        // Anfragen nur Fehler oder leere Listen, wird abgebrochen.
+        let deadline = std::time::Instant::now() + API_EPG_DEADLINE;
+        // 0 = Weg noch offen, 1 = get_simple_data_table, 2 = get_short_epg.
+        let mode = AtomicU8::new(0);
+        let [done, useful, errs, listings, no_time, outside] = std::array::from_fn::<AtomicUsize, 6, _>(|_| AtomicUsize::new(0));
+        let results: Vec<(Vec<crate::epg::Programme>, Option<CoreError>)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let agent = agent.clone();
+                    let (jobs, next, mode) = (&jobs, &next, &mode);
+                    let (done, useful, errs, listings, no_time, outside) = (&done, &useful, &errs, &listings, &no_time, &outside);
+                    sc.spawn(move || {
+                        let mut progs = Vec::new();
+                        let mut first_err = None;
+                        loop {
+                            let hopeless = useful.load(Relaxed) == 0 && done.load(Relaxed) >= API_EPG_GIVE_UP;
+                            if progs.len() as u64 >= MAX_EPG_PROGRAMMES / 4 || hopeless || std::time::Instant::now() > deadline {
+                                break;
+                            }
+                            let i = next.fetch_add(1, Relaxed);
+                            let Some((id, sid)) = jobs.get(i) else { break };
+                            let m = mode.load(Relaxed);
+                            let action = if m == 2 { EpgAction::Short } else { EpgAction::Full };
+                            let mut res = xtream::load_channel_epg(&agent, acc, action, sid, id, limits, (from, to));
+                            let first_empty = matches!(&res, Ok(c) if c.listings == 0);
+                            if m == 0 && (first_empty || res.is_err()) {
+                                if let Ok(c) = xtream::load_channel_epg(&agent, acc, EpgAction::Short, sid, id, limits, (from, to)) {
+                                    if c.listings > 0 {
+                                        mode.store(2, Relaxed);
+                                    }
+                                    res = Ok(c);
+                                }
+                            } else if m == 0 && action == EpgAction::Full {
+                                let _ = mode.compare_exchange(0, 1, Relaxed, Relaxed);
+                            }
+                            match res {
+                                Ok(c) => {
+                                    listings.fetch_add(c.listings, Relaxed);
+                                    no_time.fetch_add(c.no_time, Relaxed);
+                                    outside.fetch_add(c.outside, Relaxed);
+                                    if !c.programmes.is_empty() {
+                                        useful.fetch_add(1, Relaxed);
+                                    }
+                                    progs.extend(c.programmes);
+                                }
+                                Err(e) => {
+                                    errs.fetch_add(1, Relaxed);
+                                    first_err.get_or_insert(e);
+                                }
+                            }
+                            done.fetch_add(1, Relaxed);
+                        }
+                        (progs, first_err)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let first_err = results.iter().find_map(|r| r.1.as_ref().map(short_error));
+        let progs: Vec<crate::epg::Programme> = results.into_iter().flat_map(|r| r.0).collect();
+        let (done, useful, errs) = (done.into_inner(), useful.into_inner(), errs.into_inner());
+        let (listings, no_time, outside) = (listings.into_inner(), no_time.into_inner(), outside.into_inner());
+        if progs.is_empty() {
+            // Diagnose für die Meldung: woran es liegt, ohne URL.
+            let message = if listings == 0 {
+                match first_err {
+                    Some(e) if errs == done => e,
+                    _ => format!("{done} Sender abgefragt, der Server lieferte keine Einträge (get_simple_data_table und get_short_epg)"),
+                }
+            } else {
+                format!(
+                    "{done} Sender abgefragt, {listings} Einträge erhalten, davon {no_time} ohne Zeitstempel und {outside} außerhalb des Zeitfensters (−2 h bis +4 Tage)"
+                )
+            };
+            return Err(CoreError::Epg { message });
+        }
+        let way = if mode.into_inner() == 2 { "get_short_epg" } else { "get_simple_data_table" };
+        let mut parts: Vec<String> = reasons.to_vec();
+        parts.push(format!("Programmführer über die Xtream-API ({way}) geladen: {useful} von {done} Sendern mit Sendungen"));
+        let skipped = jobs.len().saturating_sub(done);
+        if skipped > 0 {
+            parts.push(format!("{skipped} Sender wegen Zeitlimit übersprungen"));
+        }
+        if errs > 0 {
+            parts.push(format!("{errs} Anfragen fehlgeschlagen"));
+        }
+        if truncated_channels {
+            parts.push(format!("nur die ersten {MAX_API_EPG_CHANNELS} Sender"));
+        }
+        self.save_epg(progs, now, "Xtream-API", Some(parts.join("; ")), truncated_channels)
+    }
+
+    /// Ersetzt den gespeicherten Programmführer in einer Transaktion.
+    fn save_epg(
+        &self,
+        progs: Vec<crate::epg::Programme>,
+        now: i64,
+        source: &str,
+        note: Option<String>,
+        truncated: bool,
+    ) -> Result<EpgSummary, CoreError> {
+        let mut conn = Connection::open(&self.epg_path).map_err(db_err)?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(30));
+        let tx = conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM epg", []).map_err(db_err)?;
+        let mut total = 0u64;
+        {
+            let mut ins = tx
+                .prepare_cached("INSERT INTO epg (channel, start, stop, title, descr) VALUES (?1, ?2, ?3, ?4, ?5)")
+                .map_err(db_err)?;
+            for p in progs.into_iter().take(MAX_EPG_PROGRAMMES as usize) {
+                ins.execute(params![p.channel_id, p.start, p.stop, p.title, p.description]).map_err(db_err)?;
+                total += 1;
+            }
+        }
+        finish_epg(tx, total, 0, truncated, now, source, note)
+    }
+
+    /// EPG-Import aus mehreren Quellen in einer Transaktion (eigene Verbindung).
+    pub fn import_epg_from(
+        &self,
+        sources: &[(String, bool)],
+        wanted: &std::collections::HashSet<String>,
+        limits: &FetchLimits,
+        now: i64,
+    ) -> Result<EpgSummary, CoreError> {
+        self.import_xmltv(sources, wanted, &HashMap::new(), limits, now, ("XMLTV", None))
+    }
+
+    /// Wie `import_epg_from`, ordnet XMLTV-Kanäle mit fremden IDs zusätzlich über
+    /// den Anzeigenamen zu (`by_name`: Namensschlüssel → EPG-Schlüssel).
+    fn import_xmltv(
+        &self,
+        sources: &[(String, bool)],
+        wanted: &std::collections::HashSet<String>,
+        by_name: &HashMap<String, Vec<String>>,
+        limits: &FetchLimits,
+        now: i64,
+        (source, note): (&str, Option<String>),
+    ) -> Result<EpgSummary, CoreError> {
+        let (from, to) = (now - EPG_PAST_SECS, now + EPG_FUTURE_SECS);
+        let mut conn = Connection::open(&self.epg_path).map_err(db_err)?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(30));
+        let tx = conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM epg", []).map_err(db_err)?;
+        let mut total = 0u64;
+        let mut invalid = 0u64;
+        let mut truncated = false;
+        let mut db_error = None;
+        let mut last_error = None;
+        let mut ok_sources = 0;
+        for (url, untrusted) in sources {
+            let lim = FetchLimits { block_local: *untrusted, ..*limits };
+            let agent = net::make_agent(&lim);
+            let (reader, final_url) = match net::open(&agent, url, &lim) {
+                Ok(r) => r,
+                Err(e) => {
+                    last_error = Some(e);
+                    continue;
+                }
+            };
+            let input = crate::epg::maybe_gunzip(reader).map_err(|e| net::io_error(e, &final_url, &lim))?;
+            let mut ins = tx
+                .prepare_cached("INSERT INTO epg (channel, start, stop, title, descr) VALUES (?1, ?2, ?3, ?4, ?5)")
+                .map_err(db_err)?;
+            // XMLTV-ID (klein) → EPG-Schlüssel der über den Namen zugeordneten Sender.
+            let aliases: std::cell::RefCell<HashMap<String, Vec<String>>> = Default::default();
+            let mut claimed: std::collections::HashSet<String> = Default::default();
+            let mut on_channel = |id: &str, name: &str| {
+                if wanted.contains(id) {
+                    claimed.insert(id.to_string());
+                    return;
+                }
+                let mut a = aliases.borrow_mut();
+                if a.len() >= MAX_XMLTV_ALIASES || a.contains_key(id) {
+                    return;
+                }
+                if let Some(targets) = by_name.get(&crate::display::epg_name_key(name)) {
+                    // Jeder Sender bekommt nur eine Quelle (sonst doppelte Sendungen).
+                    let free: Vec<String> = targets.iter().filter(|t| !claimed.contains(*t)).cloned().collect();
+                    if !free.is_empty() {
+                        claimed.extend(free.iter().cloned());
+                        a.insert(id.to_string(), free);
+                    }
+                }
+            };
+            let is_wanted = |id: &str| wanted.contains(id) || aliases.borrow().contains_key(id);
+            let res = crate::epg::parse_stream(input, &is_wanted, &mut on_channel, from, to, &mut |p| {
+                let targets = if wanted.contains(&p.channel_id) {
+                    vec![p.channel_id.clone()]
+                } else {
+                    aliases.borrow().get(&p.channel_id).cloned().unwrap_or_default()
+                };
+                for t in targets {
+                    if total >= MAX_EPG_PROGRAMMES {
+                        truncated = true;
+                        return false;
+                    }
+                    if let Err(e) = ins.execute(params![t, p.start, p.stop, p.title, p.description]) {
+                        db_error = Some(e);
+                        return false;
+                    }
+                    total += 1;
+                }
+                true
+            });
+            if let Some(e) = db_error.take() {
+                return Err(db_err(e));
+            }
+            match res {
+                Ok(stats) => {
+                    invalid += stats.invalid;
+                    ok_sources += 1;
+                }
+                Err(crate::epg::EpgError::Io(io)) => last_error = Some(net::io_error(io, &final_url, &lim)),
+                Err(e) => last_error = Some(CoreError::Epg { message: e.to_string() }),
+            }
+            if truncated {
+                break;
+            }
+        }
+        if ok_sources == 0 {
+            return Err(last_error.unwrap_or(CoreError::Epg { message: "keine Daten".into() }));
+        }
+        if total == 0 {
+            // Nichts Passendes: alten Stand behalten (Transaktion verwerfen).
+            return Err(CoreError::Epg { message: "keine Sendungen zu deinen Sendern".into() });
+        }
+        finish_epg(tx, total, invalid, truncated, now, source, note)
+    }
+
+    pub(crate) fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {
+        self.lock()
+            .execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", [key, value])
+            .map_err(db_err)
+            .map(|_| ())
+    }
+
+    fn lock_epg(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.epg.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn import_with(&self, url: &str, limits: &FetchLimits) -> Result<ImportSummary, CoreError> {
+        net::parse_playlist_url(url)?;
+        let agent = net::make_agent(limits);
+        let account = Account::from_url(url);
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(db_err)?;
+        tx.execute_batch("DELETE FROM channel; DELETE FROM grp; DELETE FROM archive;").map_err(db_err)?;
+
+        // 1. Xtream-API: nur Live-TV, deutlich kleiner als die komplette M3U.
+        if let Some(acc) = &account {
+            let mut w = Writer { tx: &tx, groups: HashMap::new(), live: 0, vod: 0, error: None, mask: None, separators: 0 };
+            // Kategorien vorab anlegen, damit die Panel-Reihenfolge erhalten bleibt.
+            let mut archive: Vec<(String, u32)> = Vec::new();
+            let api = xtream::load_live(&agent, acc, limits, &mut |c, days| {
+                if days > 0 {
+                    archive.push((c.url.clone(), days));
+                }
+                w.add(c)
+            });
+            if let Some(e) = w.error.take() {
+                return Err(db_err(e));
+            }
+            match api {
+                Ok(r) if w.live > 0 => {
+                    let summary = ImportSummary {
+                        live_channels: w.live as u32,
+                        groups: w.groups.len() as u32,
+                        vod_entries: 0,
+                        skipped_entries: r.skipped.saturating_add(w.separators),
+                        truncated: r.truncated,
+                        via_xtream_api: true,
+                        imported_at_unix: now(),
+                        epg_urls: vec![format!("{}/xmltv.php", acc.base)],
+                    };
+                    reorder_groups(&tx, &r.categories).map_err(db_err)?;
+                    {
+                        let mut st = tx.prepare_cached("INSERT OR REPLACE INTO archive (url, days) VALUES (?1, ?2)").map_err(db_err)?;
+                        for (u, d) in &archive {
+                            st.execute(params![u, d]).map_err(db_err)?;
+                        }
+                    }
+                    // Server-Zeitzone für Timeshift-URLs (nur nötig, wenn es ein Archiv gibt).
+                    if !archive.is_empty() {
+                        let off = xtream::server_offset(&agent, acc, limits);
+                        tx.execute(
+                            "INSERT OR REPLACE INTO setting (key, value) VALUES ('xt_tz_offset', ?1)",
+                            [off.map_or_else(|| "?".to_string(), |o| o.to_string())],
+                        )
+                        .map_err(db_err)?;
+                    }
+                    return finish(tx, summary);
+                }
+                // API nicht verfügbar/leer → M3U als Rückfall.
+                _ => tx.execute_batch("DELETE FROM channel; DELETE FROM grp;").map_err(db_err)?,
+            }
+        }
+
+        // 2. M3U streamend lesen, Filme/Serien überspringen.
+        let (reader, final_url) = net::open(&agent, url, limits)?;
+        let mut w = Writer { tx: &tx, groups: HashMap::new(), live: 0, vod: 0, error: None, mask: account.as_ref(), separators: 0 };
+        let parse_limits = m3u::Limits { max_channels: MAX_M3U_ENTRIES, ..m3u::Limits::default() };
+        // Der Platzhalter für Zugangsdaten darf nur von uns stammen: Steht er schon
+        // in der Playlist, würde die Wiedergabe sonst Benutzername/Passwort an
+        // einen beliebigen Server schicken (Pentest F-18).
+        let mut planted = 0u32;
+        let pl = m3u::parse_stream(std::io::BufReader::with_capacity(64 * 1024, reader), &parse_limits, |c| {
+            if c.url.contains(xtream::CRED_PLACEHOLDER) {
+                planted = planted.saturating_add(1);
+                true
+            } else {
+                w.add(c)
+            }
+        });
+        if let Some(e) = w.error.take() {
+            return Err(db_err(e));
+        }
+        let pl = pl.map_err(|e| match e {
+            m3u::StreamError::Parse(p) => p.into(),
+            m3u::StreamError::Io(io) => net::io_error(io, &final_url, limits),
+        })?;
+        let summary = ImportSummary {
+            live_channels: w.live as u32,
+            groups: w.groups.len() as u32,
+            vod_entries: w.vod,
+            skipped_entries: pl.skipped_entries.saturating_add(planted).saturating_add(w.separators),
+            truncated: pl.truncated,
+            via_xtream_api: false,
+            imported_at_unix: now(),
+            epg_urls: pl.epg_urls,
+        };
+        finish(tx, summary)
+    }
+}
+
+/// Gruppen-IDs in Panel-Reihenfolge bringen (IDs bestimmen die Sortierung).
+fn reorder_groups(tx: &Transaction, categories: &[String]) -> rusqlite::Result<()> {
+    let offset: i64 = 10_000_000;
+    tx.execute("UPDATE grp SET id = id + ?1", [offset])?;
+    tx.execute("UPDATE channel SET grp = grp + ?1", [offset])?;
+    for (i, name) in categories.iter().enumerate() {
+        let new_id = i as i64 + 1;
+        let old: Option<i64> = tx.query_row("SELECT id FROM grp WHERE name = ?1", [name], |r| r.get(0)).optional()?;
+        if let Some(old) = old {
+            tx.execute("UPDATE grp SET id = ?1 WHERE id = ?2", params![new_id, old])?;
+            tx.execute("UPDATE channel SET grp = ?1 WHERE grp = ?2", params![new_id, old])?;
+        }
+    }
+    Ok(())
+}
+
+fn finish(tx: Transaction, summary: ImportSummary) -> Result<ImportSummary, CoreError> {
+    tx.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('summary', ?1)",
+        [encode_summary(&summary)],
+    )
+    .map_err(db_err)?;
+    tx.commit().map_err(db_err)?;
+    Ok(summary)
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn encode_summary(s: &ImportSummary) -> String {
+    serde_json::json!({
+        "live": s.live_channels, "groups": s.groups, "vod": s.vod_entries, "skipped": s.skipped_entries,
+        "truncated": s.truncated, "xtream": s.via_xtream_api, "at": s.imported_at_unix, "epg": s.epg_urls,
+    })
+    .to_string()
+}
+
+fn decode_summary(j: &str) -> Option<ImportSummary> {
+    let v: serde_json::Value = serde_json::from_str(j).ok()?;
+    let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    Some(ImportSummary {
+        live_channels: n("live") as u32,
+        groups: n("groups") as u32,
+        vod_entries: n("vod") as u32,
+        skipped_entries: n("skipped") as u32,
+        truncated: v.get("truncated").and_then(|x| x.as_bool()).unwrap_or(false),
+        via_xtream_api: v.get("xtream").and_then(|x| x.as_bool()).unwrap_or(false),
+        imported_at_unix: n("at"),
+        epg_urls: v
+            .get("epg")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect())
+            .unwrap_or_default(),
+    })
+}

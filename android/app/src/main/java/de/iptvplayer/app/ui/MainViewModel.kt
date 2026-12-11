@@ -1,0 +1,302 @@
+package de.iptvplayer.app.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import de.iptvplayer.app.IptvApp
+import de.iptvplayer.core.Channel
+import de.iptvplayer.core.CoreException
+import de.iptvplayer.core.Group
+import de.iptvplayer.core.ImportSummary
+import de.iptvplayer.core.LastPlayed
+import de.iptvplayer.core.EpgSummary
+import de.iptvplayer.core.NowNext
+import de.iptvplayer.core.Programme
+import kotlinx.coroutines.flow.first
+import de.iptvplayer.core.StoreException
+import de.iptvplayer.core.checkPlaylistUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed interface UiState {
+    data class Setup(val url: String = "", val error: String? = null) : UiState
+    data object Loading : UiState
+    data class Ready(
+        val summary: ImportSummary,
+        val groups: List<Group>,
+        /** Ausgeblendete Gruppen; `""` steht für „Ohne Gruppe“. */
+        val hidden: Set<String>,
+        val warnings: List<String>,
+        val favoritesCount: Int = 0,
+    ) : UiState
+}
+
+/** Auswahl-Schlüssel der Favoriten (kein gültiger Gruppenname, Steuerzeichen werden beim Import entfernt). */
+const val FAVORITES_KEY = "\u0000fav"
+
+/** Schlüssel für die Gruppen-Sichtbarkeit (`null` = ohne Gruppe). */
+fun groupKey(name: String?) = name ?: ""
+
+/** Sender einer Gruppe werden seitenweise aus der Datenbank geholt; das ist die Obergrenze pro Gruppe. */
+private const val MAX_CHANNELS_PER_GROUP = 20_000u
+/** Programmführer automatisch neu laden, wenn älter. */
+private const val EPG_MAX_AGE_HOURS = 12
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val iptv = app as IptvApp
+    private val _state = MutableStateFlow<UiState>(UiState.Loading)
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private val _channels = MutableStateFlow<List<Channel>>(emptyList())
+    val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
+    private var channelJob: Job? = null
+
+    /** Ausgewählte Gruppe in der Übersicht (überlebt das Öffnen des Players). */
+    val selectedGroupKey = MutableStateFlow<String?>(null)
+    /** Handy: Senderliste statt Gruppenliste zeigen. */
+    val phoneShowsChannels = MutableStateFlow(false)
+    /** Einstellungen (Playlist, Gruppen, Favoriten, EPG, Filme/Serien) geöffnet. */
+    val settingsOpen = MutableStateFlow(false)
+    /** Zuletzt im Player gelaufener Sender (wird in der Übersicht markiert und fokussiert). */
+    val playingUrl = MutableStateFlow<String?>(null)
+
+    /** Nach dem Schließen des Players: Gruppe und Sender in der Übersicht merken. */
+    fun rememberPlaying(groupKey: String, url: String) {
+        selectedGroupKey.value = groupKey
+        playingUrl.value = url
+        phoneShowsChannels.value = true
+    }
+
+    /** Beim Start fortzusetzender Sender (Einstellung „Beim Start letzten Sender“). */
+    private val _resume = MutableStateFlow<LastPlayed?>(null)
+    val resume: StateFlow<LastPlayed?> = _resume.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            try {
+                val (saved, summary) = withContext(Dispatchers.IO) {
+                    iptv.secureStore.loadPlaylistUrl() to iptv.playlistStore.summary()
+                }
+                when {
+                    // Gespeicherte Liste sofort anzeigen, kein Download beim Start.
+                    saved != null && summary != null -> {
+                        showReady(saved, summary)
+                        _resume.value = withContext(Dispatchers.IO) {
+                            if (iptv.playlistStore.playerSettings().resumeLastChannel) iptv.playlistStore.lastPlayed() else null
+                        }
+                    }
+                    saved != null -> load(saved)
+                    else -> _state.value = UiState.Setup()
+                }
+            } catch (e: CoreException) {
+                _state.value = UiState.Setup(error = e.message)
+            }
+        }
+    }
+
+    fun load(input: String) {
+        val url = input.trim()
+        if (!checkPlaylistUrl(url).valid) {
+            _state.value = UiState.Setup(url, "Ungültige URL – nur http:// oder https:// ist erlaubt.")
+            return
+        }
+        _state.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val s = iptv.playlistStore.importPlaylist(url)
+                    iptv.secureStore.savePlaylistUrl(url)
+                    s
+                }
+                showReady(url, summary)
+            } catch (e: CoreException) {
+                _state.value = UiState.Setup(url, e.message)
+            } catch (e: OutOfMemoryError) {
+                _state.value = UiState.Setup(url, "Zu wenig Arbeitsspeicher für diese Playlist.")
+            }
+        }
+    }
+
+    /** Playlist neu vom Anbieter laden. */
+    fun refresh() {
+        val saved = iptv.secureStore.loadPlaylistUrl() ?: return changePlaylist()
+        load(saved)
+        // Nach dem Neuladen auch den Programmführer erneuern.
+        viewModelScope.launch {
+            _state.first { it is UiState.Ready || it is UiState.Setup }
+            if (_state.value is UiState.Ready) loadEpg(saved)
+        }
+    }
+
+    private suspend fun showReady(url: String, summary: ImportSummary) {
+        val (groups, hidden) = withContext(Dispatchers.IO) {
+            iptv.playlistStore.groups() to iptv.groupVisibility.hiddenGroups().toSet()
+        }
+        val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
+        val warnings = buildList {
+            if (checkPlaylistUrl(url).insecure) add("Unverschlüsselte Verbindung (http): Zugangsdaten sind im Netzwerk mitlesbar.")
+            if (summary.truncated) add("Mehr als ${summary.liveChannels} Live-Sender – die Liste wurde gekürzt.")
+            if (summary.vodEntries > 0u) add("${summary.vodEntries} Filme/Serien übersprungen – sie kommen mit dem VOD-Bereich.")
+            if (summary.skippedEntries > 0u) add("${summary.skippedEntries} Einträge übersprungen (Trenner wie „#####“ oder ungültig).")
+        }
+        _channels.value = emptyList()
+        _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites)
+        refreshEpgIfStale(url)
+    }
+
+    // --- Programmführer (EPG) ---
+
+    /** EPG-Status für die Kopfzeile: lädt gerade / Fehlermeldung. */
+    data class EpgUi(val loading: Boolean = false, val error: String? = null, val summary: EpgSummary? = null)
+    private val _epg = MutableStateFlow(EpgUi())
+    val epg: StateFlow<EpgUi> = _epg.asStateFlow()
+
+    /** Jetzt/Danach je tvg-id (klein geschrieben) für die angezeigte Senderliste. */
+    private val _nowNext = MutableStateFlow<Map<String, NowNext>>(emptyMap())
+    val nowNext: StateFlow<Map<String, NowNext>> = _nowNext.asStateFlow()
+    private var epgJob: Job? = null
+
+    private fun refreshEpgIfStale(url: String) {
+        viewModelScope.launch {
+            val s = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSummary() }.getOrNull() }
+            _epg.update { it.copy(summary = s) }
+            val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
+            if (s == null || ageH == null || ageH >= EPG_MAX_AGE_HOURS) loadEpg(url)
+        }
+    }
+
+    /** Programmführer im Hintergrund neu laden (die Liste bleibt bedienbar). */
+    fun loadEpg(url: String? = null) {
+        if (epgJob?.isActive == true) return
+        epgJob = viewModelScope.launch {
+            _epg.update { it.copy(loading = true, error = null) }
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val u = url ?: iptv.secureStore.loadPlaylistUrl() ?: return@withContext null
+                    iptv.playlistStore.importEpg(u, iptv.groupVisibility.hiddenGroups())
+                }
+                _epg.value = EpgUi(summary = summary ?: _epg.value.summary)
+                updateNowNext(_channels.value)
+            } catch (e: CoreException) {
+                _epg.update { it.copy(loading = false, error = e.message) }
+            }
+        }
+    }
+
+    suspend fun epgSourceUrl(): String? =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSourceUrl() }.getOrNull() }
+
+    /** Speichert die EPG-Quelle (`null` = nur Anbieter); `done(null)` bei Erfolg, sonst Fehlertext. */
+    fun setEpgSource(url: String?, done: (String?) -> Unit) {
+        viewModelScope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try { iptv.playlistStore.setEpgSourceUrl(url); null } catch (e: CoreException) { e.message ?: "Ungültige URL" }
+            }
+            done(err)
+        }
+    }
+
+    private suspend fun updateNowNext(channels: List<Channel>) {
+        val ids = channels.mapNotNull { it.tvgId }.distinct()
+        if (ids.isEmpty()) { _nowNext.value = emptyMap(); return }
+        val now = System.currentTimeMillis() / 1000
+        val list = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.nowNext(ids, now) }.getOrDefault(emptyList()) }
+        _nowNext.value = list.associateBy { it.tvgId.lowercase() }
+    }
+
+    /** Jetzt/Danach regelmäßig aktualisieren (vom Bildschirm einmal pro Minute aufgerufen). */
+    fun tickNowNext() {
+        viewModelScope.launch { updateNowNext(_channels.value) }
+    }
+
+    fun programmes(tvgId: String, from: Long, to: Long): List<Programme> =
+        runCatching { iptv.playlistStore.programmes(tvgId, from, to) }.getOrDefault(emptyList())
+
+    fun consumeResume() {
+        _resume.value = null
+    }
+
+    /** Nach dem Schließen des Players: Favoriten können sich geändert haben. */
+    fun refreshFavorites() {
+        viewModelScope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
+            _state.update { s -> if (s is UiState.Ready) s.copy(favoritesCount = n) else s }
+        }
+    }
+
+    // --- Favoriten-Verwaltung ---
+
+    /** Favorit umschalten (langes OK / langes Tippen in der Senderliste). Gibt den neuen Zustand zurück. */
+    fun toggleFavorite(ch: Channel, done: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val now = withContext(Dispatchers.IO) {
+                runCatching {
+                    val p = iptv.playlistStore.channelPrefs(ch.url)
+                    iptv.playlistStore.setChannelPrefs(ch.url, p.copy(favorite = !p.favorite))
+                    !p.favorite
+                }.getOrNull()
+            } ?: return@launch
+            refreshFavorites()
+            if (selectedGroupKey.value == FAVORITES_KEY) selectGroup(null, favorites = true)
+            done(now)
+        }
+    }
+
+    suspend fun favoritesList(): List<Channel> =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites() }.getOrDefault(emptyList()) }
+
+    /** Speichert Reihenfolge und entfernt die abgewählten Favoriten. */
+    fun saveFavorites(order: List<Channel>, removed: Set<String>) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (removed.isNotEmpty()) iptv.playlistStore.removeFavorites(removed.toList())
+                    iptv.playlistStore.reorderFavorites(order.map { it.url }.filter { it !in removed })
+                }
+            }
+            refreshFavorites()
+            if (selectedGroupKey.value == FAVORITES_KEY) selectGroup(null, favorites = true)
+        }
+    }
+
+    /** Lädt die Sender einer Gruppe (oder die Favoriten) aus der Datenbank. */
+    fun selectGroup(group: String?, favorites: Boolean = false) {
+        channelJob?.cancel()
+        channelJob = viewModelScope.launch {
+            _channels.value = try {
+                withContext(Dispatchers.IO) {
+                    if (favorites) iptv.playlistStore.favorites()
+                    else iptv.playlistStore.channels(group, 0u, MAX_CHANNELS_PER_GROUP)
+                }
+            } catch (e: CoreException) {
+                emptyList()
+            }
+            updateNowNext(_channels.value)
+        }
+    }
+
+    fun changePlaylist() {
+        _state.value = UiState.Setup(iptv.secureStore.loadPlaylistUrl().orEmpty())
+    }
+
+    /** Mehrere Gruppen auf einmal ein-/ausblenden (Alle, Filtertreffer). */
+    fun setGroupsHidden(groups: List<String?>, hidden: Boolean) {
+        if (groups.isEmpty()) return
+        val keys = groups.map(::groupKey).toSet()
+        _state.update { s -> if (s is UiState.Ready) s.copy(hidden = if (hidden) s.hidden + keys else s.hidden - keys) else s }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                iptv.groupVisibility.setHiddenMany(groups, hidden)
+            } catch (e: StoreException) {
+                // Speichern fehlgeschlagen: UI-Zustand zurücksetzen.
+                _state.update { s -> if (s is UiState.Ready) s.copy(hidden = iptv.groupVisibility.hiddenGroups().toSet()) else s }
+            }
+        }
+    }
+}

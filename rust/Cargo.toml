@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["iptv-core", "uniffi-bindgen"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"   # UniFFI fängt Panics an der FFI-Grenze ab
+# Nicht strippen: uniffi-bindgen liest Metadaten aus der Bibliothek;
+# AGP entfernt Debug-Symbole beim Packen der APK.
+strip = false
+overflow-checks = true

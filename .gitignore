@@ -1,0 +1,17 @@
+target/
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+rust/iptv-core/fuzz/corpus/
+rust/iptv-core/fuzz/artifacts/
+rust/iptv-core/fuzz/coverage/
+.kotlin/
+# Signierschlüssel und Zugangsdaten niemals committen
+*.keystore
+*.jks
+*.p12
+keystore.properties
+*.apk
+*.aab

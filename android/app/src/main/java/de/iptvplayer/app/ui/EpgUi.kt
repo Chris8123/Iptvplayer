@@ -1,0 +1,378 @@
+package de.iptvplayer.app.ui
+
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import de.iptvplayer.app.IptvApp
+import de.iptvplayer.core.Channel
+import de.iptvplayer.core.Reminder
+import de.iptvplayer.core.displayName
+import kotlinx.coroutines.launch
+import de.iptvplayer.core.Programme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val timeFmt = SimpleDateFormat("HH:mm", Locale.GERMANY)
+private val dayFmt = SimpleDateFormat("EEE dd.MM.", Locale.GERMANY)
+
+fun hhmm(unix: Long): String = timeFmt.format(Date(unix * 1000))
+
+fun nowUnix(): Long = System.currentTimeMillis() / 1000
+
+/** Aktuelle Uhrzeit, aktualisiert alle 30 s (für Fortschrittsbalken). */
+@Composable
+fun rememberNow(): Long {
+    val now by produceState(nowUnix()) {
+        while (true) {
+            delay(30_000)
+            value = nowUnix()
+        }
+    }
+    return now
+}
+
+/** Dünner Fortschrittsbalken der laufenden Sendung. */
+@Composable
+fun ProgrammeProgress(p: Programme, now: Long, modifier: Modifier = Modifier, color: Color = AppColors.accent) {
+    val total = (p.stop - p.start).coerceAtLeast(1)
+    val frac = ((now - p.start).toFloat() / total).coerceIn(0f, 1f)
+    Box(modifier.height(3.dp).background(Color(0x33FFFFFF), RoundedCornerShape(2.dp))) {
+        Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(color, RoundedCornerShape(2.dp)))
+    }
+}
+
+/** Kurzzeile „20:15 Tatort“ unter dem Sendernamen. */
+@Composable
+fun NowLine(current: Programme?, next: Programme?, now: Long, modifier: Modifier = Modifier) {
+    val p = current ?: next ?: return
+    Column(modifier) {
+        Text(
+            (if (current == null) "ab ${hhmm(p.start)} " else "") + p.title,
+            style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (current != null) ProgrammeProgress(current, now, Modifier.width(120.dp).padding(top = 3.dp))
+    }
+}
+
+private const val SLOT_SECS = 1800L
+private const val LOAD_BEFORE = 3 * 3600L
+private const val LOAD_AFTER = 12 * 3600L
+
+/**
+ * TV-Guide-Raster im TiviMate-Stil: Sender untereinander, Sendungen als Blöcke
+ * auf einer Zeitachse. Fernbedienung: ▲▼ Sender, ◀▶ Sendung/Zeit, OK abspielen,
+ * Zurück schließt. Handy: Tippen spielt ab, Pfeile oben verschieben die Zeit.
+ */
+@Composable
+fun GuideScreen(
+    title: String,
+    channels: List<Channel>,
+    firstNumber: Int?,
+    startIndex: Int,
+    load: (tvgId: String, from: Long, to: Long) -> List<Programme>,
+    onPlay: (Int) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Archivtage je Sender (Catch-up); leer = kein Catch-up. */
+    loadArchive: (List<String>) -> List<Int> = { emptyList() },
+    onCatchup: (Channel, Programme) -> Unit = { _, _ -> },
+) {
+    val now = rememberNow()
+    var archive by remember(channels) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    LaunchedEffect(channels) {
+        val urls = channels.map { it.url }
+        val days = withContext(Dispatchers.IO) { loadArchive(urls) }
+        archive = urls.zip(days).filter { it.second > 0 }.toMap()
+    }
+    /** Vergangene Sendung im Archiv des Senders? */
+    fun replayable(c: Channel?, p: Programme?): Boolean {
+        if (c == null || p == null) return false
+        val days = archive[c.url] ?: return false
+        return p.start < now && p.start >= now - days * 86_400L
+    }
+    // Erinnerungen (Hinweis in der App + Ereignis an Home Assistant): Schlüssel Sender-URL + Beginn.
+    val store = (LocalContext.current.applicationContext as IptvApp).playlistStore
+    val scope = rememberCoroutineScope()
+    var reminders by remember { mutableStateOf<Set<Pair<String, Long>>>(emptySet()) }
+    suspend fun reloadReminders() {
+        reminders = withContext(Dispatchers.IO) { runCatching { store.reminders() }.getOrDefault(emptyList()) }.map { it.url to it.start }.toSet()
+    }
+    LaunchedEffect(Unit) { reloadReminders() }
+    fun toggleReminder(c: Channel, p: Programme) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if ((c.url to p.start) in reminders) store.removeReminder(c.url, p.start)
+                    else store.addReminder(Reminder(c.url, displayName(c.name).name, p.title, p.start, p.stop))
+                }
+            }
+            reloadReminders()
+        }
+    }
+    var windowStart by remember { mutableLongStateOf(nowUnix() / SLOT_SECS * SLOT_SECS - SLOT_SECS) }
+    var selRow by remember { mutableIntStateOf(startIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0))) }
+    var selTime by remember { mutableLongStateOf(nowUnix()) }
+    // Geladene Sendungen je Sender; Ladefenster um windowStart (in 6-h-Schritten).
+    val loadBase = windowStart / (6 * 3600) * (6 * 3600)
+    val cache = remember(loadBase) { mutableStateMapOf<String, List<Programme>>() }
+    val listState = rememberLazyListState()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        listState.scrollToItem((selRow - 3).coerceAtLeast(0))
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(selRow) {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (visible.isNotEmpty() && (selRow < visible.first().index + 1 || selRow > visible.last().index - 1)) {
+            listState.animateScrollToItem((selRow - 3).coerceAtLeast(0))
+        }
+    }
+
+    fun programmesOf(i: Int): List<Programme> = channels.getOrNull(i)?.tvgId?.let { cache[it.lowercase()] } ?: emptyList()
+
+    /** OK/Tippen: vergangene Sendung mit Archiv → nachschauen, künftige → Erinnerung an/aus, sonst Sender live. */
+    fun activate(row: Int, p: Programme?) {
+        val c = channels.getOrNull(row)
+        when {
+            c != null && p != null && p.start > now -> toggleReminder(c, p)
+            p != null && p.stop <= now && replayable(c, p) -> onCatchup(c!!, p)
+            else -> onPlay(row)
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().background(AppColors.background)) {
+        val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
+        val slotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
+        val visibleSlots = ((maxWidth - nameCol) / slotW).toInt().coerceAtLeast(2)
+        val span = visibleSlots * SLOT_SECS
+
+        fun ensureVisible(t: Long) {
+            if (t < windowStart) windowStart = t / SLOT_SECS * SLOT_SECS
+            else if (t >= windowStart + span) windowStart = (t / SLOT_SECS - visibleSlots + 1) * SLOT_SECS
+        }
+
+        fun move(dx: Int) {
+            val progs = programmesOf(selRow)
+            val cur = progs.firstOrNull { selTime >= it.start && selTime < it.stop }
+            selTime = when {
+                dx > 0 && cur != null -> cur.stop
+                dx < 0 && cur != null -> progs.lastOrNull { it.stop <= cur.start }?.start ?: (cur.start - SLOT_SECS)
+                dx > 0 -> progs.firstOrNull { it.start > selTime }?.start ?: (selTime + SLOT_SECS)
+                else -> progs.lastOrNull { it.stop <= selTime }?.start ?: (selTime - SLOT_SECS)
+            }
+            ensureVisible(selTime)
+        }
+
+        Column(
+            Modifier.fillMaxSize()
+                .onKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> selRow = (selRow - 1).coerceAtLeast(0)
+                        KeyEvent.KEYCODE_DPAD_DOWN -> selRow = (selRow + 1).coerceAtMost(channels.size - 1)
+                        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> selRow = (selRow - 8).coerceAtLeast(0)
+                        KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> selRow = (selRow + 8).coerceAtMost(channels.size - 1)
+                        KeyEvent.KEYCODE_DPAD_LEFT -> move(-1)
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> move(+1)
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                            activate(selRow, programmesOf(selRow).firstOrNull { selTime >= it.start && selTime < it.stop })
+                        KeyEvent.KEYCODE_GUIDE -> onClose()
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }
+                .focusRequester(focus)
+                .focusable(),
+        ) {
+            // Kopfzeile mit Datum und Zeitachse.
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(nameCol), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Schließen", tint = AppColors.text,
+                        modifier = Modifier.size(40.dp).clickable(onClick = onClose).padding(8.dp))
+                    Column {
+                        Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(dayFmt.format(Date(windowStart * 1000)), style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+                    for (i in 0 until visibleSlots) {
+                        Text(hhmm(windowStart + i * SLOT_SECS), style = MaterialTheme.typography.labelMedium, color = AppColors.textDim,
+                            modifier = Modifier.offset(x = slotW * i).align(Alignment.CenterStart).padding(start = 6.dp))
+                    }
+                    Row(Modifier.align(Alignment.CenterEnd)) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Früher", tint = AppColors.text,
+                            modifier = Modifier.size(40.dp).clickable { windowStart -= SLOT_SECS * 2 }.padding(8.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Später", tint = AppColors.text,
+                            modifier = Modifier.size(40.dp).clickable { windowStart += SLOT_SECS * 2 }.padding(8.dp))
+                    }
+                }
+            }
+            LazyColumn(Modifier.weight(1f), state = listState) {
+                itemsIndexed(channels) { i, c ->
+                    val id = c.tvgId?.lowercase()
+                    LaunchedEffect(id, loadBase) {
+                        if (id != null && cache[id] == null) {
+                            cache[id] = withContext(Dispatchers.IO) { load(id, loadBase - LOAD_BEFORE, loadBase + LOAD_AFTER) }
+                        }
+                    }
+                    GuideRow(
+                        number = firstNumber?.let { it + i }, channel = c, programmes = id?.let { cache[it] } ?: emptyList(),
+                        windowStart = windowStart, span = span, slotW = slotW, nameCol = nameCol, now = now,
+                        selectedTime = if (i == selRow) selTime else null,
+                        archived = archive.containsKey(c.url),
+                        reminded = { p -> (c.url to p.start) in reminders },
+                        onClick = { selRow = i; onPlay(i) },
+                        onProgramme = { p -> selRow = i; selTime = p.start; activate(i, p) },
+                    )
+                }
+            }
+            // Details der gewählten Sendung.
+            val sel = programmesOf(selRow).firstOrNull { selTime >= it.start && selTime < it.stop }
+            Column(Modifier.fillMaxWidth().background(AppColors.surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    channels.getOrNull(selRow)?.name.orEmpty() + (sel?.let { " · ${hhmm(it.start)}–${hhmm(it.stop)}" } ?: ""),
+                    style = MaterialTheme.typography.labelMedium, color = AppColors.accent, maxLines = 1,
+                )
+                Text(sel?.title ?: "Keine Programminformationen", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sel != null && sel.stop <= now && replayable(channels.getOrNull(selRow), sel)) {
+                    Text("↺ OK = Sendung nachschauen (Archiv des Anbieters)", style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
+                }
+                if (sel != null && sel.start > now) {
+                    val on = channels.getOrNull(selRow)?.let { (it.url to sel.start) in reminders } == true
+                    Text(if (on) "🔔 Erinnerung gesetzt – OK = entfernen" else "OK = erinnern (Hinweis kurz vor Beginn, auch an Home Assistant)",
+                        style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
+                }
+                sel?.description?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideRow(
+    number: Int?,
+    channel: Channel,
+    programmes: List<Programme>,
+    windowStart: Long,
+    span: Long,
+    slotW: Dp,
+    nameCol: Dp,
+    now: Long,
+    selectedTime: Long?,
+    archived: Boolean,
+    reminded: (Programme) -> Boolean,
+    onClick: () -> Unit,
+    onProgramme: (Programme) -> Unit,
+) {
+    val rowSel = selectedTime != null
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(vertical = 1.dp)) {
+        Row(
+            Modifier.width(nameCol).fillMaxHeight()
+                .background(if (rowSel) AppColors.surfaceHigh else AppColors.surface)
+                .clickable(onClick = onClick).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            number?.let { Text("$it", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, modifier = Modifier.width(34.dp), maxLines = 1) }
+            ChannelLogo(channel.logo, channel.name, 28.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(channel.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
+            val end = windowStart + span
+            if (programmes.isEmpty()) {
+                Text("Keine Programminformationen", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            }
+            for (p in programmes) {
+                if (p.stop <= windowStart || p.start >= end) continue
+                val s = maxOf(p.start, windowStart)
+                val e = minOf(p.stop, end)
+                val x = slotW * ((s - windowStart).toFloat() / SLOT_SECS)
+                val w = slotW * ((e - s).toFloat() / SLOT_SECS)
+                val selected = selectedTime != null && selectedTime >= p.start && selectedTime < p.stop
+                val live = now >= p.start && now < p.stop
+                val shape = RoundedCornerShape(4.dp)
+                Box(
+                    Modifier.offset(x = x).width(w).fillMaxHeight().padding(1.dp)
+                        .background(if (selected) AppColors.accent.copy(alpha = 0.30f) else if (live) AppColors.surfaceHigh else AppColors.surface, shape)
+                        .then(if (selected) Modifier.border(2.dp, AppColors.accent, shape) else Modifier)
+                        .clickable { onProgramme(p) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    Column {
+                        Text((if (reminded(p)) "🔔 " else "") + p.title, style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (live) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // ↺ = im Archiv, kann nachgeschaut werden.
+                        val replay = archived && p.stop <= now
+                        Text((if (replay) "↺ " else "") + "${hhmm(p.start)}–${hhmm(p.stop)}", style = MaterialTheme.typography.labelSmall,
+                            color = if (replay) AppColors.accent else AppColors.textDim, maxLines = 1)
+                    }
+                }
+            }
+            // Rote Linie: jetzt.
+            if (now in windowStart until end) {
+                Box(Modifier.offset(x = slotW * ((now - windowStart).toFloat() / SLOT_SECS)).width(2.dp).fillMaxHeight().background(Color(0xFFE53935)))
+            }
+        }
+    }
+}
