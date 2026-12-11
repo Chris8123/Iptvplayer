@@ -654,7 +654,7 @@ internal fun GroupEditor(
 
 /** EPG-Statuszeile: antippen klappt die vollständige Meldung bzw. Quelle und Hinweis auf. */
 @Composable
-private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainViewModel) {
+private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainViewModel, headModifier: Modifier = Modifier) {
     // Bei einem Fehler gleich aufgeklappt, damit „EPG-Quelle wählen“ sichtbar ist.
     var open by rememberSaveable(epg.error != null) { mutableStateOf(epg.error != null) }
     var userOpened by remember { mutableStateOf(false) }
@@ -682,7 +682,7 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
     ) {
         Text(
             line, style = small, color = color, maxLines = if (open) 3 else 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().clip(shape)
+            modifier = headModifier.fillMaxWidth().clip(shape)
                 .background(if (headFocused) AppColors.surfaceHigh else Color.Transparent)
                 .then(if (headFocused) Modifier.border(1.5.dp, AppColors.accent.copy(alpha = 0.8f), shape) else Modifier)
                 .clickable(interactionSource = headInteraction, indication = null, enabled = !epg.loading) { open = !open; userOpened = open }
@@ -778,24 +778,27 @@ private fun SourceOption(title: String, info: String, selected: Boolean, onClick
  */
 @Composable
 internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodViewModel, onClose: () -> Unit) {
+    // Hauptmenü ("") → Untermenü (playlist, live, epg, vod, app) → Seite (groups, favorites, …).
     var page by rememberSaveable { mutableStateOf("") }
+    // Zurück auf den Eintrag, über den das Untermenü geöffnet wurde (Fernbedienung).
+    var lastMain by rememberSaveable { mutableStateOf("playlist") }
     when (page) {
         "groups" -> {
-            BackHandler { page = "" }
+            BackHandler { page = "live" }
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { page = "" }
+                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { page = "live" }
                     Text("Gruppen ein-/ausblenden", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f).padding(start = 4.dp))
-                    HeaderIcon(Icons.Filled.Check, "Fertig", tint = AppColors.accent) { page = "" }
+                    HeaderIcon(Icons.Filled.Check, "Fertig", tint = AppColors.accent) { page = "live" }
                 }
                 GroupEditor(state.groups, state.hidden, vm::setGroupsHidden)
             }
             return
         }
         "favorites" -> {
-            BackHandler { page = "" }
-            FavoritesEditor(vm, onDone = { page = "" })
+            BackHandler { page = "live" }
+            FavoritesEditor(vm, onDone = { page = "live" })
             return
         }
         "ha" -> {
@@ -803,83 +806,97 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             return
         }
         "licenses" -> {
-            LicensesPage(onDone = { page = "" })
+            LicensesPage(onDone = { page = "app" })
             return
         }
         "game" -> {
-            StarGamePage(onDone = { page = "" })
+            StarGamePage(onDone = { page = "app" })
             return
         }
     }
     val epg by vm.epg.collectAsStateWithLifecycle()
     val vodImport by vodVm.import.collectAsStateWithLifecycle()
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val updater = rememberUpdater()
+    val first = remember(page) { FocusRequester() }
+    LaunchedEffect(page) { runCatching { first.requestFocus() } }
+    if (page != "") BackHandler { page = "" }
+    val vodLine = vodImport.summary?.let { "${formatCount(it.movies.toInt())} Filme · ${formatCount(it.series.toInt())} Serien" }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onClose)
-            Text("Einstellungen", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { if (page == "") onClose() else page = "" }
+            Text(
+                "Einstellungen" + when (page) {
+                    "playlist" -> " › Playlist"
+                    "live" -> " › Live-TV"
+                    "epg" -> " › Programmführer"
+                    "vod" -> " › Filme & Serien"
+                    "app" -> " › App"
+                    else -> ""
+                },
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
+            )
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsSection("Playlist")
-            SettingsEntry(
-                "Aktualisieren",
-                "${formatCount(state.summary.liveChannels.toInt())} Sender · ${state.groups.size} Gruppen – Liste und Programmführer neu laden",
-                Modifier.focusRequester(first),
-            ) { vm.refresh(); onClose() }
-            SettingsEntry("Playlist ändern", "Anderen M3U-/Xtream-Link eingeben") { onClose(); vm.changePlaylist() }
-            if (state.warnings.isNotEmpty()) {
-                state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
-            }
-
-            SettingsSection("Live-TV")
-            SettingsEntry("Gruppen ein-/ausblenden", "${state.groups.size - state.hidden.size} von ${state.groups.size} sichtbar") { page = "groups" }
-            SettingsEntry(
-                "Favoriten verwalten",
-                if (state.favoritesCount > 0) "${state.favoritesCount} Favoriten sortieren oder entfernen" else "Noch keine – langes OK auf einem Sender",
-            ) { if (state.favoritesCount > 0) page = "favorites" }
-            val resumeLast by vm.resumeLastChannel.collectAsStateWithLifecycle()
-            SettingsEntry(
-                "Beim Start letzten Sender abspielen",
-                if (resumeLast) "An – die App startet mit dem zuletzt gesehenen Sender" else "Aus – die App startet in der Senderliste",
-            ) { vm.toggleResumeLastChannel() }
-
-            SettingsSection("Programmführer (EPG)")
-            EpgStatus(epg, onReload = { vm.loadEpg() }, vm = vm)
-
-            SettingsSection("Filme & Serien")
-            val s = vodImport.summary
-            SettingsEntry(
-                "Filme und Serien neu laden",
-                when {
-                    vodImport.loading -> "Wird geladen … (kann einige Minuten dauern)"
-                    vodImport.error != null -> "⚠ ${vodImport.error}"
-                    s != null -> "${formatCount(s.movies.toInt())} Filme · ${formatCount(s.series.toInt())} Serien" + (s.note?.let { " · ⚠ $it" } ?: "")
-                    else -> "Noch nicht geladen"
-                },
-            ) { vodVm.refresh() }
-
-            SettingsSection("Smart Home")
-            SettingsEntry("Home Assistant (MQTT)", haSummary()) { page = "ha" }
-
-            SettingsSection("App")
-            val updater = rememberUpdater()
-            SettingsEntry("App-Update", updateSummary(updater)) { onUpdateEntry(updater) }
-            SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
-            // Geheimmenü: 7× OK (bzw. Tippen) auf „Über“ startet das Easter Egg.
-            var aboutTaps by remember { mutableIntStateOf(0) }
-            SettingsEntry("Über IPTV Player", "Version ${updater.currentVersion} · Design by C. Strunk") {
-                if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
+            when (page) {
+                "" -> {
+                    // Ein Eintrag je Bereich; die Zeile darunter zeigt den aktuellen Stand.
+                    fun open(p: String) { lastMain = p; page = p }
+                    @Composable
+                    fun mainEntry(key: String, title: String, subtitle: String) =
+                        SettingsEntry(title, subtitle, if (key == lastMain) Modifier.focusRequester(first) else Modifier) { open(key) }
+                    mainEntry("playlist", "Playlist", "${formatCount(state.summary.liveChannels.toInt())} Sender · aktualisieren oder ändern")
+                    mainEntry("live", "Live-TV", "Gruppen, Favoriten, Start mit letztem Sender")
+                    mainEntry("epg", "Programmführer (EPG)", epg.summary?.takeIf { it.programmes > 0uL }?.let { "${formatCount(it.programmes.toInt())} Sendungen · ${it.source}" }
+                        ?: if (epg.error != null) "⚠ nicht geladen" else "Quelle wählen, neu laden")
+                    mainEntry("vod", "Filme & Serien", vodLine ?: "Neu laden")
+                    mainEntry("ha", "Smart Home", "Home Assistant (MQTT) · " + haSummary())
+                    mainEntry("app", "App", "Update, Lizenzen, Über · Version ${updater.currentVersion}")
+                }
+                "playlist" -> {
+                    SettingsEntry(
+                        "Aktualisieren",
+                        "${formatCount(state.summary.liveChannels.toInt())} Sender · ${state.groups.size} Gruppen – Liste und Programmführer neu laden",
+                        Modifier.focusRequester(first),
+                    ) { vm.refresh(); onClose() }
+                    SettingsEntry("Playlist ändern", "Anderen M3U-/Xtream-Link eingeben") { onClose(); vm.changePlaylist() }
+                    state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
+                }
+                "live" -> {
+                    SettingsEntry("Gruppen ein-/ausblenden", "${state.groups.size - state.hidden.size} von ${state.groups.size} sichtbar", Modifier.focusRequester(first)) { page = "groups" }
+                    SettingsEntry(
+                        "Favoriten verwalten",
+                        if (state.favoritesCount > 0) "${state.favoritesCount} Favoriten sortieren oder entfernen" else "Noch keine – langes OK auf einem Sender",
+                    ) { if (state.favoritesCount > 0) page = "favorites" }
+                    val resumeLast by vm.resumeLastChannel.collectAsStateWithLifecycle()
+                    SettingsEntry(
+                        "Beim Start letzten Sender abspielen",
+                        if (resumeLast) "An – die App startet mit dem zuletzt gesehenen Sender" else "Aus – die App startet in der Senderliste",
+                    ) { vm.toggleResumeLastChannel() }
+                }
+                "epg" -> EpgStatus(epg, onReload = { vm.loadEpg() }, vm = vm, headModifier = Modifier.focusRequester(first))
+                "vod" -> SettingsEntry(
+                    "Filme und Serien neu laden",
+                    when {
+                        vodImport.loading -> "Wird geladen … (kann einige Minuten dauern)"
+                        vodImport.error != null -> "⚠ ${vodImport.error}"
+                        vodLine != null -> vodLine + (vodImport.summary?.note?.let { " · ⚠ $it" } ?: "")
+                        else -> "Noch nicht geladen"
+                    },
+                    Modifier.focusRequester(first),
+                ) { vodVm.refresh() }
+                "app" -> {
+                    SettingsEntry("App-Update", updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
+                    SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
+                    // Geheimmenü: 7× OK (bzw. Tippen) auf „Über“ startet das Easter Egg.
+                    var aboutTaps by remember { mutableIntStateOf(0) }
+                    SettingsEntry("Über IPTV Player", "Version ${updater.currentVersion} · Design by C. Strunk") {
+                        if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
     }
-}
-
-@Composable
-private fun SettingsSection(title: String) {
-    Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = AppColors.accent, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp))
 }
 
 @Composable
