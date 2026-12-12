@@ -2,7 +2,6 @@ package de.iptvplayer.app.ha
 
 import android.content.Context
 import android.media.AudioManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -67,9 +66,8 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
             }
             for (r in due) {
                 ha.publishReminder(r.title, r.channel, r.start)
-                val min = ((r.start - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
-                val text = if (min > 0) "Gleich auf ${r.channel}: ${r.title} (in $min Min.)" else "Jetzt auf ${r.channel}: ${r.title}"
-                Toast.makeText(this@bindHomeAssistant, text, Toast.LENGTH_LONG).show()
+                // Pop-up mit „Jetzt umschalten“ (auch ohne Home Assistant).
+                player.showReminder(r)
             }
             volumeTick.value++
             delay(30_000)

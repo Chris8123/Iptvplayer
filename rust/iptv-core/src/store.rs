@@ -521,6 +521,19 @@ impl PlaylistStore {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
+    /// Sender zu einer gespeicherten Stream-URL (z. B. aus einer Erinnerung).
+    pub fn channel_by_url(&self, url: String) -> Result<Option<Channel>, CoreError> {
+        self.lock()
+            .query_row(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                 FROM channel c JOIN grp g ON g.id = c.grp WHERE c.url = ?1 ORDER BY c.id LIMIT 1",
+                [url],
+                channel_row,
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
     /// Leert die Liste „Zuletzt gesehen“.
     pub fn clear_recent(&self) -> Result<(), CoreError> {
         self.lock().execute("DELETE FROM recent", []).map(|_| ()).map_err(db_err)
