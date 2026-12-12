@@ -185,33 +185,66 @@ impl StarGame {
     }
 }
 
-pub const SOUND_RATE: u32 = 22_050;
+pub const SOUND_RATE: u32 = 44_100;
 
-/// Kurzer, selbst erzeugter Ton (16-bit PCM mono, 22,05 kHz) für ein Ereignis.
-/// Keine fremden Sounddateien: Sinus-/Rechtecktöne mit Hüllkurve.
-#[uniffi::export]
+/// Ein Ton: Frequenz (Hz), Beginn und Länge (ms), Lautstärke 0..1.
+struct Note(f32, u32, u32, f32);
+
+/// Selbst erzeugter Ton (16-bit PCM mono, 44,1 kHz) für ein Ereignis. Keine fremden
+/// Sounddateien. Weiche „Glocken“-Klänge (Sinus + leiser Oberton, schneller Anschlag,
+/// exponentielles Ausklingen) statt harter Piep-/Rechtecktöne; überlappende Töne werden
+/// gemischt, Anfang und Ende sind still (kein Knacken).
 pub fn game_sound(event: GameEvent) -> Vec<i16> {
-    // (Startfrequenz Hz, Endfrequenz Hz, Dauer ms, Rechteck statt Sinus)
-    let parts: &[(f32, f32, u32, bool)] = match event {
-        GameEvent::Star => &[(880.0, 1320.0, 70, false)],
-        GameEvent::Gold => &[(988.0, 988.0, 60, false), (1319.0, 1319.0, 60, false), (1760.0, 1760.0, 110, false)],
-        GameEvent::Hit => &[(220.0, 70.0, 220, true)],
-        GameEvent::Over => &[(523.0, 523.0, 150, true), (392.0, 392.0, 150, true), (262.0, 196.0, 380, true)],
-        GameEvent::Start => &[(523.0, 523.0, 80, false), (659.0, 659.0, 80, false), (784.0, 784.0, 120, false)],
+    // Töne in Hz (C-Dur): C5 523, E5 659, G5 784, C6 1047, E6 1319, G6 1568.
+    let notes: &[Note] = match event {
+        GameEvent::Star => &[Note(1319.0, 0, 160, 0.8), Note(1568.0, 45, 200, 0.6)],
+        GameEvent::Gold => &[Note(1047.0, 0, 180, 0.7), Note(1319.0, 70, 180, 0.7), Note(1568.0, 140, 180, 0.7), Note(2093.0, 210, 380, 0.6)],
+        GameEvent::Hit => &[Note(196.0, 0, 260, 0.9), Note(147.0, 60, 320, 0.8)],
+        GameEvent::Over => &[Note(784.0, 0, 260, 0.7), Note(659.0, 220, 260, 0.7), Note(523.0, 440, 260, 0.7), Note(392.0, 660, 600, 0.8)],
+        GameEvent::Start => &[Note(523.0, 0, 200, 0.6), Note(659.0, 110, 200, 0.6), Note(784.0, 220, 200, 0.6), Note(1047.0, 330, 420, 0.7)],
     };
-    let mut out = Vec::new();
-    for &(f0, f1, ms, square) in parts {
-        let n = (SOUND_RATE * ms / 1000) as usize;
-        let mut phase = 0f32;
+    let rate = SOUND_RATE as f32;
+    let total_ms = notes.iter().map(|n| n.1 + n.2).max().unwrap_or(0) + 20;
+    let mut mix = vec![0f32; (SOUND_RATE * total_ms / 1000) as usize];
+    for &Note(f, start_ms, len_ms, vol) in notes {
+        let start = (SOUND_RATE * start_ms / 1000) as usize;
+        let n = (SOUND_RATE * len_ms / 1000) as usize;
         for i in 0..n {
-            let t = i as f32 / n as f32;
-            let f = f0 + (f1 - f0) * t;
-            phase += 2.0 * std::f32::consts::PI * f / SOUND_RATE as f32;
-            let wave = if square { if phase.sin() >= 0.0 { 0.6 } else { -0.6 } } else { phase.sin() };
-            // 5 ms Ein-/Ausblenden gegen Knacken
-            let fade = (i.min(n - 1 - i) as f32 / (SOUND_RATE as f32 * 0.005)).min(1.0);
-            out.push((wave * fade * 0.35 * i16::MAX as f32) as i16);
+            let t = i as f32 / rate;
+            // 4 ms Anschlag, danach Ausklingen; die letzten 10 % weich auf 0.
+            let attack = (t / 0.004).min(1.0);
+            let decay = (-t * 6.0 / (len_ms as f32 / 1000.0)).exp();
+            let tail = ((n - i) as f32 / (n as f32 * 0.1)).min(1.0);
+            let w = (2.0 * std::f32::consts::PI * f * t).sin() + 0.25 * (4.0 * std::f32::consts::PI * f * t).sin();
+            mix[start + i] += w * attack * decay * tail * vol;
         }
+    }
+    // Normalisieren auf 50 % Vollaussteuerung: laut genug, nie übersteuert.
+    let peak = mix.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-6);
+    let gain = 0.5 / peak;
+    mix.iter().map(|v| (v * gain * i16::MAX as f32) as i16).collect()
+}
+
+/// Der Ton als WAV-Datei (RIFF, PCM 16-bit mono), z. B. für Androids SoundPool.
+#[uniffi::export]
+pub fn game_sound_wav(event: GameEvent) -> Vec<u8> {
+    let pcm = game_sound(event);
+    let data_len = (pcm.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&SOUND_RATE.to_le_bytes());
+    out.extend_from_slice(&(SOUND_RATE * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for v in pcm {
+        out.extend_from_slice(&v.to_le_bytes());
     }
     out
 }
@@ -237,10 +270,22 @@ mod tests {
     fn sounds_are_short_and_not_clipping() {
         for e in [GameEvent::Star, GameEvent::Gold, GameEvent::Hit, GameEvent::Over, GameEvent::Start] {
             let s = game_sound(e);
-            assert!(!s.is_empty() && s.len() < SOUND_RATE as usize, "{e:?}: max 1 s");
-            assert!(s.iter().all(|v| v.unsigned_abs() < (i16::MAX / 2) as u16), "{e:?}: leise genug");
-            assert!(s[0].unsigned_abs() < 500 && s[s.len() - 1].unsigned_abs() < 500, "{e:?}: kein Knacken");
+            assert!(!s.is_empty() && s.len() < 2 * SOUND_RATE as usize, "{e:?}: max 2 s");
+            let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap();
+            assert!(peak > i16::MAX as u16 / 3 && peak <= (i16::MAX / 2) as u16 + 1, "{e:?}: hörbar, nie übersteuert ({peak})");
+            assert!(s[0].unsigned_abs() < 500 && s[s.len() - 1].unsigned_abs() < 200, "{e:?}: kein Knacken");
+            // Kein Sprung zwischen zwei Abtastwerten (Knackser) – größer als ein Sinus bei 2,1 kHz erlaubt.
+            assert!(s.windows(2).all(|w| (w[0] as i32 - w[1] as i32).abs() < 8_000), "{e:?}: stetig");
         }
+    }
+
+    #[test]
+    fn wav_header_matches_data() {
+        let w = game_sound_wav(GameEvent::Star);
+        assert_eq!((&w[0..4], &w[8..16], &w[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]));
+        let data = u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize;
+        assert_eq!(w.len(), 44 + data);
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), SOUND_RATE);
     }
 
     #[test]
