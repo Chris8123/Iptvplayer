@@ -22,6 +22,8 @@ use crate::CoreError;
 
 /// Steht in gespeicherten URLs an Stelle von `/<benutzer>/<passwort>/`.
 pub const CRED_PLACEHOLDER: &str = "/{U}/{P}/";
+/// Dasselbe für Adressen mit Zugangsdaten in der Query (`timeshift.php`).
+pub const CRED_QUERY_PLACEHOLDER: &str = "username={U}&password={P}";
 
 /// Zeichen, die in einem Pfadsegment kodiert werden müssen.
 const SEGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'<').add(b'>').add(b'`')
@@ -165,6 +167,13 @@ pub fn xtream_login(url: String) -> Option<XtreamLogin> {
 pub fn resolve_stream_url(stored_url: String, playlist_url: String) -> String {
     match Account::from_url(&playlist_url) {
         Some(acc) if stored_url.contains(CRED_PLACEHOLDER) => stored_url.replacen(CRED_PLACEHOLDER, &acc.cred_segments(), 1),
+        Some(acc) if stored_url.contains(CRED_QUERY_PLACEHOLDER) => {
+            let q = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("username", &acc.username)
+                .append_pair("password", &acc.password)
+                .finish();
+            stored_url.replacen(CRED_QUERY_PLACEHOLDER, &q, 1)
+        }
         _ => stored_url,
     }
 }
@@ -302,10 +311,22 @@ fn parse_local_time(t: &str) -> Option<i64> {
 /// Server-Ortszeit). Der Platzhalter bleibt; `prepare_stream` setzt die Zugangsdaten ein.
 pub(crate) fn timeshift_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64, hls: bool) -> Option<String> {
     let (base, id, _) = live_parts(stored_live_url)?;
-    let t = crate::epg::format_time_for_tests(start_unix + offset); // „YYYYMMDDhhmmss +0000“
-    let stamp = format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12]);
+    let stamp = timeshift_stamp(start_unix + offset);
     let ext = if hls { "m3u8" } else { "ts" };
     Some(format!("{base}/timeshift{CRED_PLACEHOLDER}{minutes}/{stamp}/{id}.{ext}"))
+}
+
+/// Zweite verbreitete Form: `{base}/streaming/timeshift.php?username=…&password=…&stream={id}&start=…&duration=…`.
+pub(crate) fn timeshift_php_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64) -> Option<String> {
+    let (base, id, _) = live_parts(stored_live_url)?;
+    let stamp = timeshift_stamp(start_unix + offset);
+    Some(format!("{base}/streaming/timeshift.php?{CRED_QUERY_PLACEHOLDER}&stream={id}&start={stamp}&duration={minutes}"))
+}
+
+/// `YYYY-MM-DD:HH-MM` (Ortszeit des Panels).
+fn timeshift_stamp(local_unix: i64) -> String {
+    let t = crate::epg::format_time_for_tests(local_unix); // „YYYYMMDDhhmmss +0000“
+    format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12])
 }
 
 /// `(base, stream_id, ist_hls)` einer gespeicherten Live-URL `{base}/live/{U}/{P}/{id}.{ext}`.
@@ -622,6 +643,10 @@ mod tests {
         let u = timeshift_url("http://h.example:8080/live/{U}/{P}/42.ts", 0, 60, 0, true).unwrap();
         assert_eq!(u, "http://h.example:8080/timeshift/{U}/{P}/60/1970-01-01:00-00/42.m3u8");
         assert_eq!(live_parts("http://h.example/live/{U}/{P}/42.m3u8").map(|p| p.2), Some(true));
+        let php = timeshift_php_url("http://h.example:8080/live/{U}/{P}/42.ts", 0, 60, 0).unwrap();
+        assert_eq!(php, "http://h.example:8080/streaming/timeshift.php?username={U}&password={P}&stream=42&start=1970-01-01:00-00&duration=60");
+        let resolved = resolve_stream_url(php, "http://h.example:8080/get.php?username=a%26b&password=p%3Dw".into());
+        assert!(resolved.contains("?username=a%26b&password=p%3Dw&stream=42"), "{resolved}");
         assert_eq!(timeshift_url("http://h.example/live/{U}/{P}/../x.ts", 0, 60, 0, false), None);
         assert_eq!(timeshift_url("http://h.example/movie/{U}/{P}/42.mkv", 0, 60, 0, false), None);
         assert_eq!(timeshift_url("http://h/{U}/{P}/live/{U}/{P}/42.ts", 0, 60, 0, false), None);

@@ -684,15 +684,25 @@ impl PlaylistStore {
             .map_err(db_err)?
             .and_then(|v| v.parse::<i64>().ok())
             .filter(|o| o.abs() <= 14 * 3600);
-        let mut offsets = vec![server.unwrap_or(device)];
-        if !offsets.contains(&device) {
-            offsets.push(device);
+        // Server-Zeitzone, Gerät, UTC (manche Panels rechnen intern in UTC).
+        let mut offsets = Vec::new();
+        for o in [server.unwrap_or(device), device, 0] {
+            if !offsets.contains(&o) {
+                offsets.push(o);
+            }
         }
         let minutes = (len + 59) / 60;
-        // Gleiches Format wie die Live-Sender zuerst (Panels sperren oft nicht erlaubte Formate).
+        // Gleiches Format wie die Live-Sender zuerst (Panels sperren oft nicht erlaubte Formate),
+        // dann das andere, dann `timeshift.php`.
         Ok(offsets
             .iter()
-            .flat_map(|&o| [live_hls, !live_hls].map(|hls| xtream::timeshift_url(&url, start_unix, minutes, o, hls)))
+            .flat_map(|&o| {
+                [
+                    xtream::timeshift_url(&url, start_unix, minutes, o, live_hls),
+                    xtream::timeshift_url(&url, start_unix, minutes, o, !live_hls),
+                    xtream::timeshift_php_url(&url, start_unix, minutes, o),
+                ]
+            })
             .flatten()
             .collect())
     }

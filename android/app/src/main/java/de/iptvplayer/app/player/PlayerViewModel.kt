@@ -243,7 +243,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             // Inzwischen geschlossen oder etwas anderes gestartet: nicht im Hintergrund abspielen.
             if (!_ui.value.active || _ui.value.vod != p) return@launch
             if (found == null) {
-                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = firstError ?: "Archiv nicht erreichbar"), message = null) }
+                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = "${firstError ?: "Archiv nicht erreichbar"} · ${candidates.size} Varianten geprüft"), message = null) }
             } else {
                 playVod(p.copy(url = found), startMs)
             }
