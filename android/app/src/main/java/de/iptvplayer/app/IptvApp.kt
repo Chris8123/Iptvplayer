@@ -1,5 +1,6 @@
 package de.iptvplayer.app
 
+import androidx.core.net.toUri
 import android.app.Application
 import de.iptvplayer.app.data.SecureStore
 import de.iptvplayer.app.ha.HomeAssistant
@@ -69,14 +70,19 @@ class IptvApp : Application() {
     /** Playlist samt Daten und gespeicherter Quelle löschen. */
     fun deletePlaylist(id: UInt) {
         val src = secureStore.loadPlaylistSource(id)
-        if (src != null && src.startsWith("content://")) {
-            runCatching { contentResolver.releasePersistableUriPermission(android.net.Uri.parse(src), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        }
         secureStore.removePlaylistSource(id)
+        src?.let(::releaseFileIfUnused)
         playlists.remove(id)
         if (session?.id == id) activate(null)
         dataDir(id).deleteRecursively()
         prefsDir(id).deleteRecursively()
+    }
+
+    /** Lesezugriff auf eine gewählte Datei freigeben, wenn keine Playlist sie mehr nutzt. */
+    fun releaseFileIfUnused(source: String) {
+        if (!source.startsWith("content://")) return
+        if (playlists.list().any { secureStore.loadPlaylistSource(it.id) == source }) return
+        runCatching { contentResolver.releasePersistableUriPermission(source.toUri(), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     /**

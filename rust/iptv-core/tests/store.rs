@@ -987,5 +987,9 @@ fn m3u_file_import_via_descriptor() {
     let fd = std::fs::File::open(&file).unwrap().into_raw_fd();
     assert!(matches!(store.import_playlist_fd(fd), Err(CoreError::NotAPlaylist)));
     assert!(store.import_playlist_fd(-1).is_err());
+    // Zu große Datei: klare Meldung, alter Stand bleibt.
+    std::fs::write(&file, format!("#EXTM3U\n{}", "#EXTINF:-1,X\nhttp://s.example/x.ts\n".repeat(100))).unwrap();
+    let big = store.import_file(std::fs::File::open(&file).unwrap(), 1024);
+    assert!(matches!(big, Err(CoreError::TooLarge { limit_mb: 1 })), "{big:?}");
     assert_eq!(store.summary().unwrap().unwrap().live_channels, 1);
 }
