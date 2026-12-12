@@ -49,7 +49,8 @@ private const val RECENT_TITLE = "🕘 Zuletzt gesehen"
 val LineupGroup.title: String
     get() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: "Ohne Gruppe"
 
-enum class Overlay { NONE, INFO, INFO_FULL, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
+/** BANNER = Info-Leiste mit Fokus in der Kachelreihe (EPG, Verlauf, letzte Sender). */
+enum class Overlay { NONE, INFO, INFO_FULL, BANNER, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
 /** Film oder Folge im Player. `episodes` = Folgen der Staffel (für „Nächste Folge“). */
 data class VodPlayback(
@@ -113,6 +114,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val engine: StateFlow<PlayerEngine?> = _engine.asStateFlow()
 
     /** Jetzt/Danach je tvg-id (klein) für laufende Gruppe und Senderliste. */
+    /** Zuletzt gesehene Sender (neueste zuerst, max. 10) für die Kacheln der Info-Leiste. */
+    private val _recent = MutableStateFlow<List<Channel>>(emptyList())
+    val recent: StateFlow<List<Channel>> = _recent.asStateFlow()
+
     private val _nowNext = MutableStateFlow<Map<String, NowNext>>(emptyMap())
     val nowNext: StateFlow<Map<String, NowNext>> = _nowNext.asStateFlow()
 
@@ -140,7 +145,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** Lädt Jetzt/Danach für die Sender der aktuellen und der angezeigten Gruppe. */
     fun refreshNowNext() {
         val s = _ui.value
-        val ids = (s.channels + s.listChannels).mapNotNull { it.tvgId }.distinct()
+        val ids = (s.channels + s.listChannels + _recent.value).mapNotNull { it.tvgId }.distinct()
         if (ids.isEmpty()) return
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
@@ -386,7 +391,61 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             runCatching { store.setLastPlayed(LastPlayed(ch.url, ch.group, fromFavorites)) }
             runCatching { store.addRecent(ch.url) }
+            _recent.value = runCatching { store.recentChannels() }.getOrDefault(_recent.value)
         }
+    }
+
+    // --- Info-Leiste: Verlauf und letzte Sender ---
+
+    /** Sender aus dem Verlauf abspielen – in seiner eigenen Gruppe (Zappen bleibt dort). */
+    fun playRecent(ch: Channel) {
+        viewModelScope.launch {
+            val s = _ui.value
+            val gi = s.lineup.indexOfFirst { !it.special && it.name == ch.group }
+            val list = if (gi < 0) emptyList() else if (gi == s.groupIndex) s.channels else withContext(Dispatchers.IO) { loadGroup(s.lineup[gi]) }
+            val idx = list.indexOfFirst { it.url == ch.url }
+            when {
+                idx >= 0 -> playAt(gi, idx, list)
+                else -> {
+                    // Gruppe ausgeblendet o. Ä.: über „Zuletzt gesehen“ abspielen.
+                    val ri = ensureRecentGroup()
+                    val recent = _recent.value
+                    val r = recent.indexOfFirst { it.url == ch.url }
+                    if (ri >= 0 && r >= 0) playAt(ri, r, recent) else _ui.update { it.copy(message = "Sender nicht mehr in der Liste") }
+                }
+            }
+        }
+    }
+
+    /** Senderliste mit „Zuletzt gesehen“ öffnen. */
+    fun showRecentList() {
+        val ri = ensureRecentGroup()
+        if (ri < 0) {
+            _ui.update { it.copy(message = "Noch kein Verlauf") }
+            return
+        }
+        _ui.update { it.copy(overlay = Overlay.LIST, listGroupIndex = ri, listChannels = _recent.value) }
+        refreshNowNext()
+    }
+
+    /**
+     * Index der Gruppe „Zuletzt gesehen“; fehlt sie (Player mit leerem Verlauf gestartet),
+     * wird sie wie in der Übersicht nach den Favoriten eingefügt. -1 = Verlauf leer.
+     */
+    private fun ensureRecentGroup(): Int {
+        val s = _ui.value
+        s.lineup.indexOfFirst { it.recent }.takeIf { it >= 0 }?.let { return it }
+        if (_recent.value.isEmpty()) return -1
+        val at = if (s.lineup.firstOrNull()?.favorites == true) 1 else 0
+        val shift = { i: Int -> if (i >= at) i + 1 else i }
+        previous = previous?.let { (g, i) -> shift(g) to i }
+        _ui.update {
+            it.copy(
+                lineup = it.lineup.toMutableList().apply { add(at, LineupGroup(null, _recent.value.size, favorites = false, firstNumber = null, recent = true)) },
+                groupIndex = shift(it.groupIndex), listGroupIndex = shift(it.listGroupIndex),
+            )
+        }
+        return at
     }
 
     private fun applyTrackPrefs(engine: PlayerEngine, prefs: ChannelPrefs) {
