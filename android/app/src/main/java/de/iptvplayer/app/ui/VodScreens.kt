@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -88,7 +88,6 @@ import de.iptvplayer.core.VodResume
 import de.iptvplayer.core.VodSort
 import de.iptvplayer.core.displayName
 import de.iptvplayer.core.vodDisplayName
-import kotlinx.coroutines.launch
 
 /** Umschalter Live-TV / Filme / Serien oben in der Übersicht. */
 @Composable
@@ -422,7 +421,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
     var error by remember(item) { mutableStateOf<String?>(null) }
     var favorite by remember(item) { mutableStateOf(false) }
     var positions by remember(item) { mutableStateOf<Map<String, Pair<Long, Long>>>(emptyMap()) }
-    var season by rememberSaveable(item.id) { mutableStateOf(0) }
+    var season by rememberSaveable(item.id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val playFocus = remember { FocusRequester() }
     LaunchedEffect(item) {

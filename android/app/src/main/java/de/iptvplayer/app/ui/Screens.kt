@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.ui.input.key.KeyEventType
@@ -45,14 +44,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.unit.sp
 import de.iptvplayer.core.epgPresets
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -89,7 +85,6 @@ import de.iptvplayer.app.player.LineupGroup
 import de.iptvplayer.app.player.PlayerScreen
 import de.iptvplayer.app.player.PlayerViewModel
 import de.iptvplayer.app.player.title
-import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.DisplayName
 import de.iptvplayer.core.displayName
 import androidx.compose.foundation.border
@@ -101,9 +96,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
@@ -876,12 +869,12 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
 
 /** Eine Playlist: wechseln, Quelle ändern, umbenennen, löschen (Löschen mit Bestätigung). */
 @Composable
-private fun PlaylistPage(p: PlaylistEntry, active: Boolean, vm: MainViewModel, firstModifier: Modifier, onDone: () -> Unit) {
+private fun PlaylistPage(p: PlaylistEntry, active: Boolean, vm: MainViewModel, modifier: Modifier, onDone: () -> Unit) {
     var renaming by rememberSaveable(p.id) { mutableStateOf(false) }
     var name by rememberSaveable(p.id) { mutableStateOf(p.name) }
     var confirmDelete by remember(p.id) { mutableStateOf(false) }
-    if (active) SettingsEntry("Aktive Playlist", p.kind.label(), firstModifier) { onDone() }
-    else SettingsEntry("Diese Playlist verwenden", "Wechselt die Senderliste (Daten der anderen bleiben gespeichert)", firstModifier) { vm.switchPlaylist(p.id) }
+    if (active) SettingsEntry("Aktive Playlist", p.kind.label(), modifier) { onDone() }
+    else SettingsEntry("Diese Playlist verwenden", "Wechselt die Senderliste (Daten der anderen bleiben gespeichert)", modifier) { vm.switchPlaylist(p.id) }
     SettingsEntry("Quelle ändern", "Adresse, Datei oder Xtream-Zugang") { vm.openSourceForm(p) }
     SettingsEntry("Umbenennen", p.name) { renaming = !renaming }
     if (renaming) {

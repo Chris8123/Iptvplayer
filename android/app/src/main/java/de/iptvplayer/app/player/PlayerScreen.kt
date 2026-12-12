@@ -1,5 +1,6 @@
 package de.iptvplayer.app.player
 
+import androidx.compose.runtime.mutableLongStateOf
 import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
@@ -70,7 +71,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -335,8 +336,8 @@ private fun clock(ms: Long): String {
 @Composable
 private fun VodBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: PlayerViewModel, modifier: Modifier) {
     val v = ui.vod ?: return
-    var pos by remember { mutableStateOf(0L) }
-    var dur by remember { mutableStateOf(0L) }
+    var pos by remember { mutableLongStateOf(0L) }
+    var dur by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
     LaunchedEffect(engine) {
         while (true) {
@@ -552,7 +553,7 @@ private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, 
     val recent by vm.recent.collectAsStateWithLifecycle()
     val others = remember(recent, ui.channel?.url) { recent.filter { it.url != ui.channel?.url } }
     val first = remember { FocusRequester() }
-    var lastKey by remember { mutableStateOf(0L) }
+    var lastKey by remember { mutableLongStateOf(0L) }
     if (focused) {
         LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
         LaunchedEffect(lastKey) { delay(15_000); vm.hideOverlay() }
