@@ -283,6 +283,16 @@ fun Modifier.longOkKey(action: () -> Unit): Modifier {
     }
 }
 
+/**
+ * Zurück schließt ein Overlay mit EINEM Druck. Ohne das verschiebt Compose beim ersten
+ * Druck nur den Fokus aus der Liste (Markierung weg) und erst der zweite schließt.
+ */
+private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
+    if (ev.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
+    if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) onBack()
+    true
+}
+
 private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
 
 /** Tasten bei Filmen/Folgen: ◀ ▶ spulen (gedrückt halten = schneller), OK = Pause/Leiste. */
@@ -513,6 +523,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                 if (delayMs != 0) Badge("Lip-Sync ${signed(delayMs)} ms")
                 ui.sleepEndsAtMs?.let { Badge("Sleep ${((it - System.currentTimeMillis()) / 60_000) + 1} min") }
                 if (ui.settings.preferSoftwareDecoder) Badge("SW-Decoder")
+                engine?.audioOutput?.let { Badge("Ton: $it") }
             }
             if (isTv) {
                 Text("▼ EPG/Verlauf/letzte Sender · ▲ Sender · ◀ Senderliste · ▶ Letzter Sender · OK Liste · ☰ Menü",
@@ -559,7 +570,7 @@ private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, 
         LaunchedEffect(lastKey) { delay(15_000); vm.hideOverlay() }
     }
     LazyRow(
-        modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
+        modifier.fillMaxWidth().backCloses(vm::hideOverlay).onPreviewKeyEvent { ev ->
             if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             lastKey = System.nanoTime()
             if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) { vm.showOverlay(Overlay.INFO_FULL); true } else false
@@ -668,6 +679,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
     val g = ui.lineup.getOrNull(ui.listGroupIndex)
     Column(
         modifier.fillMaxHeight().width(420.dp).background(Scrim).padding(12.dp)
+            .backCloses(vm::hideOverlay)
             // ◀ ▶ wechseln die Gruppe.
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -721,7 +733,7 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     val s = ui.settings
     val sleep = ui.sleepEndsAtMs?.let { "${((it - System.currentTimeMillis()) / 60_000) + 1} min" } ?: "Aus"
-    Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp)) {
+    Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses(vm::hideOverlay)) {
         Text("Menü", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
         LazyColumn {
             item {
@@ -832,7 +844,7 @@ private fun TrackOverlay(type: Int, tracks: Tracks, vm: PlayerViewModel, modifie
             }
         }
     }
-    Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp)) {
+    Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses { vm.showOverlay(Overlay.MENU) }) {
         Text(if (type == C.TRACK_TYPE_AUDIO) "Audiospur" else "Untertitel", color = Color.White,
             fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
         LazyColumn {
@@ -872,6 +884,7 @@ private fun StatsPanel(engine: PlayerEngine, modifier: Modifier) {
                 }
                 engine.videoDecoderName?.let { add("Decoder: $it") }
                 a?.let { add("Audio: ${it.sampleMimeType?.substringAfter('/') ?: "?"} · ${it.channelCount} Kanäle · ${it.sampleRate} Hz") }
+                engine.audioOutput?.let { add("Tonausgabe: $it") }
                 add("Bandbreite: ${engine.bandwidthMeter.bitrateEstimate / 1000} kbit/s")
                 add("Puffer: ${"%.1f".format(Locale.ROOT, p.totalBufferedDuration / 1000.0)} s")
                 add("Verworfene Bilder: ${engine.droppedFrames} · Neuverbindungen: ${engine.reconnects}")

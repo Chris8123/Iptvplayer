@@ -46,11 +46,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.media.SoundPool
 import de.iptvplayer.core.GameEvent
 import de.iptvplayer.core.GameView
-import de.iptvplayer.core.gameSound
+import de.iptvplayer.core.gameSoundWav
 import de.iptvplayer.core.ItemKind
 import de.iptvplayer.core.StarGame
 import kotlin.math.PI
@@ -67,7 +66,7 @@ internal fun StarGamePage(onDone: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("game", Context.MODE_PRIVATE) }
     val game = remember { StarGame(System.nanoTime().toULong()) }
-    val sounds = remember { GameSounds() }
+    val sounds = remember { GameSounds(context) }
     DisposableEffect(game) { onDispose { game.close(); sounds.release() } }
     var view by remember { mutableStateOf(game.step(0u, 0)) }
     var dir by remember { mutableIntStateOf(0) }
@@ -183,66 +182,37 @@ private fun DrawScope.drawStar(c: Offset, r: Float, color: Color) {
 }
 
 /**
- * Spielt die im Rust-Kern erzeugten Töne. Kanal „Spiel“ (USAGE_GAME): folgt der Medienlautstärke
- * der Fernbedienung. Fehler beim Audio (z. B. kein Ausgang) werden ignoriert – das Spiel läuft weiter.
- * Ein durchlaufender Stream-Track mit kleinem Mischer (max. 4 Stimmen). Vorher je Ton ein
- * MODE_STATIC-Track mit stop()/reloadStaticData(): auf manchen Geräten
- * (u. a. Fire OS) blieben Töne stumm, kamen verspätet oder schnitten sich gegenseitig ab.
+ * Spielt die im Rust-Kern erzeugten Töne über Androids SoundPool (für kurze Spieleffekte
+ * gemacht: geringe Verzögerung, mischt bis zu 4 Töne, auch auf Fire TV). Die Töne werden
+ * einmal als WAV in den Cache geschrieben. Kanal „Spiel“ (USAGE_GAME) folgt der
+ * Medienlautstärke. Fehler beim Audio (z. B. kein Ausgang) werden ignoriert – das Spiel läuft weiter.
  */
-private class GameSounds {
-    private val pcm: Map<GameEvent, ShortArray> =
-        GameEvent.entries.associateWith { runCatching { gameSound(it).toShortArray() }.getOrDefault(ShortArray(0)) }
-    private val queue = java.util.concurrent.ConcurrentLinkedQueue<ShortArray>()
-    @Volatile private var running = true
+private class GameSounds(context: Context) {
+    private val pool = SoundPool.Builder()
+        .setMaxStreams(4)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        .build()
+    private val ids = java.util.concurrent.ConcurrentHashMap<GameEvent, Int>()
+    private val ready = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
-    init { Thread({
-        val track = runCatching {
-            val min = AudioTrack.getMinBufferSize(22_050, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(22_050).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(maxOf(min, CHUNK * 4))
-                .build().also { it.play() }
-        }.getOrNull() ?: return@Thread
-        class Voice(val pcm: ShortArray, var pos: Int = 0)
-        val voices = ArrayList<Voice>()
-        val mix = IntArray(CHUNK)
-        val out = ShortArray(CHUNK)
-        try {
-            while (running) {
-                while (true) {
-                    val s = queue.poll() ?: break
-                    if (voices.size >= MAX_VOICES) voices.removeAt(0)
-                    voices += Voice(s)
-                }
-                mix.fill(0)
-                for (v in voices) {
-                    val n = minOf(CHUNK, v.pcm.size - v.pos)
-                    for (i in 0 until n) mix[i] += v.pcm[v.pos + i].toInt()
-                    v.pos += n
-                }
-                voices.removeAll { it.pos >= it.pcm.size }
-                for (i in 0 until CHUNK) out[i] = mix[i].coerceIn(-32768, 32767).toShort()
-                // blockiert, bis Platz im Puffer ist: hält den Takt (~12 ms je Block)
-                if (track.write(out, 0, CHUNK) < 0) break
+    init {
+        pool.setOnLoadCompleteListener { _, id, status -> if (status == 0) ready += id }
+        // WAV erzeugen und laden im Hintergrund (Rust + Datei, ~100 KB).
+        val dir = java.io.File(context.cacheDir, "game").apply { mkdirs() }
+        Thread({
+            for (e in GameEvent.entries) runCatching {
+                val f = java.io.File(dir, "${e.name.lowercase()}-v2.wav")
+                if (!f.exists()) java.io.File(dir, "${f.name}.tmp").apply { writeBytes(gameSoundWav(e)) }.renameTo(f)
+                ids[e] = pool.load(f.path, 1)
             }
-        } finally {
-            runCatching { track.pause(); track.flush(); track.release() }
-        }
-    }, "game-sound").apply { isDaemon = true; start() } }
+        }, "game-sound").apply { isDaemon = true; start() }
+    }
 
     fun play(e: GameEvent) {
-        val s = pcm[e] ?: return
-        if (s.isNotEmpty() && queue.size < MAX_VOICES) queue.add(s)
+        val id = ids[e] ?: return
+        if (id in ready) runCatching { pool.play(id, 1f, 1f, 1, 0, 1f) }
     }
 
-    fun release() { running = false }
-
-    private companion object {
-        const val CHUNK = 256
-        const val MAX_VOICES = 4
-    }
+    fun release() = runCatching { pool.release() }
 }
