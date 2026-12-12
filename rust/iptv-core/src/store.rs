@@ -661,28 +661,40 @@ impl PlaylistStore {
             .collect()
     }
 
-    /// Abspiel-URL (mit Platzhalter) für eine vergangene Sendung aus dem Archiv des
-    /// Panels, oder `None`, wenn der Sender kein Archiv hat oder die Sendung nicht im
-    /// Archivzeitraum liegt. `fallback_offset_secs`: Zeitzone des Geräts, falls das
-    /// Panel seine nicht verraten hat.
-    pub fn catchup_url(&self, url: String, start_unix: i64, stop_unix: i64, fallback_offset_secs: i32) -> Result<Option<String>, CoreError> {
+    /// Abspiel-URLs (mit Platzhalter) für eine vergangene Sendung aus dem Archiv des
+    /// Panels, die wahrscheinlichste zuerst; leer, wenn der Sender kein Archiv hat oder
+    /// die Sendung nicht im Archivzeitraum liegt. Panels unterscheiden sich im Format
+    /// (TS oder HLS) und manche melden eine falsche Zeitzone: Die App probiert die
+    /// Kandidaten mit `probe_stream` der Reihe nach. `fallback_offset_secs`: Zeitzone
+    /// des Geräts.
+    pub fn catchup_urls(&self, url: String, start_unix: i64, stop_unix: i64, fallback_offset_secs: i32) -> Result<Vec<String>, CoreError> {
         let days = self.archive_days(vec![url.clone()])?.first().copied().unwrap_or(0);
         let now = now() as i64;
         let len = stop_unix.saturating_sub(start_unix);
         // Nur abgeschlossene oder laufende Sendungen im Archivzeitraum, max. 12 h lang.
+        let Some((_, _, live_hls)) = xtream::live_parts(&url) else { return Ok(Vec::new()) };
         if days == 0 || len <= 0 || len > 12 * 3600 || start_unix >= now || start_unix < now - i64::from(days) * 86_400 {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let offset = self
+        let device = i64::from(fallback_offset_secs).clamp(-14 * 3600, 14 * 3600);
+        let server = self
             .lock()
             .query_row("SELECT value FROM setting WHERE key = 'xt_tz_offset'", [], |r| r.get::<_, String>(0))
             .optional()
             .map_err(db_err)?
             .and_then(|v| v.parse::<i64>().ok())
-            .filter(|o| o.abs() <= 14 * 3600)
-            .unwrap_or_else(|| i64::from(fallback_offset_secs).clamp(-14 * 3600, 14 * 3600));
+            .filter(|o| o.abs() <= 14 * 3600);
+        let mut offsets = vec![server.unwrap_or(device)];
+        if !offsets.contains(&device) {
+            offsets.push(device);
+        }
         let minutes = (len + 59) / 60;
-        Ok(xtream::timeshift_url(&url, start_unix, minutes, offset))
+        // Gleiches Format wie die Live-Sender zuerst (Panels sperren oft nicht erlaubte Formate).
+        Ok(offsets
+            .iter()
+            .flat_map(|&o| [live_hls, !live_hls].map(|hls| xtream::timeshift_url(&url, start_unix, minutes, o, hls)))
+            .flatten()
+            .collect())
     }
 
     /// Selbst gewählte EPG-Quelle (XMLTV, auch `.xml.gz`); `None` = keine.
