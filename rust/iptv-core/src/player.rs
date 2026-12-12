@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::net::{is_local_target, redirect_target};
 use crate::sanitize::{clean_text, validate_logo_url};
-use crate::xtream::{Account, CRED_PLACEHOLDER};
+use crate::xtream::{Account, CRED_PLACEHOLDER, CRED_QUERY_PLACEHOLDER};
 use crate::CoreError;
 
 /// Grenzen für den Audio-Versatz (Lip-Sync) in Millisekunden.
@@ -38,7 +38,7 @@ pub fn prepare_stream(
     user_agent: Option<String>,
     referrer: Option<String>,
 ) -> Result<StreamSource, CoreError> {
-    let url = if stored_url.contains(CRED_PLACEHOLDER) {
+    let url = if stored_url.contains(CRED_PLACEHOLDER) || stored_url.contains(CRED_QUERY_PLACEHOLDER) {
         // Ohne Xtream-Zugang bliebe der Platzhalter stehen → sinnloser Abruf.
         Account::from_url(&playlist_url).ok_or(CoreError::InvalidUrl)?;
         crate::xtream::resolve_stream_url(stored_url, playlist_url)
@@ -86,7 +86,7 @@ pub fn stream_url_allowed(url: String) -> bool {
 /// Fragt eine Stream-Adresse kurz an und prüft die ersten Bytes, ohne abzuspielen
 /// (für Catch-up: Panels antworten bei falschem Format oder falscher Zeit oft mit
 /// „200 OK“ und einer Textseite). Erfolg = MPEG-TS, HLS-Liste oder MP4. Der Fehler
-/// beschreibt die Antwort ohne Zugangsdaten. Blockiert bis zu ~12 s: nicht im UI-Thread.
+/// beschreibt die Antwort ohne Zugangsdaten. Blockiert bis zu ~20 s: nicht im UI-Thread.
 #[uniffi::export]
 pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), CoreError> {
     use std::io::Read;
@@ -95,8 +95,9 @@ pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), Core
         .unwrap_or_default();
     let src = prepare_stream(stored_url, playlist_url, None, None)?;
     let limits = crate::net::FetchLimits {
-        connect_timeout: std::time::Duration::from_secs(6),
-        total_timeout: std::time::Duration::from_secs(12),
+        connect_timeout: std::time::Duration::from_secs(8),
+        // Panels starten die Archiv-Wiedergabe teils erst nach einigen Sekunden.
+        total_timeout: std::time::Duration::from_secs(20),
         block_local: true,
         ..Default::default()
     };
@@ -104,9 +105,12 @@ pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), Core
     let (reader, _) = crate::net::open(&agent, &src.url, &limits)?;
     // Höchstens 2 KB lesen; die Verbindung schließt beim Verlassen (Panels erlauben oft nur eine).
     let mut head = Vec::with_capacity(PROBE_BYTES);
-    let _ = reader.take(PROBE_BYTES as u64).read_to_end(&mut head);
+    let read = reader.take(PROBE_BYTES as u64).read_to_end(&mut head);
     match media_kind(&head) {
         Some(_) => Ok(()),
+        None if head.is_empty() && read.is_err() => {
+            Err(CoreError::Vod { message: "Archiv: Server antwortet nicht rechtzeitig".into() })
+        }
         None => Err(CoreError::Vod { message: describe_non_media(&head, &secrets) }),
     }
 }
