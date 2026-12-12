@@ -9,6 +9,7 @@ pub mod logos;
 pub mod m3u;
 pub mod net;
 pub mod player;
+pub mod playlists;
 pub mod sanitize;
 pub mod store;
 pub mod update;

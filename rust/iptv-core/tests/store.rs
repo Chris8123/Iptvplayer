@@ -964,3 +964,28 @@ fn background_import_does_not_block_readers_or_writers() {
     assert_eq!(store.recent_channels().unwrap().len(), 1, "während des Imports gespeichert, bleibt erhalten");
     assert!(!std::path::Path::new(&format!("{path}.import")).exists(), "Zwischendatei aufgeräumt");
 }
+
+#[test]
+fn m3u_file_import_via_descriptor() {
+    use std::os::fd::IntoRawFd;
+    let (dir, db) = tmp_db();
+    let store = PlaylistStore::new(db).unwrap();
+    let file = dir.0.join("liste.m3u");
+    std::fs::write(
+        &file,
+        "#EXTM3U url-tvg=\"https://epg.example/de.xml\"\n#EXTINF:-1 group-title=\"DE\",Das Erste\nhttp://s.example/1.ts\n\
+         #EXTINF:-1 group-title=\"Filme\",Film\nhttp://s.example/movie/u/p/2.mkv\n#EXTINF:-1,Falle\nhttp://s.example/{U}/{P}/3.ts\n",
+    )
+    .unwrap();
+    let fd = std::fs::File::open(&file).unwrap().into_raw_fd();
+    let s = store.import_playlist_fd(fd).unwrap();
+    assert_eq!((s.live_channels, s.vod_entries, s.skipped_entries, s.via_xtream_api), (1, 1, 1, false));
+    assert_eq!(s.epg_urls, ["https://epg.example/de.xml"]);
+    assert_eq!(store.channels(Some("DE".into()), 0, 10).unwrap()[0].name, "Das Erste");
+    // Keine M3U / ungültiger Deskriptor: alter Stand bleibt.
+    std::fs::write(&file, "<html>nein</html>").unwrap();
+    let fd = std::fs::File::open(&file).unwrap().into_raw_fd();
+    assert!(matches!(store.import_playlist_fd(fd), Err(CoreError::NotAPlaylist)));
+    assert!(store.import_playlist_fd(-1).is_err());
+    assert_eq!(store.summary().unwrap().unwrap().live_channels, 1);
+}
