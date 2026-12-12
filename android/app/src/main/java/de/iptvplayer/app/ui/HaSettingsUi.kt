@@ -68,6 +68,7 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
     var port by remember(init) { mutableStateOf(init.port.toString()) }
     var password by remember { mutableStateOf("") }
     var clearPassword by remember { mutableStateOf(false) }
+    val (exit, exitActions) = rememberTextFieldExit()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -77,9 +78,10 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Status: $status", color = AppColors.textDim, style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Verbindung zu Home Assistant", Modifier.weight(1f))
-                Switch(checked = s.enabled, onCheckedChange = { s = s.copy(enabled = it) })
+            // Ganze Zeile fokussier- und per OK schaltbar (Fire TV: der kleine Schalter allein war nicht erreichbar).
+            FocusRow(onClick = { s = s.copy(enabled = !s.enabled) }) {
+                Text("Verbindung zu Home Assistant", Modifier.weight(1f).padding(start = 8.dp))
+                Switch(checked = s.enabled, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
             }
             Text(
                 "Die App verbindet sich nur ausgehend mit dem MQTT-Broker in deinem Heimnetz (z. B. Mosquitto-Add-on). " +
@@ -88,22 +90,22 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(s.host, { s = s.copy(host = it.take(253)) }, label = { Text("Broker (IP oder Name)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
                 OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(110.dp))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = Modifier.width(110.dp).then(exit))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(s.username, { s = s.copy(username = it.take(256)) }, label = { Text("Benutzer") }, singleLine = true,
-                    modifier = Modifier.weight(1f))
+                    keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
                 OutlinedTextField(password, { password = it.take(256); clearPassword = false },
                     label = { Text(if (hasPassword && !clearPassword) "Passwort (gespeichert)" else "Passwort") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.weight(1f))
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
             }
             if (hasPassword && password.isEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Gespeichertes Passwort löschen", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = clearPassword, onCheckedChange = { clearPassword = it })
+                FocusRow(onClick = { clearPassword = !clearPassword }) {
+                    Text("Gespeichertes Passwort löschen", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = clearPassword, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
                 }
             }
             Text("Verschlüsselung", style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
@@ -122,10 +124,10 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
             }
             if (s.tls == HaTlsMode.PINNED) {
                 OutlinedTextField(s.pin, { s = s.copy(pin = it.take(100)) }, label = { Text("SHA-256-Fingerabdruck des Broker-Zertifikats") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                    singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             }
             OutlinedTextField(s.deviceName, { s = s.copy(deviceName = it.take(40)) }, label = { Text("Gerätename in Home Assistant") },
-                placeholder = { Text("IPTV Player") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                placeholder = { Text("IPTV Player") }, singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             Button(onClick = {
                 val save = s.copy(port = port.toIntOrNull() ?: 0)
                 val pw = when {
