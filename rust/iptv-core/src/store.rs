@@ -1324,11 +1324,19 @@ impl PlaylistStore {
         // SAFETY: Kotlin übergibt mit detachFd() das alleinige Eigentum an einem gültigen
         // Deskriptor; er wird hier genau einmal übernommen und beim Drop geschlossen.
         let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        self.import_file(file, FetchLimits::default().max_bytes)
+    }
+
+    /// Import aus einer geöffneten Datei mit Größengrenze `limit` (Bytes; App: 1 GB wie beim Download).
+    pub fn import_file(&self, file: std::fs::File, limit: u64) -> Result<ImportSummary, CoreError> {
+        // Normale Dateien vorab prüfen (klare Meldung statt still abgeschnittener Liste);
+        // Datenströme ohne Größe begrenzt `take`.
+        if file.metadata().is_ok_and(|m| m.len() > limit) {
+            return Err(CoreError::TooLarge { limit_mb: limit.div_ceil(1024 * 1024) });
+        }
         let stage = Stage::open(&self.path)?;
         let mut db = stage.conn()?;
         let tx = db.transaction().map_err(db_err)?;
-        // Gleiche Obergrenze wie beim Download: größere Dateien werden abgeschnitten.
-        let limit = FetchLimits::default().max_bytes;
         let summary = import_m3u(&tx, std::io::Read::take(file, limit), None, |io| CoreError::Network {
             message: format!("Datei konnte nicht gelesen werden: {io}"),
         })?;

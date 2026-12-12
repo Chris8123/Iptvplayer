@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,8 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import de.iptvplayer.core.PlaylistEntry
 import de.iptvplayer.core.PlaylistKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import de.iptvplayer.core.XtreamLogin
 import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.xtreamLogin
@@ -83,7 +86,10 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
     var pass by rememberSaveable(state.source) { mutableStateOf(login?.password.orEmpty()) }
     var file by rememberSaveable(state.source) { mutableStateOf(state.source.takeIf { it.startsWith("content://") }) }
     var localError by remember { mutableStateOf<String?>(null) }
-    val fileName = remember(file) { file?.let { displayName(context, it) } }
+    // Dateiname über den ContentResolver: nicht im Haupt-Thread abfragen.
+    val fileName by produceState<String?>(null, file) {
+        value = file?.let { withContext(Dispatchers.IO) { displayName(context, it) } }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -241,7 +247,7 @@ private fun InsecureHint() = Text(
 
 /** Dateiname einer gewählten Datei (nur zur Anzeige). */
 private fun displayName(context: android.content.Context, uri: String): String = runCatching {
-    context.contentResolver.query(Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+    context.contentResolver.query(uri.toUri(), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
     }
 }.getOrNull()?.take(120) ?: "Gewählte Datei"
