@@ -801,16 +801,20 @@ fn catchup_from_xtream_archive() {
         let t = iptv_core::epg::format_time_for_tests(start + off);
         format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12])
     };
-    // Server-Zeitzone zuerst (TS wie die Live-Sender, dann HLS), danach Gerätezeit (UTC).
+    // Server-Zeitzone zuerst (TS wie die Live-Sender, dann HLS, dann timeshift.php), danach Gerät/UTC.
     let base = format!("http://127.0.0.1:{port}/timeshift/{{U}}/{{P}}/90");
+    let php = |off: i64| format!("http://127.0.0.1:{port}/streaming/timeshift.php?username={{U}}&password={{P}}&stream=10&start={}&duration=90", stamp(off));
     assert_eq!(u, vec![
         format!("{base}/{}/10.ts", stamp(3600)),
         format!("{base}/{}/10.m3u8", stamp(3600)),
+        php(3600),
         format!("{base}/{}/10.ts", stamp(0)),
         format!("{base}/{}/10.m3u8", stamp(0)),
+        php(0),
     ]);
-    assert!(u.iter().all(|x| !x.contains("/u/p/")), "Zugangsdaten erst beim Abspielen");
-    assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 3600).unwrap().len(), 2, "gleiche Zone nur einmal");
+    assert!(u.iter().all(|x| !x.contains("/u/p/") && !x.contains("username=u&")), "Zugangsdaten erst beim Abspielen");
+    assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 3600).unwrap().len(), 6, "gleiche Zone nur einmal");
+    assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 7200).unwrap().len(), 9, "Server, Gerät, UTC");
     // Kein Archiv, zu alt, Zukunft, Unsinn.
     assert!(store.catchup_urls(urls[1].clone(), start, start + 5400, 0).unwrap().is_empty());
     assert!(store.catchup_urls(urls[0].clone(), now - 4 * 86_400, now - 4 * 86_400 + 600, 0).unwrap().is_empty());
