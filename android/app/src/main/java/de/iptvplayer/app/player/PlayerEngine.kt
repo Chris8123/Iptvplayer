@@ -12,7 +12,11 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -120,6 +124,15 @@ class PlayerEngine(
 
     private val dataSourceFactory = OkHttpDataSource.Factory(http)
 
+    /** Lokaler Timeshift-Puffer: Nur Dateien in diesem Ordner dürfen gelesen werden. */
+    val timeshiftDir: java.io.File = java.io.File(context.cacheDir, "timeshift")
+
+    /**
+     * Netz über OkHttp (mit Rust-Prüfung jeder Adresse); `file://` nur für den
+     * Timeshift-Ordner. So kann eine fremde HLS-Liste keine anderen App-Dateien öffnen.
+     */
+    private val mixedFactory = DataSource.Factory { LocalOrNetworkDataSource(dataSourceFactory.createDataSource(), timeshiftDir) }
+
     private fun buildPlayer(): ExoPlayer {
         val preferSw = settings.preferSoftwareDecoder
         val codecSelector = MediaCodecSelector { mime, secure, tunneling ->
@@ -152,7 +165,7 @@ class PlayerEngine(
         val extractors = DefaultExtractorsFactory()
             // Schnelleres Bild nach dem Umschalten bei Sendern ohne regelmäßige IDR-Frames.
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
-        val dataSource = dataSourceFactory
+        val dataSource = mixedFactory
         val mediaSources = DefaultMediaSourceFactory(context, extractors)
             .setDataSourceFactory(dataSource)
             // Kurze Aussetzer innerhalb von ExoPlayer selbst überbrücken.
@@ -248,9 +261,21 @@ class PlayerEngine(
     }
 
     /** Spielt eine (vom Rust-Kern geprüfte) Quelle ab. */
-    fun play(src: StreamSource, vod: Boolean = false, startMs: Long = C.TIME_UNSET) {
+    /**
+     * Timeshift: lokale HLS-Liste aus dem Rust-Mitschnitt. Startet am Anfang des
+     * Puffers (= Moment der Pause); spulen geht im ganzen Puffer.
+     */
+    fun playTimeshift(playlistPath: String) {
+        play(StreamSource(android.net.Uri.fromFile(java.io.File(playlistPath)).toString(), true, null, null), windowStart = true)
+    }
+
+    fun play(src: StreamSource, vod: Boolean = false, startMs: Long = C.TIME_UNSET, windowStart: Boolean = false) {
         isVod = vod
-        resumeAtMs = if (vod && startMs > 0) startMs else C.TIME_UNSET
+        resumeAtMs = when {
+            windowStart -> 0
+            vod && startMs > 0 -> startMs
+            else -> C.TIME_UNSET
+        }
         source = src
         forceHls = false
         attempt = 0
@@ -258,6 +283,8 @@ class PlayerEngine(
         reconnects = 0
         videoDecoderName = null
         startSource(keepAttempt = false)
+        // Timeshift: bei Neuverbindung nicht wieder an den Anfang des Puffers springen.
+        if (windowStart) resumeAtMs = C.TIME_UNSET
     }
 
     private fun startSource(keepAttempt: Boolean) {
@@ -351,5 +378,45 @@ internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (enco
         6 -> "PCM 5.1"
         8 -> "PCM 7.1"
         else -> "PCM $channels Kanäle"
+    }
+}
+
+/**
+ * Wählt je Adresse: `file://` innerhalb von [allowedDir] per Datei, alles andere über
+ * das Netz (dort prüft der Interceptor). Andere Dateien werden abgelehnt.
+ */
+@OptIn(UnstableApi::class)
+private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File) : DataSource {
+    private val file = FileDataSource()
+    private var current: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        network.addTransferListener(transferListener)
+        file.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val uri = dataSpec.uri
+        val target = if (uri.scheme == "file") {
+            val path = java.io.File(uri.path ?: "").canonicalFile
+            val dir = allowedDir.canonicalFile
+            if (!path.path.startsWith(dir.path + java.io.File.separator)) throw IOException("Lokale Datei nicht erlaubt")
+            file
+        } else {
+            network
+        }
+        current = target
+        return target.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = current?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+    override fun getUri(): android.net.Uri? = current?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        current?.close()
+        current = null
     }
 }

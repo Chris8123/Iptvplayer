@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -390,14 +391,24 @@ private fun ResumeList(list: List<VodResume>, vm: VodViewModel, player: PlayerVi
         Box(modifier, contentAlignment = Alignment.Center) { Text("Noch nichts angefangen", color = AppColors.textDim) }
         return
     }
+    val scope = rememberCoroutineScope()
     LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(list, key = { "${it.item.kind}|${it.item.id}" }) { r ->
-            val sub = r.episode?.let { "S${it.season} E${it.number} · ${clockText(r.positionMs.toLong())}" } ?: clockText(r.positionMs.toLong())
+            val sub = r.episode?.let { "S${it.season} E${it.number} · " + if (r.positionMs == 0uL) "als Nächstes" else clockText(r.positionMs.toLong()) }
+                ?: clockText(r.positionMs.toLong())
             PosterCard(
                 r.item,
                 onClick = {
                     val url = r.episode?.url ?: r.item.url
-                    if (url != null) player.startVod(VodPlayback(r.item, r.episode, url), r.positionMs.toLong()) else onDetail(r.item)
+                    when {
+                        url == null -> onDetail(r.item)
+                        // Folgenliste laden, damit danach automatisch die nächste Folge kommt.
+                        r.episode != null -> scope.launch {
+                            val all = vm.seriesDetails(r.item.id).getOrNull()?.seasons?.flatMap { it.episodes }.orEmpty()
+                            player.startVod(VodPlayback(r.item, r.episode, url, all), r.positionMs.toLong())
+                        }
+                        else -> player.startVod(VodPlayback(r.item, r.episode, url), r.positionMs.toLong())
+                    }
                 },
                 onLongClick = { vm.forget(r.item) },
                 progress = if (r.durationMs > 0u) r.positionMs.toFloat() / r.durationMs.toFloat() else null,
@@ -457,6 +468,8 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
             val wide = maxWidth >= 600.dp
             val posterWidth = if (maxHeight < 500.dp) 130.dp else 180.dp
             val episodes = series?.seasons?.getOrNull(season)?.episodes.orEmpty()
+            // Alle Folgen in Reihenfolge: „Nächste Folge“ geht auch in die nächste Staffel.
+            val allEpisodes = remember(series) { series?.seasons?.flatMap { it.episodes }.orEmpty() }
             val meta = listOfNotNull(
                 (item.year ?: info?.release?.take(4)?.toUIntOrNull())?.toString(),
                 (info?.rating ?: item.rating)?.let { "★ %.1f".format(it) },
@@ -483,13 +496,12 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                     }
                 } else {
                     // Weiterschauen: zuletzt angefangene Folge, sonst erste Folge.
-                    val all = series?.seasons?.flatMap { it.episodes }.orEmpty()
+                    val all = allEpisodes
                     val started = all.lastOrNull { positions.containsKey(episodeKey(it)) }
                     val target = started ?: all.firstOrNull()
                     if (target != null) {
                         val pos = positions[episodeKey(target)]?.first ?: 0L
-                        val seasonEps = series?.seasons?.firstOrNull { se -> se.episodes.any { it.id == target.id } }?.episodes.orEmpty()
-                        Button(onClick = { player.startVod(VodPlayback(item, target, target.url, seasonEps), pos) }, modifier = btn.focusRequester(playFocus)) {
+                        Button(onClick = { player.startVod(VodPlayback(item, target, target.url, all), pos) }, modifier = btn.focusRequester(playFocus)) {
                             Text(if (started != null) "▶ S${target.season} E${target.number} fortsetzen" else "▶ Erste Folge", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -557,7 +569,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                     if (series == null && error == null) item { CircularProgressIndicator(Modifier.padding(16.dp)) }
                     items(episodes, key = { "e|" + it.id }) { e ->
                         val pos = positions[episodeKey(e)]
-                        FocusRow(onClick = { player.startVod(VodPlayback(item, e, e.url, episodes), pos?.first ?: 0L) }) {
+                        FocusRow(onClick = { player.startVod(VodPlayback(item, e, e.url, allEpisodes), pos?.first ?: 0L) }) {
                             Text("${e.number}", color = AppColors.accent, modifier = Modifier.width(36.dp))
                             e.image?.let { ThumbImage(it, 112.dp); Spacer(Modifier.width(10.dp)) }
                             Column(Modifier.weight(1f)) {

@@ -123,6 +123,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     LifecycleEffect(vm)
 
     BackHandler {
+        if (ui.nextUpSecs != null && ui.overlay in BAR_OVERLAYS) { vm.dismissNextUp(); return@BackHandler }
         when (ui.overlay) {
             Overlay.NONE -> vm.close()
             Overlay.AUDIO, Overlay.SUBTITLES -> vm.showOverlay(Overlay.MENU)
@@ -160,7 +161,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 if (current.overlay !in BAR_OVERLAYS) return@onKeyEvent false
                 if (current.vod != null) handleVodKey(ev.nativeKeyEvent.keyCode, ev.nativeKeyEvent.repeatCount, current, vm)
-                else handleKey(ev.nativeKeyEvent.keyCode, current, vm, engine)
+                else handleKey(ev.nativeKeyEvent.keyCode, ev.nativeKeyEvent.repeatCount, current, vm)
             }
             .focusRequester(rootFocus)
             .focusable()
@@ -204,6 +205,27 @@ fun PlayerScreen(vm: PlayerViewModel) {
             Text(it, color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
                 .background(Scrim, RoundedCornerShape(8.dp)).padding(12.dp))
         }
+        ui.timeshift?.let { ts ->
+            val text = if (ts.waiting || ui.paused) {
+                "⏸ Pause · Timeshift puffert ${clock(ts.bufferedSecs * 1000L)}" + if (isTv) " · OK = weiter" else ""
+            } else {
+                "⏱ ${clock(ts.behindSecs * 1000L)} hinter Live" + if (isTv) " · ◀ ▶ spulen · OK Pause · ☰ Zurück zu Live" else ""
+            }
+            Text(text, color = Color.White, fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.TopStart).padding(24.dp).background(Scrim, RoundedCornerShape(8.dp))
+                    .clickable { vm.pauseLive() }.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+        val next = ui.vod?.nextEpisode
+        if (ui.nextUpSecs != null && next != null) {
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(32.dp).background(Scrim, RoundedCornerShape(12.dp))
+                    .clickable { vm.nextEpisode() }.padding(16.dp),
+            ) {
+                Text("Nächste Folge in ${ui.nextUpSecs} s", color = Accent, fontWeight = FontWeight.SemiBold)
+                Text("S${next.season} E${next.number} · ${next.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (isTv) "OK = jetzt · Zurück = ausblenden" else "Tippen = jetzt", color = Color.LightGray, fontSize = 12.sp)
+            }
+        }
 
         when (ui.overlay) {
             Overlay.INFO, Overlay.INFO_FULL, Overlay.BANNER -> if (ui.vod != null) VodBar(ui, engine, isTv, vm, Modifier.align(Alignment.BottomCenter))
@@ -230,7 +252,17 @@ fun PlayerScreen(vm: PlayerViewModel) {
 }
 
 /** Tastenbelegung der Fernbedienung, wenn kein Menü offen ist. */
-private fun handleKey(code: Int, ui: PlayerUi, vm: PlayerViewModel, engine: PlayerEngine?): Boolean {
+private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel): Boolean {
+    // Timeshift: ◀ ▶ spulen im Puffer, OK = Pause/Weiter (Zappen beendet Timeshift).
+    if (ui.timeshift != null) {
+        val step = if (repeat > 5) 30_000L else 10_000L
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { if (!ui.timeshift.waiting) vm.seekBy(-step); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (!ui.timeshift.waiting) vm.seekBy(step); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { vm.pauseLive(); return true }
+        }
+    }
     when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> vm.zap(+1)
         // ▼ in der großen Info-Leiste (nach OK): in die Kacheln EPG/Verlauf/letzte Sender.
@@ -253,8 +285,8 @@ private fun handleKey(code: Int, ui: PlayerUi, vm: PlayerViewModel, engine: Play
         KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_TV_INPUT -> vm.showOverlay(Overlay.MENU)
         KeyEvent.KEYCODE_CAPTIONS -> vm.showOverlay(Overlay.SUBTITLES)
         KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> vm.showOverlay(Overlay.AUDIO)
-        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE ->
-            engine?.player?.let { it.playWhenReady = !it.playWhenReady }
+        // Pause im Live-TV startet Timeshift (Aufnahme auf dem Gerät, danach zeitversetzt weiter).
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE -> vm.pauseLive()
         in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> vm.digit(code - KeyEvent.KEYCODE_0)
         in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> vm.digit(code - KeyEvent.KEYCODE_NUMPAD_0)
         else -> return false
@@ -297,6 +329,11 @@ private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
 
 /** Tasten bei Filmen/Folgen: ◀ ▶ spulen (gedrückt halten = schneller), OK = Pause/Leiste. */
 private fun handleVodKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel): Boolean {
+    // „Nächste Folge in … s“: OK startet sie sofort.
+    if (ui.nextUpSecs != null && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+        vm.nextEpisode()
+        return true
+    }
     val step = when {
         repeat > 20 -> 60_000L
         repeat > 5 -> 30_000L
@@ -764,6 +801,10 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 MenuRow("Lip-Sync gilt für", if (ui.globalDelay.enabled) "Alle Sender" else "Jeden Sender einzeln") { vm.toggleGlobalDelay() }
             }
             if (ui.vod == null) {
+                item {
+                    if (ui.timeshift == null) MenuRow("Pause (Timeshift)", "⏸") { vm.pauseLive() }
+                    else MenuRow("Zurück zu Live", "Timeshift beenden") { vm.goLive() }
+                }
                 item { MenuRow("TV-Guide", "") { vm.showOverlay(Overlay.GUIDE) } }
                 item { MenuRow("Letzter Sender", "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
                 item { MenuRow("Favorit", if (ui.prefs.favorite) "★ Ja" else "Nein") { vm.toggleFavorite() } }

@@ -721,12 +721,24 @@ impl PlaylistStore {
             .map_err(db_err)
     }
 
-    /// Wiedergabeposition speichern (Film oder Folge). Fast am Ende (≥ 95 %) gilt als gesehen.
-    pub fn vod_save_progress(&self, item: VodItem, episode: Option<Episode>, position_ms: u64, duration_ms: u64) -> Result<(), CoreError> {
+    /// Wiedergabeposition speichern (Film oder Folge). Fast am Ende (≥ 95 %) gilt als gesehen;
+    /// ist dann `next` (nächste Folge) bekannt, steht sie ab jetzt in „Weiterschauen“.
+    pub fn vod_save_progress(
+        &self,
+        item: VodItem,
+        episode: Option<Episode>,
+        position_ms: u64,
+        duration_ms: u64,
+        next: Option<Episode>,
+    ) -> Result<(), CoreError> {
         let item = sanitize_item(&item).ok_or(CoreError::InvalidUrl)?;
         let episode = match episode {
             Some(e) => Some(sanitize_episode(&e).ok_or(CoreError::InvalidUrl)?),
             None => None,
+        };
+        let next = match next {
+            Some(e) if episode.is_some() => Some(sanitize_episode(&e).ok_or(CoreError::InvalidUrl)?),
+            _ => None,
         };
         let key = match (&episode, item.kind) {
             (Some(e), _) => format!("e:{}", e.id),
@@ -743,6 +755,19 @@ impl PlaylistStore {
             params![key, item.kind.code(), item_json, ep_json, pos as i64, dur as i64, now() as i64],
         )
         .map_err(db_err)?;
+        let finished = dur > 0 && pos >= dur * 95 / 100;
+        if let (true, Some(n)) = (finished, next.filter(|n| episode.as_ref().is_some_and(|e| e.id != n.id))) {
+            // „Als Nächstes“: Position 0/0; eine angefangene Position bleibt, eine fertige beginnt neu.
+            let n_json = serde_json::to_string(&n).map_err(|e| CoreError::Vod { message: e.to_string() })?;
+            db.execute(
+                "INSERT INTO vod_pref (key, kind, item, episode, position_ms, duration_ms, watched_at) VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
+                 ON CONFLICT(key) DO UPDATE SET item = ?3, episode = ?4, watched_at = ?5,
+                   position_ms = CASE WHEN duration_ms > 0 AND position_ms >= duration_ms * 95 / 100 THEN 0 ELSE position_ms END,
+                   duration_ms = CASE WHEN duration_ms > 0 AND position_ms >= duration_ms * 95 / 100 THEN 0 ELSE duration_ms END",
+                params![format!("e:{}", n.id), item.kind.code(), item_json, n_json, now() as i64 + 1],
+            )
+            .map_err(db_err)?;
+        }
         trim_prefs(&db)
     }
 
@@ -761,14 +786,17 @@ impl PlaylistStore {
         Ok(out)
     }
 
-    /// „Weiterschauen“: angefangene Filme/Folgen (≥ 30 s, < 95 %), neueste zuerst,
-    /// pro Serie nur die zuletzt gesehene Folge.
+    /// „Weiterschauen“: angefangene Filme/Folgen (≥ 30 s, < 95 %) und bei Serien die
+    /// nächste Folge nach einer fertig gesehenen (Position 0), neueste zuerst, pro Serie
+    /// nur die zuletzt gesehene Folge.
     pub fn vod_continue(&self, limit: u32) -> Result<Vec<VodResume>, CoreError> {
         let db = self.lock();
         let mut st = db
             .prepare_cached(
                 "SELECT item, episode, position_ms, duration_ms FROM vod_pref
-                 WHERE watched_at IS NOT NULL AND position_ms >= 30000 AND (duration_ms = 0 OR position_ms < duration_ms * 95 / 100)
+                 WHERE watched_at IS NOT NULL AND (
+                     (position_ms >= 30000 AND (duration_ms = 0 OR position_ms < duration_ms * 95 / 100))
+                     OR (episode IS NOT NULL AND position_ms = 0 AND duration_ms = 0))
                  ORDER BY watched_at DESC, rowid DESC LIMIT 2000",
             )
             .map_err(db_err)?;

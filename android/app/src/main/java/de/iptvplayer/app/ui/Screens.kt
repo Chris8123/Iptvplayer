@@ -142,6 +142,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
             player.resume(buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount, s.recentCount), last)
         }
     }
+    ReminderDialog(vm, player)
     if (playerUi.active) {
         PlayerScreen(player)
         DisposableEffect(Unit) {
@@ -327,15 +328,25 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
         if (i < 0 || j !in items.indices) return
         list = items.toMutableList().also { val c = it.removeAt(i); it.add(j, c) }
     }
+    var swallowOkUp by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)
             .onPreviewKeyEvent { ev ->
+                val code = ev.nativeKeyEvent.keyCode
+                val ok = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER
+                // Loslassen gehört dem Zeilen-Handler (setzt das lange OK zurück); nur nach dem Ablegen schlucken.
+                if (ev.type != KeyEventType.KeyDown) {
+                    if (ok && swallowOkUp) { swallowOkUp = false; return@onPreviewKeyEvent true }
+                    return@onPreviewKeyEvent false
+                }
                 val m = moving ?: return@onPreviewKeyEvent false
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                when (ev.nativeKeyEvent.keyCode) {
+                // OK noch gedrückt vom langen Druck: Wiederholungen dürfen den Modus nicht gleich wieder beenden.
+                if (ok && ev.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                when (code) {
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> { move(m, -1); true }
                     android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { move(m, +1); true }
-                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_BACK -> { moving = null; true }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { moving = null; swallowOkUp = true; true }
+                    android.view.KeyEvent.KEYCODE_BACK -> { moving = null; true }
                     else -> true
                 }
             },
@@ -767,7 +778,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             return
         }
         "game" -> {
-            StarGamePage(onDone = { page = "app" })
+            AntennaPage(onDone = { page = "app" })
             return
         }
     }

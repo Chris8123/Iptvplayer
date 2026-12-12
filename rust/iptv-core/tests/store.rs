@@ -891,6 +891,10 @@ fn recent_channels_newest_first_capped_and_clearable() {
     let sport = store.channels(Some("Sport".into()), 0, 10).unwrap()[0].url.clone();
     let news = store.channels(Some("'); DROP TABLE channel;--".into()), 0, 10).unwrap()[0].url.clone();
 
+    let by_url = store.channel_by_url(sport.clone()).unwrap().expect("Sender per URL");
+    assert_eq!((by_url.name.as_str(), by_url.group.as_deref()), ("Sport 1", Some("Sport")));
+    assert_eq!(store.channel_by_url("' OR 1=1 --".into()).unwrap(), None);
+
     assert!(store.recent_channels().unwrap().is_empty());
     store.add_recent(sport.clone()).unwrap();
     store.add_recent(news.clone()).unwrap();
