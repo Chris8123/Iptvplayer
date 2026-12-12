@@ -1,8 +1,7 @@
 package de.iptvplayer.app.ui
 
+import androidx.core.net.toUri
 import android.app.Application
-import android.content.Intent
-import android.net.Uri
 import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -168,7 +167,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Import aus einer URL (M3U/Xtream) oder einer gewählten Datei (`content://`). Blockiert. */
     private fun importSource(store: PlaylistStore, source: String): ImportSummary {
         if (!source.startsWith("content://")) return store.importPlaylist(source)
-        val pfd = runCatching { iptv.contentResolver.openFileDescriptor(Uri.parse(source), "r") }.getOrNull()
+        val pfd = runCatching { iptv.contentResolver.openFileDescriptor(source.toUri(), "r") }.getOrNull()
             ?: throw CoreException.Network("Datei nicht lesbar – bitte erneut auswählen (Speicher/USB eingesteckt?)")
         // Der Rust-Kern übernimmt den Deskriptor und schließt ihn.
         return store.importPlaylistFd(pfd.detachFd())
@@ -222,18 +221,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val reg = iptv.playlists
                 val entry = form.editing ?: try { reg.add(name, kind) } catch (e: StoreException) { return@withContext e.message }
                 try {
-                    val store = if (reg.active()?.id == entry.id) iptv.playlistStore
-                        else PlaylistStore(File(iptv.dataDir(entry.id), "playlist.db").path)
-                    importSource(store, source)
+                    if (reg.active()?.id == entry.id) importSource(iptv.playlistStore, source)
+                    // Nicht aktive Playlist: eigene Verbindungen, danach sofort schließen.
+                    else PlaylistStore(File(iptv.dataDir(entry.id), "playlist.db").path).use { importSource(it, source) }
+                    val old = form.editing?.let { iptv.secureStore.loadPlaylistSource(it.id) }
                     iptv.secureStore.savePlaylistSource(entry.id, source)
+                    // Andere Datei gewählt: Lesezugriff auf die alte freigeben.
+                    if (old != null && old != source) iptv.releaseFileIfUnused(old)
                     reg.update(entry.id, name, kind)
                     iptv.activate(entry.id)
                     null
                 } catch (e: Exception) {
-                    if (form.editing == null) {
-                        iptv.deletePlaylist(entry.id)
-                        if (source.startsWith("content://")) releaseFile(source)
-                    }
+                    if (form.editing == null) iptv.deletePlaylist(entry.id)
+                    // Neu gewählte Datei, die keine Playlist nutzt: Zugriff wieder abgeben.
+                    iptv.releaseFileIfUnused(source)
                     when (e) {
                         is CoreException, is StoreException -> e.message
                         else -> "Fehler beim Laden: ${e.javaClass.simpleName}"
@@ -245,10 +246,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (error == null) restart.value = true else _state.value = form.copy(busy = false, error = error)
         }
-    }
-
-    private fun releaseFile(source: String) = runCatching {
-        iptv.contentResolver.releasePersistableUriPermission(Uri.parse(source), Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     fun switchPlaylist(id: UInt) {

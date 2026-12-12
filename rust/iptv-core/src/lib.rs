@@ -73,21 +73,3 @@ pub fn check_playlist_url(url: String) -> UrlCheck {
     }
 }
 
-/// Lädt und parst eine M3U-Playlist. Blockiert; aus einem Hintergrund-Thread aufrufen.
-#[uniffi::export]
-pub fn load_playlist(url: String) -> Result<Playlist, CoreError> {
-    let limits = net::FetchLimits::default();
-    net::load_playlist_with(&net::make_agent(&limits), &url, &limits, &m3u::Limits::default())
-}
-
-/// Parst eine bereits vorliegende Playlist (z. B. aus einer lokalen Datei).
-#[uniffi::export]
-pub fn parse_playlist(data: Vec<u8>) -> Result<Playlist, CoreError> {
-    Ok(m3u::parse(&data, &m3u::Limits::default())?)
-}
-
-/// URL ohne Zugangsdaten, z. B. zur Anzeige oder für Logs.
-#[uniffi::export]
-pub fn redact_url(url: String) -> String {
-    sanitize::redact_url(&url)
-}
