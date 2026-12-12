@@ -76,6 +76,10 @@ class PlayerEngine(
     /** Audio-Versatz in µs. Positiv = Ton später. Wird live übernommen. */
     @Volatile var audioDelayUs: Long = 0
 
+    /** Aktuelle Tonausgabe, z. B. „Dolby Digital Plus → HDMI“ oder „PCM 5.1“ (`null` = noch keine). */
+    @Volatile var audioOutput: String? = null
+        private set
+
     val bandwidthMeter: DefaultBandwidthMeter = DefaultBandwidthMeter.Builder(context).build()
     var videoDecoderName: String? = null; private set
     var droppedFrames: Long = 0; private set
@@ -168,6 +172,11 @@ class PlayerEngine(
     private val analytics = object : AnalyticsListener {
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             this@PlayerEngine.droppedFrames += droppedFrames
+        }
+        // Wie der Ton ausgegeben wird: Dolby/DTS unverändert an Soundbar/AVR (Passthrough,
+        // wenn HDMI-Gerät und System es melden) oder dekodiert als PCM (Mehrkanal bzw. Stereo).
+        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
+            audioOutput = audioOutputLabel(config.encoding, Integer.bitCount(config.channelConfig))
         }
         override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
             videoDecoderName = decoderName
@@ -325,5 +334,22 @@ class PlayerEngine(
                 else -> "Wiedergabefehler (${e.errorCodeName})"
             }
         }
+    }
+}
+
+/** Beschriftung der Tonausgabe für Info-Leiste, Menü und Statistik. */
+internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (encoding) {
+    C.ENCODING_AC3 -> "Dolby Digital → HDMI"
+    C.ENCODING_E_AC3 -> "Dolby Digital Plus → HDMI"
+    C.ENCODING_E_AC3_JOC -> "Dolby Atmos → HDMI"
+    C.ENCODING_AC4 -> "Dolby AC-4 → HDMI"
+    C.ENCODING_DTS, C.ENCODING_DTS_HD, C.ENCODING_DTS_UHD_P2 -> "DTS → HDMI"
+    C.ENCODING_DOLBY_TRUEHD -> "Dolby TrueHD → HDMI"
+    else -> when (channels) {
+        1 -> "PCM Mono"
+        2 -> "PCM Stereo"
+        6 -> "PCM 5.1"
+        8 -> "PCM 7.1"
+        else -> "PCM $channels Kanäle"
     }
 }
