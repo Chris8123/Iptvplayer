@@ -298,18 +298,25 @@ fn parse_local_time(t: &str) -> Option<i64> {
 }
 
 /// Timeshift-URL für eine gespeicherte Live-URL `{base}/live/{U}/{P}/{id}.{ext}`:
-/// `{base}/timeshift/{U}/{P}/{minuten}/{YYYY-MM-DD:HH-MM}/{id}.ts` (Startzeit in
+/// `{base}/timeshift/{U}/{P}/{minuten}/{YYYY-MM-DD:HH-MM}/{id}.{ts|m3u8}` (Startzeit in
 /// Server-Ortszeit). Der Platzhalter bleibt; `prepare_stream` setzt die Zugangsdaten ein.
-pub(crate) fn timeshift_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64) -> Option<String> {
+pub(crate) fn timeshift_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64, hls: bool) -> Option<String> {
+    let (base, id, _) = live_parts(stored_live_url)?;
+    let t = crate::epg::format_time_for_tests(start_unix + offset); // „YYYYMMDDhhmmss +0000“
+    let stamp = format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12]);
+    let ext = if hls { "m3u8" } else { "ts" };
+    Some(format!("{base}/timeshift{CRED_PLACEHOLDER}{minutes}/{stamp}/{id}.{ext}"))
+}
+
+/// `(base, stream_id, ist_hls)` einer gespeicherten Live-URL `{base}/live/{U}/{P}/{id}.{ext}`.
+pub(crate) fn live_parts(stored_live_url: &str) -> Option<(&str, &str, bool)> {
     let marker = format!("/live{CRED_PLACEHOLDER}");
     let (base, rest) = stored_live_url.split_once(&marker)?;
-    let id = rest.split('.').next()?;
+    let (id, ext) = rest.split_once('.').unwrap_or((rest, ""));
     if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) || !plain_base(base) {
         return None;
     }
-    let t = crate::epg::format_time_for_tests(start_unix + offset); // „YYYYMMDDhhmmss +0000“
-    let stamp = format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12]);
-    Some(format!("{base}/timeshift{CRED_PLACEHOLDER}{minutes}/{stamp}/{id}.ts"))
+    Some((base, id, ext.eq_ignore_ascii_case("m3u8")))
 }
 
 /// `scheme://host[:port]` ohne Pfad und ohne Platzhalter.
@@ -610,11 +617,14 @@ mod tests {
         assert_eq!(offset_from_server_info(&serde_json::json!({"timestamp_now": 0, "time_now": "2026-12-11 18:00:00"})), None, "> 14 h");
         assert_eq!(parse_local_time("2026-13-01 00:00"), None);
         assert_eq!(parse_local_time("2026-12-11 18:00:00ü"), None);
-        let u = timeshift_url("http://h.example:8080/live/{U}/{P}/42.ts", 0, 60, 3600).unwrap();
+        let u = timeshift_url("http://h.example:8080/live/{U}/{P}/42.ts", 0, 60, 3600, false).unwrap();
         assert_eq!(u, "http://h.example:8080/timeshift/{U}/{P}/60/1970-01-01:01-00/42.ts");
-        assert_eq!(timeshift_url("http://h.example/live/{U}/{P}/../x.ts", 0, 60, 0), None);
-        assert_eq!(timeshift_url("http://h.example/movie/{U}/{P}/42.mkv", 0, 60, 0), None);
-        assert_eq!(timeshift_url("http://h/{U}/{P}/live/{U}/{P}/42.ts", 0, 60, 0), None);
+        let u = timeshift_url("http://h.example:8080/live/{U}/{P}/42.ts", 0, 60, 0, true).unwrap();
+        assert_eq!(u, "http://h.example:8080/timeshift/{U}/{P}/60/1970-01-01:00-00/42.m3u8");
+        assert_eq!(live_parts("http://h.example/live/{U}/{P}/42.m3u8").map(|p| p.2), Some(true));
+        assert_eq!(timeshift_url("http://h.example/live/{U}/{P}/../x.ts", 0, 60, 0, false), None);
+        assert_eq!(timeshift_url("http://h.example/movie/{U}/{P}/42.mkv", 0, 60, 0, false), None);
+        assert_eq!(timeshift_url("http://h/{U}/{P}/live/{U}/{P}/42.ts", 0, 60, 0, false), None);
     }
 
     #[test]

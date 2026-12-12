@@ -83,6 +83,83 @@ pub fn stream_url_allowed(url: String) -> bool {
         .is_some_and(|u| !is_local_target(&u))
 }
 
+/// Fragt eine Stream-Adresse kurz an und prüft die ersten Bytes, ohne abzuspielen
+/// (für Catch-up: Panels antworten bei falschem Format oder falscher Zeit oft mit
+/// „200 OK“ und einer Textseite). Erfolg = MPEG-TS, HLS-Liste oder MP4. Der Fehler
+/// beschreibt die Antwort ohne Zugangsdaten. Blockiert bis zu ~12 s: nicht im UI-Thread.
+#[uniffi::export]
+pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), CoreError> {
+    use std::io::Read;
+    let secrets: Vec<String> = Account::from_url(&playlist_url)
+        .map(|a| vec![a.username, a.password])
+        .unwrap_or_default();
+    let src = prepare_stream(stored_url, playlist_url, None, None)?;
+    let limits = crate::net::FetchLimits {
+        connect_timeout: std::time::Duration::from_secs(6),
+        total_timeout: std::time::Duration::from_secs(12),
+        block_local: true,
+        ..Default::default()
+    };
+    let agent = crate::net::make_agent(&limits);
+    let (reader, _) = crate::net::open(&agent, &src.url, &limits)?;
+    // Höchstens 2 KB lesen; die Verbindung schließt beim Verlassen (Panels erlauben oft nur eine).
+    let mut head = Vec::with_capacity(PROBE_BYTES);
+    let _ = reader.take(PROBE_BYTES as u64).read_to_end(&mut head);
+    match media_kind(&head) {
+        Some(_) => Ok(()),
+        None => Err(CoreError::Vod { message: describe_non_media(&head, &secrets) }),
+    }
+}
+
+const PROBE_BYTES: usize = 2048;
+
+/// Erkennt Videodaten am Anfang einer Antwort.
+fn media_kind(head: &[u8]) -> Option<&'static str> {
+    let text = String::from_utf8_lossy(&head[..head.len().min(64)]);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with("#EXTM3U") {
+        return Some("hls");
+    }
+    // MPEG-TS: Sync-Byte 0x47 alle 188 Bytes (zweites prüfen, wenn schon da).
+    if head.first() == Some(&0x47) && head.get(188).is_none_or(|b| *b == 0x47) && head.len() >= 4 {
+        return Some("ts");
+    }
+    if head.get(4..8) == Some(b"ftyp") {
+        return Some("mp4");
+    }
+    None
+}
+
+/// Kurze Beschreibung einer Antwort, die kein Video ist: Text ohne HTML-Tags und
+/// Steuerzeichen, gekürzt; Benutzername/Passwort (falls vom Panel zurückgegeben) maskiert.
+fn describe_non_media(head: &[u8], secrets: &[String]) -> String {
+    if head.is_empty() {
+        return "Archiv: Server lieferte keine Daten (Sendung oder Zeitzone passt nicht?)".into();
+    }
+    let mut in_tag = false;
+    let mut text: String = String::from_utf8_lossy(head)
+        .chars()
+        .map(|c| match c {
+            '<' => { in_tag = true; ' ' }
+            '>' => { in_tag = false; ' ' }
+            _ if in_tag || c.is_control() => ' ',
+            _ => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for s in secrets.iter().filter(|s| s.len() >= 2) {
+        text = text.replace(s.as_str(), "***");
+    }
+    let text = clean_text(&text, 80);
+    if text.is_empty() {
+        "Archiv: Server lieferte kein Video".into()
+    } else {
+        format!("Archiv: Server lieferte kein Video („{text}“)")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ChannelPosition {
     /// Index in der übergebenen Gruppenliste.
@@ -120,6 +197,25 @@ pub fn effective_audio_delay(channel_ms: i32, global: crate::store::GlobalAudioD
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_recognises_media_and_describes_errors() {
+        let mut ts = vec![0u8; 376];
+        ts[0] = 0x47;
+        ts[188] = 0x47;
+        assert_eq!(media_kind(&ts), Some("ts"));
+        ts[188] = 0;
+        assert_eq!(media_kind(&ts), None, "zweites Sync-Byte fehlt");
+        assert_eq!(media_kind(b"\xef\xbb\xbf\n#EXTM3U\n#EXT-X-VERSION:3"), Some("hls"));
+        assert_eq!(media_kind(b"\0\0\0\x18ftypmp42"), Some("mp4"));
+        assert_eq!(media_kind(b"<html>Error</html>"), None);
+        assert_eq!(media_kind(b""), None);
+        let secrets = vec!["chris".to_string(), "geheim1".to_string()];
+        let m = describe_non_media(b"<html><body>\x07Invalid user chris / geheim1</body></html>", &secrets);
+        assert_eq!(m, "Archiv: Server lieferte kein Video („Invalid user *** / ***“)");
+        assert!(describe_non_media(b"", &secrets).contains("keine Daten"));
+        assert!(describe_non_media(&[b'x'; 2048], &[]).chars().count() < 140, "gekürzt");
+    }
 
     #[test]
     fn effective_delay_prefers_global_when_enabled() {

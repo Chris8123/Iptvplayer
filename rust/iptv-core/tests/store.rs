@@ -796,18 +796,28 @@ fn catchup_from_xtream_archive() {
     let now = unix_now();
     // Sendung vor 2 h, 90 min lang → Startzeit in Server-Ortszeit (UTC+1), 90 Minuten.
     let start = (now - 7200) / 60 * 60;
-    let u = store.catchup_url(urls[0].clone(), start, start + 5400, 0).unwrap().expect("im Archiv");
-    let t = iptv_core::epg::format_time_for_tests(start + 3600);
-    let stamp = format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12]);
-    assert_eq!(u, format!("http://127.0.0.1:{port}/timeshift/{{U}}/{{P}}/90/{stamp}/10.ts"));
-    assert!(!u.contains("/u/p/"), "Zugangsdaten erst beim Abspielen");
+    let u = store.catchup_urls(urls[0].clone(), start, start + 5400, 0).unwrap();
+    let stamp = |off: i64| {
+        let t = iptv_core::epg::format_time_for_tests(start + off);
+        format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12])
+    };
+    // Server-Zeitzone zuerst (TS wie die Live-Sender, dann HLS), danach Gerätezeit (UTC).
+    let base = format!("http://127.0.0.1:{port}/timeshift/{{U}}/{{P}}/90");
+    assert_eq!(u, vec![
+        format!("{base}/{}/10.ts", stamp(3600)),
+        format!("{base}/{}/10.m3u8", stamp(3600)),
+        format!("{base}/{}/10.ts", stamp(0)),
+        format!("{base}/{}/10.m3u8", stamp(0)),
+    ]);
+    assert!(u.iter().all(|x| !x.contains("/u/p/")), "Zugangsdaten erst beim Abspielen");
+    assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 3600).unwrap().len(), 2, "gleiche Zone nur einmal");
     // Kein Archiv, zu alt, Zukunft, Unsinn.
-    assert_eq!(store.catchup_url(urls[1].clone(), start, start + 5400, 0).unwrap(), None);
-    assert_eq!(store.catchup_url(urls[0].clone(), now - 4 * 86_400, now - 4 * 86_400 + 600, 0).unwrap(), None);
-    assert_eq!(store.catchup_url(urls[0].clone(), now + 600, now + 1200, 0).unwrap(), None);
-    assert_eq!(store.catchup_url(urls[0].clone(), start, start - 1, 0).unwrap(), None);
-    assert_eq!(store.catchup_url(urls[0].clone(), i64::MIN, i64::MAX, 0).unwrap(), None);
-    assert_eq!(store.catchup_url("http://evil.example/live/{U}/{P}/10.ts".into(), start, start + 60, 0).unwrap(), None, "unbekannte URL");
+    assert!(store.catchup_urls(urls[1].clone(), start, start + 5400, 0).unwrap().is_empty());
+    assert!(store.catchup_urls(urls[0].clone(), now - 4 * 86_400, now - 4 * 86_400 + 600, 0).unwrap().is_empty());
+    assert!(store.catchup_urls(urls[0].clone(), now + 600, now + 1200, 0).unwrap().is_empty());
+    assert!(store.catchup_urls(urls[0].clone(), start, start - 1, 0).unwrap().is_empty());
+    assert!(store.catchup_urls(urls[0].clone(), i64::MIN, i64::MAX, 0).unwrap().is_empty());
+    assert!(store.catchup_urls("http://evil.example/live/{U}/{P}/10.ts".into(), start, start + 60, 0).unwrap().is_empty(), "unbekannte URL");
 }
 
 #[test]
