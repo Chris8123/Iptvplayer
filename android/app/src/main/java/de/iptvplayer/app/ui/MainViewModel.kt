@@ -1,6 +1,9 @@
 package de.iptvplayer.app.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.iptvplayer.app.IptvApp
@@ -11,6 +14,9 @@ import de.iptvplayer.core.ImportSummary
 import de.iptvplayer.core.LastPlayed
 import de.iptvplayer.core.EpgSummary
 import de.iptvplayer.core.NowNext
+import de.iptvplayer.core.PlaylistEntry
+import de.iptvplayer.core.PlaylistKind
+import de.iptvplayer.core.PlaylistStore
 import de.iptvplayer.core.Programme
 import kotlinx.coroutines.flow.first
 import de.iptvplayer.core.StoreException
@@ -25,7 +31,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface UiState {
-    data class Setup(val url: String = "", val error: String? = null) : UiState
+    /** Quelle einrichten/ändern. `editing == null` = neue Playlist anlegen. */
+    data class Setup(
+        val editing: PlaylistEntry? = null,
+        /** Gespeicherte Quelle zum Vorbelegen (URL bzw. Datei). */
+        val source: String = "",
+        val error: String? = null,
+        val busy: Boolean = false,
+        /** Zurück zur Senderliste möglich (aus den Einstellungen geöffnet). */
+        val canCancel: Boolean = false,
+        /** Andere Playlists zum Wechseln, wenn die aktive nicht lädt. */
+        val others: List<PlaylistEntry> = emptyList(),
+    ) : UiState
     data object Loading : UiState
     data class Ready(
         val summary: ImportSummary,
@@ -106,7 +123,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (saved, summary) = withContext(Dispatchers.IO) {
-                    iptv.secureStore.loadPlaylistUrl() to iptv.playlistStore.summary()
+                    iptv.playlistUrl() to iptv.playlistStore.summary()
                 }
                 when {
                     // Gespeicherte Liste sofort anzeigen, kein Download beim Start.
@@ -127,37 +144,139 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: CoreException) {
                 startupRefreshDone.complete(Unit)
-                _state.value = UiState.Setup(error = e.message)
+                _state.value = failedSetup("", e.message)
+            }
+            reloadPlaylists()
+        }
+    }
+
+    /** Quelle der aktiven Playlist laden (Start ohne gespeicherte Daten, Aktualisieren). */
+    fun load(source: String) {
+        _state.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) { importSource(iptv.playlistStore, source) }
+                showReady(source, summary)
+            } catch (e: CoreException) {
+                _state.value = failedSetup(source, e.message)
+            } catch (e: OutOfMemoryError) {
+                _state.value = failedSetup(source, "Zu wenig Arbeitsspeicher für diese Playlist.")
             }
         }
     }
 
-    fun load(input: String) {
-        val url = input.trim()
-        if (!checkPlaylistUrl(url).valid) {
-            _state.value = UiState.Setup(url, "Ungültige URL – nur http:// oder https:// ist erlaubt.")
-            return
-        }
-        _state.value = UiState.Loading
+    /** Import aus einer URL (M3U/Xtream) oder einer gewählten Datei (`content://`). Blockiert. */
+    private fun importSource(store: PlaylistStore, source: String): ImportSummary {
+        if (!source.startsWith("content://")) return store.importPlaylist(source)
+        val pfd = runCatching { iptv.contentResolver.openFileDescriptor(Uri.parse(source), "r") }.getOrNull()
+            ?: throw CoreException.Network("Datei nicht lesbar – bitte erneut auswählen (Speicher/USB eingesteckt?)")
+        // Der Rust-Kern übernimmt den Deskriptor und schließt ihn.
+        return store.importPlaylistFd(pfd.detachFd())
+    }
+
+    private fun failedSetup(source: String, error: String?): UiState.Setup {
+        val active = iptv.playlists.active()
+        return UiState.Setup(editing = active, source = source, error = error, others = iptv.playlists.list().filter { it.id != active?.id })
+    }
+
+    // --- Mehrere Playlists ---
+
+    /** Alle Playlists und die aktive (für Einstellungen → Playlist). */
+    val playlists = MutableStateFlow<List<PlaylistEntry>>(emptyList())
+    val activePlaylistId = MutableStateFlow<UInt?>(null)
+
+    /** Oberfläche neu starten (nach Wechsel/Anlegen/Löschen einer Playlist). */
+    val restart = MutableStateFlow(false)
+
+    private var readyBeforeForm: UiState.Ready? = null
+
+    private suspend fun reloadPlaylists() = withContext(Dispatchers.IO) {
+        playlists.value = iptv.playlists.list()
+        activePlaylistId.value = iptv.playlists.active()?.id
+    }
+
+    /** Formular „Playlist hinzufügen“ bzw. „Quelle ändern“ (`entry`) öffnen. */
+    fun openSourceForm(entry: PlaylistEntry?) {
+        readyBeforeForm = _state.value as? UiState.Ready
         viewModelScope.launch {
-            try {
-                val summary = withContext(Dispatchers.IO) {
-                    val s = iptv.playlistStore.importPlaylist(url)
-                    iptv.secureStore.savePlaylistUrl(url)
-                    s
+            val source = entry?.let { withContext(Dispatchers.IO) { iptv.secureStore.loadPlaylistSource(it.id) } }.orEmpty()
+            _state.value = UiState.Setup(editing = entry, source = source, canCancel = readyBeforeForm != null)
+        }
+    }
+
+    fun cancelSourceForm() {
+        readyBeforeForm?.let { _state.value = it }
+        readyBeforeForm = null
+    }
+
+    /**
+     * Quelle prüfen und laden. Erst nach erfolgreichem Import wird gespeichert und die
+     * Playlist aktiv; bei einem Fehler bleibt alles wie vorher (neue Playlist wird verworfen).
+     */
+    fun submitSource(name: String, kind: PlaylistKind, source: String) {
+        val form = _state.value as? UiState.Setup ?: return
+        if (form.busy) return
+        _state.value = form.copy(busy = true, error = null)
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                val reg = iptv.playlists
+                val entry = form.editing ?: try { reg.add(name, kind) } catch (e: StoreException) { return@withContext e.message }
+                try {
+                    val store = if (reg.active()?.id == entry.id) iptv.playlistStore
+                        else PlaylistStore(File(iptv.dataDir(entry.id), "playlist.db").path)
+                    importSource(store, source)
+                    iptv.secureStore.savePlaylistSource(entry.id, source)
+                    reg.update(entry.id, name, kind)
+                    iptv.activate(entry.id)
+                    null
+                } catch (e: Exception) {
+                    if (form.editing == null) {
+                        iptv.deletePlaylist(entry.id)
+                        if (source.startsWith("content://")) releaseFile(source)
+                    }
+                    when (e) {
+                        is CoreException, is StoreException -> e.message
+                        else -> "Fehler beim Laden: ${e.javaClass.simpleName}"
+                    }
+                } catch (e: OutOfMemoryError) {
+                    if (form.editing == null) iptv.deletePlaylist(entry.id)
+                    "Zu wenig Arbeitsspeicher für diese Playlist."
                 }
-                showReady(url, summary)
-            } catch (e: CoreException) {
-                _state.value = UiState.Setup(url, e.message)
-            } catch (e: OutOfMemoryError) {
-                _state.value = UiState.Setup(url, "Zu wenig Arbeitsspeicher für diese Playlist.")
             }
+            if (error == null) restart.value = true else _state.value = form.copy(busy = false, error = error)
+        }
+    }
+
+    private fun releaseFile(source: String) = runCatching {
+        iptv.contentResolver.releasePersistableUriPermission(Uri.parse(source), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    fun switchPlaylist(id: UInt) {
+        viewModelScope.launch(Dispatchers.IO) {
+            iptv.activate(id)
+            restart.value = true
+        }
+    }
+
+    /** Löscht die Playlist samt Daten. War sie aktiv, startet die Oberfläche mit der nächsten neu. */
+    fun deletePlaylist(id: UInt) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val wasActive = iptv.playlists.active()?.id == id
+            runCatching { iptv.deletePlaylist(id) }
+            if (wasActive) restart.value = true else reloadPlaylists()
+        }
+    }
+
+    fun renamePlaylist(entry: PlaylistEntry, name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { iptv.playlists.update(entry.id, name, entry.kind) }
+            reloadPlaylists()
         }
     }
 
     /** Playlist neu vom Anbieter laden. */
     fun refresh() {
-        val saved = iptv.secureStore.loadPlaylistUrl() ?: return changePlaylist()
+        val saved = iptv.playlistUrl() ?: return changePlaylist()
         load(saved)
         // Nach dem Neuladen auch den Programmführer erneuern.
         viewModelScope.launch {
@@ -172,7 +291,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * still ersetzt. Fehler (z. B. offline) lassen den alten Stand stehen.
      */
     private suspend fun refreshLiveInBackground(url: String) {
-        val summary = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.importPlaylist(url) }.getOrNull() }
+        val summary = withContext(Dispatchers.IO) { runCatching { importSource(iptv.playlistStore, url) }.getOrNull() }
         if (summary == null || _state.value !is UiState.Ready) return
         showReady(url, summary, keepChannels = true, checkEpg = false)
         when (val key = selectedGroupKey.value) {
@@ -235,7 +354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _epg.update { it.copy(loading = true, error = null) }
             try {
                 val summary = withContext(Dispatchers.IO) {
-                    val u = url ?: iptv.secureStore.loadPlaylistUrl() ?: return@withContext null
+                    val u = url ?: iptv.playlistUrl() ?: return@withContext null
                     iptv.playlistStore.importEpg(u, iptv.groupVisibility.hiddenGroups())
                 }
                 _epg.value = EpgUi(summary = summary ?: _epg.value.summary)
@@ -351,9 +470,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun changePlaylist() {
-        _state.value = UiState.Setup(iptv.secureStore.loadPlaylistUrl().orEmpty())
-    }
+    fun changePlaylist() = openSourceForm(iptv.playlists.active())
 
     /** Mehrere Gruppen auf einmal ein-/ausblenden (Alle, Filtertreffer). */
     fun setGroupsHidden(groups: List<String?>, hidden: Boolean) {

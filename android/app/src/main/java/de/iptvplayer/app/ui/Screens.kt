@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.iptvplayer.core.Channel
+import de.iptvplayer.core.PlaylistEntry
 import de.iptvplayer.core.Group
 import de.iptvplayer.app.player.LineupGroup
 import de.iptvplayer.app.player.PlayerScreen
@@ -180,7 +181,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
                     Text("Playlist wird geladen …")
                 }
             }
-            is UiState.Setup -> SetupScreen(s, onLoad = vm::load)
+            is UiState.Setup -> SourceScreen(s, vm)
             is UiState.Ready -> {
                 val section by vodVm.section.collectAsStateWithLifecycle()
                 val detail by vodVm.detail.collectAsStateWithLifecycle()
@@ -201,44 +202,6 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
             }
         }
       }
-    }
-}
-
-@Composable
-private fun SetupScreen(state: UiState.Setup, onLoad: (String) -> Unit) {
-    var url by rememberSaveable(state.url) { mutableStateOf(state.url) }
-    val check = remember(url) { checkPlaylistUrl(url.trim()) }
-    val focus = remember { FocusRequester() }
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Playlist einrichten", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.padding(8.dp))
-        Text("M3U-Link deines Anbieters eingeben", style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.padding(12.dp))
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("M3U-URL") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { onLoad(url) }),
-            modifier = Modifier.fillMaxWidth(0.8f).focusRequester(focus),
-        )
-        if (check.valid && check.insecure) {
-            Text(
-                "Achtung: http:// ist unverschlüsselt – Benutzername und Passwort sind im Netzwerk mitlesbar.",
-                color = Color(0xFFFFB74D),
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-        state.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-        }
-        Spacer(Modifier.padding(12.dp))
-        Button(onClick = { onLoad(url) }, enabled = check.valid) { Text("Laden") }
     }
 }
 
@@ -819,11 +782,16 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
     val updater = rememberUpdater()
     val first = remember(page) { FocusRequester() }
     LaunchedEffect(page) { runCatching { first.requestFocus() } }
-    if (page != "") BackHandler { page = "" }
+    // Seite einer einzelnen Playlist ("pl:<id>") liegt unter „Playlist“.
+    val parent = if (page.startsWith("pl:")) "playlist" else ""
+    if (page != "") BackHandler { page = parent }
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val activeId by vm.activePlaylistId.collectAsStateWithLifecycle()
+    val openPlaylist = playlists.firstOrNull { "pl:${it.id}" == page }
     val vodLine = vodImport.summary?.let { "${formatCount(it.movies.toInt())} Filme · ${formatCount(it.series.toInt())} Serien" }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { if (page == "") onClose() else page = "" }
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { if (page == "") onClose() else page = parent }
             Text(
                 "Einstellungen" + when (page) {
                     "playlist" -> " › Playlist"
@@ -831,7 +799,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     "epg" -> " › Programmführer"
                     "vod" -> " › Filme & Serien"
                     "app" -> " › App"
-                    else -> ""
+                    else -> openPlaylist?.let { " › Playlist › ${it.name}" } ?: ""
                 },
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
             )
@@ -844,7 +812,8 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     @Composable
                     fun mainEntry(key: String, title: String, subtitle: String) =
                         SettingsEntry(title, subtitle, if (key == lastMain) Modifier.focusRequester(first) else Modifier) { open(key) }
-                    mainEntry("playlist", "Playlist", "${formatCount(state.summary.liveChannels.toInt())} Sender · aktualisieren oder ändern")
+                    mainEntry("playlist", "Playlist", (playlists.firstOrNull { it.id == activeId }?.name?.plus(" · ") ?: "") +
+                        "${formatCount(state.summary.liveChannels.toInt())} Sender · ${playlists.size} Playlist" + (if (playlists.size == 1) "" else "s"))
                     mainEntry("live", "Live-TV", "Gruppen, Favoriten, Start mit letztem Sender")
                     mainEntry("epg", "Programmführer (EPG)", epg.summary?.takeIf { it.programmes > 0uL }?.let { "${formatCount(it.programmes.toInt())} Sendungen · ${it.source}" }
                         ?: if (epg.error != null) "⚠ nicht geladen" else "Quelle wählen, neu laden")
@@ -858,8 +827,13 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         "${formatCount(state.summary.liveChannels.toInt())} Sender · ${state.groups.size} Gruppen – Liste und Programmführer neu laden",
                         Modifier.focusRequester(first),
                     ) { vm.refresh(); onClose() }
-                    SettingsEntry("Playlist ändern", "Anderen M3U-/Xtream-Link eingeben") { onClose(); vm.changePlaylist() }
                     state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
+                    // Alle Playlists: OK öffnet Wechseln, Quelle ändern, Umbenennen, Löschen.
+                    playlists.forEach { p ->
+                        val active = p.id == activeId
+                        SettingsEntry((if (active) "✓ " else "") + p.name, p.kind.label() + if (active) " · aktiv" else " · OK = wechseln, bearbeiten") { page = "pl:${p.id}" }
+                    }
+                    SettingsEntry("＋ Playlist hinzufügen", "M3U-Adresse, M3U-Datei oder Xtream Codes") { vm.openSourceForm(null) }
                 }
                 "live" -> {
                     SettingsEntry("Gruppen ein-/ausblenden", "${state.groups.size - state.hidden.size} von ${state.groups.size} sichtbar", Modifier.focusRequester(first)) { page = "groups" }
@@ -893,14 +867,43 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
                     }
                 }
+                else -> if (openPlaylist != null) PlaylistPage(openPlaylist, openPlaylist.id == activeId, vm, Modifier.focusRequester(first)) { page = "playlist" }
             }
             Spacer(Modifier.height(24.dp))
         }
     }
 }
 
+/** Eine Playlist: wechseln, Quelle ändern, umbenennen, löschen (Löschen mit Bestätigung). */
 @Composable
-private fun SettingsEntry(title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PlaylistPage(p: PlaylistEntry, active: Boolean, vm: MainViewModel, firstModifier: Modifier, onDone: () -> Unit) {
+    var renaming by rememberSaveable(p.id) { mutableStateOf(false) }
+    var name by rememberSaveable(p.id) { mutableStateOf(p.name) }
+    var confirmDelete by remember(p.id) { mutableStateOf(false) }
+    if (active) SettingsEntry("Aktive Playlist", p.kind.label(), firstModifier) { onDone() }
+    else SettingsEntry("Diese Playlist verwenden", "Wechselt die Senderliste (Daten der anderen bleiben gespeichert)", firstModifier) { vm.switchPlaylist(p.id) }
+    SettingsEntry("Quelle ändern", "Adresse, Datei oder Xtream-Zugang") { vm.openSourceForm(p) }
+    SettingsEntry("Umbenennen", p.name) { renaming = !renaming }
+    if (renaming) {
+        val (exit, exitActions) = rememberTextFieldExit()
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") },
+                keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { vm.renamePlaylist(p, name); renaming = false }) { Text("Speichern") }
+        }
+    }
+    SettingsEntry(
+        if (confirmDelete) "Wirklich löschen? Nochmal OK" else "Löschen",
+        if (active) "Senderliste, EPG, Favoriten und Zugangsdaten dieser Playlist werden entfernt; danach wird die nächste aktiv"
+        else "Senderliste, EPG, Favoriten und Zugangsdaten dieser Playlist werden entfernt",
+    ) {
+        if (confirmDelete) { vm.deletePlaylist(p.id); onDone() } else confirmDelete = true
+    }
+}
+
+@Composable
+internal fun SettingsEntry(title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     FocusRow(onClick = onClick, modifier = modifier) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
