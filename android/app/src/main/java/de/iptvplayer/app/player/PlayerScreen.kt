@@ -1,5 +1,11 @@
 package de.iptvplayer.app.player
 
+import kotlin.math.roundToInt
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.KeyEvent
@@ -199,8 +205,8 @@ fun PlayerScreen(vm: PlayerViewModel) {
         }
 
         when (ui.overlay) {
-            Overlay.INFO, Overlay.INFO_FULL -> if (ui.vod != null) VodBar(ui, engine, isTv, vm, Modifier.align(Alignment.BottomCenter))
-                else InfoBar(ui, engine, isTv, vm, nowNext, full = ui.overlay == Overlay.INFO_FULL, Modifier.align(Alignment.BottomCenter))
+            Overlay.INFO, Overlay.INFO_FULL, Overlay.BANNER -> if (ui.vod != null) VodBar(ui, engine, isTv, vm, Modifier.align(Alignment.BottomCenter))
+                else InfoBar(ui, engine, isTv, vm, nowNext, full = ui.overlay != Overlay.INFO, Modifier.align(Alignment.BottomCenter))
             Overlay.LIST -> ChannelListOverlay(ui, vm, nowNext, Modifier.align(Alignment.CenterStart))
             Overlay.GUIDE -> GuideScreen(
                 title = ui.group?.title.orEmpty(),
@@ -226,7 +232,9 @@ fun PlayerScreen(vm: PlayerViewModel) {
 private fun handleKey(code: Int, ui: PlayerUi, vm: PlayerViewModel, engine: PlayerEngine?): Boolean {
     when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> vm.zap(+1)
-        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> vm.zap(-1)
+        // ▼ in der großen Info-Leiste (nach OK): in die Kacheln EPG/Verlauf/letzte Sender.
+        KeyEvent.KEYCODE_DPAD_DOWN -> if (ui.overlay == Overlay.INFO_FULL) vm.showOverlay(Overlay.BANNER) else vm.zap(-1)
+        KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> vm.zap(-1)
         // OK: kompakte Info-Leiste → zweites OK: mit Beschreibung → drittes OK: Senderliste.
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> when {
             ui.digits.isNotEmpty() -> vm.commitDigits()
@@ -467,13 +475,17 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                 Text("$it", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(10.dp))
             }
-            ChannelLogo(ch.logo, ch.name, 36.dp)
+            ChannelLogo(ch.logo, ch.name, if (full) 56.dp else 36.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     (quality ?: name.tags.firstOrNull())?.let { Spacer(Modifier.width(6.dp)); Badge(it) }
+                    if (full) {
+                        engine?.player?.videoFormat?.frameRate?.takeIf { it > 0f }?.let { Spacer(Modifier.width(4.dp)); Badge("${it.roundToInt()} FPS") }
+                        audioLabel(engine?.player?.audioFormat?.channelCount)?.let { Spacer(Modifier.width(4.dp)); Badge(it) }
+                    }
                     if (ui.prefs.favorite) Text("  ★", color = Accent, fontSize = 13.sp)
                 }
                 val p = nn?.current
@@ -502,10 +514,12 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                 if (ui.settings.preferSoftwareDecoder) Badge("SW-Decoder")
             }
             if (isTv) {
-                Text("▲▼ Sender · ◀ Senderliste · ▶ Letzter Sender · OK Liste · ☰ Menü · 0–9 Kanalnummer",
+                Text("▼ EPG/Verlauf/letzte Sender · ▲ Sender · ◀ Senderliste · ▶ Letzter Sender · OK Liste · ☰ Menü",
                     color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
+        // Kachelreihe wie bei großen IPTV-Apps: EPG, Verlauf, zuletzt gesehene Sender.
+        if (full || !isTv) BannerTiles(ui, vm, nowNext, now, focused = ui.overlay == Overlay.BANNER, Modifier.padding(top = 10.dp))
         if (!isTv) {
             // Dezente runde Symbol-Knöpfe (Handy): klein, halbtransparent, ohne Rahmen.
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -517,6 +531,79 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
             }
         }
     }
+}
+
+private fun audioLabel(channels: Int?): String? = when (channels) {
+    null, 0 -> null
+    1 -> "MONO"
+    2 -> "STEREO"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> "$channels CH"
+}
+
+/**
+ * Kacheln unter der Info-Leiste: EPG, Verlauf und die zuletzt gesehenen Sender
+ * (Logo, laufende Sendung, Fortschritt). Mit Fernbedienung: ▼ aus der großen Leiste
+ * hinein, ◀▶ wählen, OK öffnet/schaltet um, ▲ zurück. Ohne Taste 15 s → ausblenden.
+ */
+@Composable
+private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, NowNext>, now: Long, focused: Boolean, modifier: Modifier) {
+    val recent by vm.recent.collectAsStateWithLifecycle()
+    val others = remember(recent, ui.channel?.url) { recent.filter { it.url != ui.channel?.url } }
+    val first = remember { FocusRequester() }
+    var lastKey by remember { mutableStateOf(0L) }
+    if (focused) {
+        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+        LaunchedEffect(lastKey) { delay(15_000); vm.hideOverlay() }
+    }
+    LazyRow(
+        modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            lastKey = System.nanoTime()
+            if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) { vm.showOverlay(Overlay.INFO_FULL); true } else false
+        },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { BannerTile(onClick = { vm.showOverlay(Overlay.GUIDE) }, modifier = Modifier.focusRequester(first)) { TileLabel("📅", "EPG") } }
+        item { BannerTile(onClick = vm::showRecentList) { TileLabel("🕘", "Verlauf") } }
+        items(others, key = { it.url }) { c ->
+            BannerTile(onClick = { vm.playRecent(c) }) {
+                val p = c.tvgId?.let { nowNext[it.lowercase()] }?.current
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ChannelLogo(c.logo, c.name, 28.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(displayName(c.name).name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(p?.title ?: "Keine Information", color = Color(0xFFCCCCCC), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp))
+                if (p != null) ProgrammeProgress(p, now, Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileLabel(icon: String, text: String) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(icon, fontSize = 22.sp)
+        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun BannerTile(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier.width(150.dp).height(78.dp).clip(shape)
+            .background(if (focused) Accent.copy(alpha = 0.45f) else Color(0x66000000))
+            .then(if (focused) Modifier.border(2.dp, Accent, shape) else Modifier)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        content = content,
+    )
 }
 
 @Composable
