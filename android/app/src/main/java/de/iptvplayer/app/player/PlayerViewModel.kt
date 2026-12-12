@@ -16,6 +16,8 @@ import de.iptvplayer.core.CoreException
 import de.iptvplayer.core.LastPlayed
 import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.Programme
+import de.iptvplayer.core.Reminder
+import de.iptvplayer.core.Timeshift
 import de.iptvplayer.core.PlayerSettings
 import de.iptvplayer.core.Episode
 import de.iptvplayer.core.VodItem
@@ -90,11 +92,35 @@ data class PlayerUi(
     val vod: VodPlayback? = null,
     /** Vom Nutzer pausiert (für den Home-Assistant-Status). */
     val paused: Boolean = false,
+    /** Sekunden bis zur nächsten Folge (Hinweis kurz vor Ende), `null` = kein Hinweis. */
+    val nextUpSecs: Int? = null,
+    /** Hinweis mit Zurück weggeklickt (gilt für die laufende Folge). */
+    val nextUpDismissed: Boolean = false,
+    /** Live-TV läuft zeitversetzt aus dem Puffer auf dem Gerät (`null` = normal live). */
+    val timeshift: TimeshiftUi? = null,
 ) {
     val channel: Channel? get() = channels.getOrNull(index)
     val group: LineupGroup? get() = lineup.getOrNull(groupIndex)
     fun numberOf(groupIdx: Int, idx: Int): Int? = lineup.getOrNull(groupIdx)?.firstNumber?.let { it + idx }
 }
+
+/** Timeshift-Zustand für die Anzeige. */
+data class TimeshiftUi(
+    /** Puffer wird angelegt, Wiedergabe startet noch nicht (pausiert). */
+    val waiting: Boolean = true,
+    val bufferedSecs: Int = 0,
+    /** Abstand zum Live-Bild in Sekunden. */
+    val behindSecs: Int = 0,
+)
+
+/** Höchstens so viel Live-TV wird für Timeshift vorgehalten. */
+private const val TIMESHIFT_MAX_SECS = 90 * 60
+private const val TIMESHIFT_MAX_BYTES = 2L * 1024 * 1024 * 1024
+/** So viel Speicher bleibt immer frei. */
+private const val TIMESHIFT_KEEP_FREE = 512L * 1024 * 1024
+
+/** Ab so vielen Sekunden vor Ende einer Folge erscheint „Nächste Folge“. */
+private const val NEXT_UP_SECS = 20
 
 /** Sleep-Timer-Stufen in Minuten (0 = aus). */
 private val SLEEP_STEPS = intArrayOf(0, 15, 30, 60, 90, 120)
@@ -106,6 +132,11 @@ private const val MAX_CHANNELS = 20_000u
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val iptv = app as IptvApp
     private val store get() = iptv.playlistStore
+
+    init {
+        // Reste eines Timeshift-Puffers (App wurde z. B. beendet) beim Start löschen.
+        viewModelScope.launch(Dispatchers.IO) { java.io.File(app.cacheDir, "timeshift").deleteRecursively() }
+    }
 
     private val _ui = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
@@ -202,6 +233,126 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Timeshift: Live pausieren und zurückspulen ---
+
+    private var timeshift: Timeshift? = null
+    private var tsJob: Job? = null
+
+    /**
+     * Pause im Live-TV. Beim ersten Mal übernimmt der Rust-Mitschnitt die Verbindung
+     * (der Player hält an); weiter geht es zeitversetzt ab dem Moment der Pause.
+     * Läuft Timeshift schon, ist es Pause/Weiter.
+     */
+    fun pauseLive() {
+        val s = _ui.value
+        val ch = s.channel ?: return
+        val engine = _engine.value ?: return
+        if (s.vod != null) return
+        val ts = s.timeshift
+        if (ts != null) {
+            if (ts.waiting) resumeTimeshift() else togglePause()
+            return
+        }
+        engine.stop()
+        _ui.update { it.copy(timeshift = TimeshiftUi(), paused = true, overlay = Overlay.INFO) }
+        tsJob?.cancel()
+        tsJob = viewModelScope.launch {
+            val dir = engine.timeshiftDir
+            val started = withContext(Dispatchers.IO) {
+                val free = (dir.parentFile ?: dir).usableSpace - TIMESHIFT_KEEP_FREE
+                val maxBytes = minOf(TIMESHIFT_MAX_BYTES, free).coerceAtLeast(0)
+                if (maxBytes < 64L * 1024 * 1024) return@withContext Result.failure(IllegalStateException("Zu wenig freier Speicher"))
+                runCatching { Timeshift.start(ch.url, playlistUrl.orEmpty(), dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong()) }
+            }
+            val t = started.getOrElse { e ->
+                _ui.update { it.copy(timeshift = null, paused = false, message = "Timeshift nicht möglich: ${e.message}") }
+                playAt(_ui.value.groupIndex, _ui.value.index)
+                return@launch
+            }
+            timeshift = t
+            // Puffer und Abstand zum Live-Bild für die Anzeige; Aufnahmefehler → zurück zu Live.
+            while (true) {
+                val st = withContext(Dispatchers.IO) { t.status() }
+                if (!st.recording) {
+                    _ui.update { it.copy(message = "Timeshift beendet: ${st.error ?: "Verbindung weg"}") }
+                    goLive()
+                    return@launch
+                }
+                val p = _engine.value?.player
+                val behind = if (_ui.value.timeshift?.waiting == false && p != null && p.duration > 0) {
+                    ((p.duration - p.currentPosition) / 1000).toInt().coerceAtLeast(0)
+                } else st.bufferedSecs.toInt()
+                _ui.update { u -> u.timeshift?.let { u.copy(timeshift = it.copy(bufferedSecs = st.bufferedSecs.toInt(), behindSecs = behind)) } ?: u }
+                delay(1_000)
+            }
+        }
+    }
+
+    /** Nach der Pause weiter: Wiedergabe aus dem Puffer ab dem Pausenmoment. */
+    private fun resumeTimeshift() {
+        val t = timeshift ?: return
+        viewModelScope.launch {
+            // Erstes Stück abwarten (wenige Sekunden).
+            repeat(60) {
+                val st = withContext(Dispatchers.IO) { t.status() }
+                if (st.segments >= 1u) {
+                    _engine.value?.playTimeshift(st.playlist)
+                    _ui.update { u -> u.copy(paused = false, timeshift = u.timeshift?.copy(waiting = false)) }
+                    return@launch
+                }
+                if (!st.recording) return@launch
+                delay(250)
+            }
+            _ui.update { it.copy(message = "Puffer noch leer – bitte gleich nochmal") }
+        }
+    }
+
+    /** Timeshift beenden und wieder live schauen. */
+    fun goLive() {
+        stopTimeshift()
+        val s = _ui.value
+        if (s.channel != null && s.vod == null) playAt(s.groupIndex, s.index)
+    }
+
+    private fun stopTimeshift() {
+        tsJob?.cancel()
+        tsJob = null
+        val t = timeshift
+        timeshift = null
+        if (t != null) viewModelScope.launch(Dispatchers.IO) { t.stop(); t.close() }
+        if (_ui.value.timeshift != null) _ui.update { it.copy(timeshift = null, paused = false) }
+    }
+
+    // --- Erinnerungen (🔔 im TV-Guide) ---
+
+    private val _reminder = MutableStateFlow<Reminder?>(null)
+    /** Fällige Erinnerung für das Pop-up, `null` = keins. */
+    val reminder: StateFlow<Reminder?> = _reminder.asStateFlow()
+
+    fun showReminder(r: Reminder) { _reminder.value = r }
+
+    fun dismissReminder() { _reminder.value = null }
+
+    /**
+     * Schaltet auf den Sender der Erinnerung. Gesucht wird in seiner Gruppe, sonst in
+     * Favoriten und „Zuletzt gesehen“. `false` = Sender ist nicht (mehr) erreichbar.
+     */
+    suspend fun switchToReminder(lineup: List<LineupGroup>): Boolean {
+        val r = _reminder.value ?: return false
+        val ch = withContext(Dispatchers.IO) { runCatching { store.channelByUrl(r.url) }.getOrNull() }
+        val order = lineup.indices.sortedBy { i -> if (!lineup[i].special && ch != null && lineup[i].name == ch.group) 0 else if (lineup[i].special) 1 else 2 }
+        for (gi in order.filter { lineup[it].special || (ch != null && lineup[it].name == ch.group) }) {
+            val list = withContext(Dispatchers.IO) { loadGroup(lineup[gi]) }
+            val idx = list.indexOfFirst { it.url == r.url }
+            if (idx >= 0) {
+                _reminder.value = null
+                playExternal(lineup, gi, idx)
+                return true
+            }
+        }
+        return false
+    }
+
     /** Spielt den zuletzt gesehenen Sender, falls er noch in der Liste ist. */
     fun resume(lineup: List<LineupGroup>, last: LastPlayed) {
         viewModelScope.launch {
@@ -228,6 +379,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             playlistUrl = url
             previous = null
+            stopTimeshift()
             _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p)
             ensureEngine(settings)
             if (candidates.isEmpty()) return@launch playVod(p, startMs)
@@ -257,7 +409,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val prefs = withContext(Dispatchers.IO) {
                 runCatching { store.channelPrefs(p.prefsKey) }.getOrDefault(ChannelPrefs(false, 0, null, null))
             }
-            _ui.update { it.copy(vod = p, prefs = prefs, overlay = Overlay.INFO, message = null, paused = false) }
+            _ui.update { it.copy(vod = p, prefs = prefs, overlay = Overlay.INFO, message = null, paused = false, nextUpSecs = null, nextUpDismissed = false) }
             val src = try {
                 prepareStream(p.url, playlistUrl.orEmpty(), null, null)
             } catch (e: CoreException) {
@@ -270,7 +422,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             engine.onEnded = { onVodEnded() }
             engine.play(src, vod = true, startMs = startMs)
             progressJob?.cancel()
-            progressJob = viewModelScope.launch { while (true) { delay(15_000); saveVodProgress() } }
+            progressJob = viewModelScope.launch {
+                var n = 0
+                while (true) {
+                    delay(1_000)
+                    updateNextUp()
+                    if (++n % 15 == 0) saveVodProgress()
+                }
+            }
         }
     }
 
@@ -283,7 +442,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val pos = if (ended && dur > 0) dur else p.currentPosition
         if (pos <= 0) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { store.vodSaveProgress(v.item, v.episode, pos.toULong(), dur.toULong()) }
+            runCatching { store.vodSaveProgress(v.item, v.episode, pos.toULong(), dur.toULong(), v.nextEpisode) }
         }
     }
 
@@ -298,6 +457,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         playVod(v.copy(episode = next, url = next.url), 0)
         _ui.update { it.copy(message = "Nächste Folge: ${next.title}") }
     }
+
+    /** Letzte 20 s einer Folge: „Nächste Folge in … s“ (OK = sofort, Zurück = ausblenden). */
+    private fun updateNextUp() {
+        val s = _ui.value
+        val v = s.vod ?: return
+        val p = _engine.value?.player ?: return
+        val dur = p.duration
+        val secs = if (v.nextEpisode != null && !s.nextUpDismissed && dur > 0) {
+            ((dur - p.currentPosition) / 1000).toInt().takeIf { it in 0..NEXT_UP_SECS }
+        } else null
+        if (secs != s.nextUpSecs) _ui.update { it.copy(nextUpSecs = secs) }
+    }
+
+    fun dismissNextUp() = _ui.update { it.copy(nextUpSecs = null, nextUpDismissed = true) }
 
     fun nextEpisode() {
         val v = _ui.value.vod ?: return
@@ -330,6 +503,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     fun close() {
+        stopTimeshift()
         if (_ui.value.vod != null) saveVodProgress()
         progressJob?.cancel()
         _engine.value?.onEnded = null
@@ -367,6 +541,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Spielt Sender `index` aus Gruppe `groupIndex` (lädt die Gruppe bei Bedarf). */
     private fun playAt(groupIndex: Int, index: Int, preloaded: List<Channel>? = null) {
+        stopTimeshift()
         playJob?.cancel()
         playJob = viewModelScope.launch {
             val cur = _ui.value
@@ -696,6 +871,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun onAppStop() {
         val e = _engine.value ?: return
         stoppedInBackground = true
+        // Im Hintergrund nicht weiter aufnehmen; nach der Rückkehr wieder live.
+        stopTimeshift()
         if (_ui.value.vod != null) {
             vodResumeMs = e.player.currentPosition
             saveVodProgress()

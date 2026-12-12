@@ -185,21 +185,36 @@ fn vod_favorites_and_progress() {
     assert!(store.vod_is_favorite(VodKind::Movie, "101".into()).unwrap());
     assert_eq!(store.vod_favorites(VodKind::Series).unwrap()[0].name, "Dark");
 
-    store.vod_save_progress(movie.clone(), None, 600_000, 10_500_000).unwrap();
+    store.vod_save_progress(movie.clone(), None, 600_000, 10_500_000, None).unwrap();
     let ep = |id: &str, n: u32| Episode {
         id: id.into(), season: 1, number: n, title: format!("F{n}"), plot: None, duration_secs: None, image: None,
         url: format!("http://h.example/series/{{U}}/{{P}}/{id}.mp4"),
     };
-    store.vod_save_progress(serie.clone(), Some(ep("3000", 1)), 120_000, 3_600_000).unwrap();
+    store.vod_save_progress(serie.clone(), Some(ep("3000", 1)), 120_000, 3_600_000, None).unwrap();
     std::thread::sleep(Duration::from_millis(1100));
-    store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 60_000, 3_600_000).unwrap();
+    store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 60_000, 3_600_000, None).unwrap();
     let c = store.vod_continue(10).unwrap();
     assert_eq!(c.len(), 2, "pro Serie eine Folge");
     assert_eq!(c[0].episode.as_ref().unwrap().id, "3001");
     let pos = store.vod_positions(vec!["m:101".into(), "e:3000".into(), "m:1 OR 1=1".into(), "x".into()]).unwrap();
     assert_eq!(pos.len(), 2);
+    // Folge 2 fertig gesehen → Folge 3 steht als Nächstes in „Weiterschauen“ (Position 0).
+    store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_500_000, 3_600_000, Some(ep("3002", 3))).unwrap();
+    let c = store.vod_continue(10).unwrap();
+    let next = c.iter().find(|r| r.item.kind == VodKind::Series).expect("Serie bleibt");
+    assert_eq!((next.episode.as_ref().unwrap().id.as_str(), next.position_ms), ("3002", 0));
+    // Nicht fertig, Folge auf sich selbst oder unsinnige Folge: kein neuer Eintrag.
+    store.vod_save_progress(serie.clone(), Some(ep("3000", 1)), 200_000, 3_600_000, Some(ep("3009", 9))).unwrap();
+    assert!(store.vod_positions(vec!["e:3009".into()]).unwrap().is_empty());
+    let mut bad_next = ep("3010", 10);
+    bad_next.id = "1 OR 1=1".into();
+    assert!(store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_600_000, 3_600_000, Some(bad_next)).is_err());
+    store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_600_000, 3_600_000, Some(ep("3001", 2))).unwrap();
+    // Filme haben keine nächste Folge.
+    store.vod_save_progress(movie.clone(), None, 600_000, 10_500_000, Some(ep("3011", 11))).unwrap();
+    assert!(store.vod_positions(vec!["e:3011".into()]).unwrap().is_empty());
     // Fast fertig = gesehen, nicht mehr in „Weiterschauen“.
-    store.vod_save_progress(movie.clone(), None, 10_400_000, 10_500_000).unwrap();
+    store.vod_save_progress(movie.clone(), None, 10_400_000, 10_500_000, None).unwrap();
     assert_eq!(store.vod_continue(10).unwrap().len(), 1);
     store.vod_forget_progress(VodKind::Series, "201".into()).unwrap();
     assert!(store.vod_continue(10).unwrap().is_empty());
@@ -207,14 +222,14 @@ fn vod_favorites_and_progress() {
     // Unsinnige Werte aus der App werden abgelehnt oder begrenzt.
     let mut bad = movie.clone();
     bad.id = "1/../2".into();
-    assert!(store.vod_save_progress(bad, None, 1, 1).is_err());
+    assert!(store.vod_save_progress(bad, None, 1, 1, None).is_err());
     let mut evil = movie.clone();
     evil.poster = Some("file:///data/data/x".into());
     evil.url = Some("javascript:alert(1)".into());
     store.vod_set_favorite(evil, true).unwrap();
     let f = store.vod_favorites(VodKind::Movie).unwrap();
     assert_eq!((f[0].poster.as_deref(), f[0].url.as_deref()), (None, None));
-    store.vod_save_progress(movie, None, u64::MAX, u64::MAX).unwrap();
+    store.vod_save_progress(movie, None, u64::MAX, u64::MAX, None).unwrap();
     assert_eq!(store.vod_positions(vec!["m:101".into()]).unwrap()[0].position_ms, 48 * 3600 * 1000);
     // Neuimport behält Merkliste und Positionen (andere Datei).
     store.import_vod_with(&url, &limits()).unwrap();

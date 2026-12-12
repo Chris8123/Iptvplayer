@@ -1,8 +1,8 @@
 //! Rust-Kern des IPTV-Players. Wird über UniFFI an die Android-App angebunden.
 
+pub mod antenna;
 pub mod display;
 pub mod epg;
-pub mod game;
 pub mod groups;
 pub mod ha;
 pub mod logos;
@@ -12,6 +12,7 @@ pub mod player;
 pub mod playlists;
 pub mod sanitize;
 pub mod store;
+pub mod timeshift;
 pub mod update;
 pub mod vod;
 pub mod xtream;
