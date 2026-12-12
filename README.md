@@ -34,7 +34,7 @@ Kotlin/Jetpack Compose, Wiedergabe mit Media3/ExoPlayer. Neueste Version: siehe 
 ## Aufbau
 
 ```
-rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, game
+rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, antenna
   tests/                   Integrations- und Angriffstests (lokale Testserver)
   fuzz/                    cargo-fuzz-Ziele
 rust/uniffi-bindgen/       Generator für die Kotlin-Bindings
