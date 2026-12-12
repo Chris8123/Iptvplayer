@@ -20,6 +20,7 @@ import de.iptvplayer.core.PlayerSettings
 import de.iptvplayer.core.Episode
 import de.iptvplayer.core.VodItem
 import de.iptvplayer.core.VodKind
+import de.iptvplayer.core.probeStream
 import de.iptvplayer.core.clampAudioDelay
 import de.iptvplayer.core.effectiveAudioDelay
 import de.iptvplayer.core.GlobalAudioDelay
@@ -132,13 +133,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun startCatchup(ch: Channel, p: Programme) {
         viewModelScope.launch {
             val tz = java.util.TimeZone.getDefault().getOffset(p.start * 1000) / 1000
-            val url = withContext(Dispatchers.IO) { runCatching { store.catchupUrl(ch.url, p.start, p.stop, tz) }.getOrNull() }
-            if (url == null) {
+            val candidates = withContext(Dispatchers.IO) {
+                runCatching { store.catchupUrls(ch.url, p.start, p.stop, tz) }.getOrDefault(emptyList())
+            }
+            if (candidates.isEmpty()) {
                 _ui.update { it.copy(message = "Diese Sendung ist nicht (mehr) im Archiv") }
                 return@launch
             }
-            val item = VodItem(VodKind.MOVIE, "0", "${displayName(ch.name).name} · ${p.title}", ch.logo, null, null, null, p.description, url)
-            startVod(VodPlayback(item, null, url, catchup = true, prefsKey = ch.url), 0)
+            val item = VodItem(VodKind.MOVIE, "0", "${displayName(ch.name).name} · ${p.title}", ch.logo, null, null, null, p.description, candidates.first())
+            startVod(VodPlayback(item, null, candidates.first(), catchup = true, prefsKey = ch.url), 0, candidates)
         }
     }
 
@@ -217,7 +220,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var vodResumeMs: Long = 0
 
     /** Startet einen Film oder eine Folge ab `startMs`. */
-    fun startVod(p: VodPlayback, startMs: Long) {
+    /** `candidates`: Catch-up-Adressen; die erste, die wirklich Video liefert, wird gespielt. */
+    fun startVod(p: VodPlayback, startMs: Long, candidates: List<String> = emptyList()) {
         viewModelScope.launch {
             val (url, settings, global) = withContext(Dispatchers.IO) {
                 Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
@@ -226,7 +230,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             previous = null
             _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p)
             ensureEngine(settings)
-            playVod(p, startMs)
+            if (candidates.isEmpty()) return@launch playVod(p, startMs)
+            // Laufenden Stream vorher beenden: Viele Panels erlauben nur eine Verbindung.
+            _engine.value?.stop()
+            _ui.update { it.copy(engine = EngineState(EngineStatus.CONNECTING), message = "Archiv wird gesucht …") }
+            var firstError: String? = null
+            val found = withContext(Dispatchers.IO) {
+                candidates.firstOrNull { c ->
+                    try { probeStream(c, url.orEmpty()); true } catch (e: CoreException) { if (firstError == null) firstError = e.message; false }
+                }
+            }
+            // Inzwischen geschlossen oder etwas anderes gestartet: nicht im Hintergrund abspielen.
+            if (!_ui.value.active || _ui.value.vod != p) return@launch
+            if (found == null) {
+                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = firstError ?: "Archiv nicht erreichbar"), message = null) }
+            } else {
+                playVod(p.copy(url = found), startMs)
+            }
         }
     }
 
