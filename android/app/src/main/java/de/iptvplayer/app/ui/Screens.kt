@@ -684,6 +684,7 @@ private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Uni
         if (current != null && presets.none { it.url == current }) custom = current.orEmpty()
     }
     val save = { url: String? -> vm.setEpgSource(url) { err -> if (err == null) onDone(true) else error = err } }
+    val (exit, _) = rememberTextFieldExit()
     AlertDialog(
         onDismissRequest = { onDone(false) },
         title = { Text("EPG-Quelle") },
@@ -695,7 +696,7 @@ private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Uni
                 presets.forEach { p -> SourceOption(p.name, p.info, current == p.url) { save(p.url) } }
                 Text("Öffentliche Quellen nennen keine Lizenz: nur privat nutzen.", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
                 OutlinedTextField(custom, { custom = it; error = null }, label = { Text("Eigene XMLTV-URL (.xml / .xml.gz)") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, modifier = Modifier.fillMaxWidth().then(exit),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (custom.isNotBlank()) save(custom) }))
                 error?.let { Text(it, color = AppColors.warning, style = MaterialTheme.typography.bodySmall) }
