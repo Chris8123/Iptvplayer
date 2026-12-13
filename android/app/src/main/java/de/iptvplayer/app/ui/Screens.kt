@@ -988,6 +988,10 @@ internal val HEADER_HEIGHT = 48.dp
 internal fun rememberHeaderFocus(enabled: Boolean): Modifier {
     val requester = remember { FocusRequester() }
     var inHeader by remember { mutableStateOf(false) }
-    BackHandler(enabled = enabled && !inHeader) { runCatching { requester.requestFocus() } }
+    // Nur mit Fernbedienung/Tastatur: Im Touch-Modus (Handy) kann die Kopfzeile keinen
+    // Fokus bekommen, dann schluckte dieser Handler jedes Zurück und die App ließ sich
+    // nicht mehr beenden.
+    val keys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    BackHandler(enabled = enabled && keys && !inHeader) { runCatching { requester.requestFocus() } }
     return Modifier.onFocusChanged { inHeader = it.hasFocus }.focusRequester(requester)
 }
