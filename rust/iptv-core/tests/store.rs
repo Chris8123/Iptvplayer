@@ -1011,3 +1011,23 @@ fn m3u_file_import_via_descriptor() {
     assert!(matches!(big, Err(CoreError::TooLarge { limit_mb: 1 })), "{big:?}");
     assert_eq!(store.summary().unwrap().unwrap().live_channels, 1);
 }
+
+#[test]
+fn watch_time_and_favourite() {
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let day = 20_000;
+    store.add_watch_time(day, "ZDF".into(), 30).unwrap();
+    store.add_watch_time(day, "ZDF".into(), 30).unwrap();
+    store.add_watch_time(day, "ARD".into(), 1_000_000).unwrap(); // auf 120 s begrenzt
+    store.add_watch_time(day, String::new(), 60).unwrap(); // Film zählt zur Sehdauer, nicht als Sender
+    store.add_watch_time(day - 1, "ARD".into(), 120).unwrap();
+    let s = store.watch_stats(day).unwrap();
+    assert_eq!(s.today_secs, 30 + 30 + 120 + 60);
+    assert_eq!(s.favourite.as_deref(), Some("ARD"));
+    // Nach 30 Tagen sind alte Einträge weg.
+    store.add_watch_time(day + 31, "ZDF".into(), 10).unwrap();
+    let s = store.watch_stats(day + 31).unwrap();
+    assert_eq!((s.today_secs, s.favourite.as_deref()), (10, Some("ZDF")));
+    assert_eq!(store.watch_stats(day).unwrap().today_secs, 0);
+}

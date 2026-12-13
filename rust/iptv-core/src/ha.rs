@@ -89,6 +89,8 @@ pub enum HaCommand {
     NextChannel,
     PreviousChannel,
     Volume { percent: u8 },
+    /// Hinweis im Bild (z. B. „Waschmaschine fertig“), optional mit Bild aus dem Heimnetz.
+    Notify { title: Option<String>, message: String, image_url: Option<String>, seconds: u32 },
 }
 
 /// Zustand der App für die Sensoren.
@@ -102,6 +104,15 @@ pub struct HaState {
     /// Film-/Folgentitel bei VOD und Catch-up.
     pub title: Option<String>,
     pub volume: u8,
+    /// Senderlogo (nur http(s); Zugangsdaten und Query werden nicht weitergegeben).
+    pub logo: Option<String>,
+    /// Fortschritt in Sekunden: Film/Folge oder laufende Sendung.
+    pub position_secs: Option<u32>,
+    pub duration_secs: Option<u32>,
+    /// Verbindung zum Anbieter: zuletzt ok / Fehler, `None` = unbekannt.
+    pub provider_ok: Option<bool>,
+    pub watch_minutes_today: u32,
+    pub favourite_channel: Option<String>,
 }
 
 /// Rückmeldungen an die App (in Kotlin implementiert). Wird aus dem MQTT-Thread aufgerufen.
@@ -393,10 +404,14 @@ pub(crate) fn parse_publish(header: u8, body: &[u8]) -> Option<(String, Vec<u8>,
 /// Befehl aus Topic + Nutzdaten (nur bekannte Topics, Werte geprüft).
 pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaCommand> {
     let name = topic.strip_prefix(base)?.strip_prefix("/set/")?;
-    if payload.len() > 256 {
+    let limit = if name == "notify" { MAX_NOTIFY_PAYLOAD } else { 256 };
+    if payload.len() > limit {
         return None;
     }
     let text = std::str::from_utf8(payload).ok()?.trim();
+    if name == "notify" {
+        return parse_notify(text);
+    }
     let press = text.eq_ignore_ascii_case("PRESS");
     match name {
         "channel" => {
@@ -420,12 +435,58 @@ pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaComman
     }
 }
 
+/// Größte Nutzlast eines Hinweises (Text + Bild-URL als JSON).
+const MAX_NOTIFY_PAYLOAD: usize = 2048;
+const MAX_NOTIFY_TEXT: usize = 300;
+const NOTIFY_DEFAULT_SECS: u32 = 10;
+
+/// Hinweis: reiner Text oder JSON `{"title", "message", "image", "seconds"}`.
+fn parse_notify(text: &str) -> Option<HaCommand> {
+    let (title, message, image, seconds) = match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(serde_json::Value::Object(o)) => {
+            let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let secs = o.get("seconds").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+            (s("title"), s("message").unwrap_or_default(), s("image"), secs)
+        }
+        _ => (None, text.to_string(), None, None),
+    };
+    let title = title.map(|t| clean_text(&t, MAX_NAME)).filter(|t| !t.is_empty());
+    let message = clean_text(&message, MAX_NOTIFY_TEXT);
+    // Ungültige Bild-URL: Hinweis trotzdem zeigen, nur ohne Bild.
+    let image_url = image.and_then(|u| crate::ha_image::check_image_url(&u)).map(|u| u.to_string());
+    if message.is_empty() && title.is_none() && image_url.is_none() {
+        return None;
+    }
+    let seconds = seconds.map_or(NOTIFY_DEFAULT_SECS, |v| v.clamp(3.0, 120.0) as u32);
+    Some(HaCommand::Notify { title, message, image_url, seconds })
+}
+
+/// Logo-URL für Home Assistant: nur http(s), ohne Zugangsdaten, Query und Fragment
+/// (Anbieter hängen dort manchmal Tokens an).
+fn public_logo(raw: &str) -> Option<String> {
+    let mut u = url::Url::parse(raw).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+        return None;
+    }
+    u.set_username("").ok()?;
+    u.set_password(None).ok()?;
+    u.set_query(None);
+    u.set_fragment(None);
+    let s = u.to_string();
+    (s.len() <= 500).then_some(s)
+}
+
 fn state_json(s: &HaState) -> String {
     let status = match s.status.as_str() {
         "playing" | "paused" | "buffering" | "error" => s.status.as_str(),
         _ => "idle",
     };
     let t = |v: &Option<String>| v.as_deref().map(|x| clean_text(x, MAX_NAME));
+    let (pos, dur) = match (s.position_secs, s.duration_secs) {
+        (Some(p), Some(d)) if d > 0 => (Some(p.min(d)), Some(d)),
+        _ => (None, None),
+    };
+    let progress = pos.zip(dur).map(|(p, d)| (u64::from(p) * 100 / u64::from(d)) as u32);
     json!({
         "status": status,
         "channel": t(&s.channel),
@@ -433,6 +494,15 @@ fn state_json(s: &HaState) -> String {
         "programme": t(&s.programme),
         "title": t(&s.title),
         "volume": s.volume.min(100),
+        // 0–1 für den Universal Media Player (Attribut am Sender-Sensor).
+        "volume_level": f64::from(s.volume.min(100)) / 100.0,
+        "logo": s.logo.as_deref().and_then(public_logo),
+        "position": pos,
+        "duration": dur,
+        "progress": progress,
+        "provider": s.provider_ok.map(|ok| if ok { "ON" } else { "OFF" }),
+        "watch_minutes_today": s.watch_minutes_today,
+        "favourite_channel": t(&s.favourite_channel),
     })
     .to_string()
 }
@@ -477,6 +547,16 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     }
     add("number", "volume", "Lautstärke", json!({"command_topic": format!("{base}/set/volume"), "state_topic": state,
         "value_template": "{{ value_json.volume }}", "min": 0, "max": 100, "step": 1, "unit_of_measurement": "%", "icon": "mdi:volume-high"}));
+    add("sensor", "progress", "Fortschritt", json!({"state_topic": state, "value_template": "{{ value_json.progress }}",
+        "unit_of_measurement": "%", "icon": "mdi:progress-clock"}));
+    add("image", "logo", "Senderlogo", json!({"url_topic": state, "url_template": "{{ value_json.logo }}"}));
+    add("binary_sensor", "provider", "Anbieter-Verbindung", json!({"state_topic": state, "value_template": "{{ value_json.provider }}",
+        "device_class": "connectivity"}));
+    add("sensor", "watch_today", "Sehdauer heute", json!({"state_topic": state, "value_template": "{{ value_json.watch_minutes_today }}",
+        "unit_of_measurement": "min", "device_class": "duration", "state_class": "total_increasing", "icon": "mdi:timer-outline"}));
+    add("sensor", "favourite", "Lieblingssender (30 Tage)", json!({"state_topic": state, "value_template": "{{ value_json.favourite_channel }}",
+        "icon": "mdi:heart"}));
+    add("notify", "notify", "Hinweis im Bild", json!({"command_topic": format!("{base}/set/notify"), "icon": "mdi:message-alert"}));
     add("event", "reminder", "Erinnerung", json!({"state_topic": format!("{base}/reminder"), "event_types": ["reminder"], "icon": "mdi:bell-ring"}));
     out
 }
@@ -884,7 +964,7 @@ mod tests {
         assert_eq!(cmds[0], HaCommand::ChannelNumber { number: 7 });
         assert_eq!(cmds[1], HaCommand::PlayPause);
         assert!(cmds[2..].iter().all(|c| *c == HaCommand::NextChannel), "{cmds:?}");
-        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 11, "Discovery retained");
+        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 17, "Discovery retained");
         assert!(msgs.iter().any(|m| m.0.ends_with("/availability") && m.1 == b"online" && m.2));
         let state = &msgs.last().unwrap().1;
         assert!(std::str::from_utf8(state).unwrap().contains("\"status\":\"playing\""));
@@ -1079,7 +1159,7 @@ mod tests {
     fn discovery_is_complete_and_escaped() {
         let c = check_config(HaConfig { device_name: "TV \"quote\" <x>".into(), ..cfg() }).unwrap();
         let msgs = discovery_messages(&c);
-        assert_eq!(msgs.len(), 11);
+        assert_eq!(msgs.len(), 17);
         for (topic, json) in &msgs {
             assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
             let v: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -1089,5 +1169,53 @@ mod tests {
         let s = state_json(&HaState { status: "evil".into(), channel: Some("ARD\u{0}".into()), volume: 250, ..Default::default() });
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!((v["status"].as_str(), v["channel"].as_str(), v["volume"].as_u64()), (Some("idle"), Some("ARD"), Some(100)));
+        assert!(v["provider"].is_null() && v["progress"].is_null() && v["logo"].is_null());
+        let s = state_json(&HaState {
+            logo: Some("http://u:p@logo.example/a.png?token=geheim#x".into()),
+            position_secs: Some(5000),
+            duration_secs: Some(3600),
+            provider_ok: Some(false),
+            ..Default::default()
+        });
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["logo"], "http://logo.example/a.png", "ohne Zugangsdaten/Token");
+        assert_eq!((v["position"].as_u64(), v["progress"].as_u64(), v["provider"].as_str()), (Some(3600), Some(100), Some("OFF")));
+        for bad in ["javascript:alert(1)", "file:///x.png", "data:image/png;base64,AA"] {
+            let s = state_json(&HaState { logo: Some(bad.into()), ..Default::default() });
+            assert!(serde_json::from_str::<serde_json::Value>(&s).unwrap()["logo"].is_null(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn notify_payloads() {
+        let b = "iptvplayer/a1b2c3d4e5f6";
+        let t = format!("{b}/set/notify");
+        assert_eq!(
+            parse_command(b, &t, "Waschmaschine fertig".as_bytes()),
+            Some(HaCommand::Notify { title: None, message: "Waschmaschine fertig".into(), image_url: None, seconds: 10 })
+        );
+        let j = br#"{"title":"T\u00fcr","message":"Es klingelt\u0007","image":"http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x","seconds":999}"#;
+        assert_eq!(
+            parse_command(b, &t, j),
+            Some(HaCommand::Notify {
+                title: Some("Tür".into()),
+                message: "Es klingelt".into(),
+                image_url: Some("http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x".into()),
+                seconds: 120,
+            })
+        );
+        // Ungültiges Bild wird verworfen, Text bleibt.
+        assert_eq!(
+            parse_command(b, &t, br#"{"message":"x","image":"file:///etc/passwd","seconds":-5}"#),
+            Some(HaCommand::Notify { title: None, message: "x".into(), image_url: None, seconds: 3 })
+        );
+        assert_eq!(parse_command(b, &t, b""), None);
+        assert_eq!(parse_command(b, &t, br#"{"message":""}"#), None);
+        assert_eq!(parse_command(b, &t, &[b'a'; MAX_NOTIFY_PAYLOAD + 1]), None);
+        let long = "a".repeat(2000);
+        match parse_command(b, &t, long.as_bytes()) {
+            Some(HaCommand::Notify { message, .. }) => assert_eq!(message.chars().count(), MAX_NOTIFY_TEXT),
+            other => panic!("{other:?}"),
+        }
     }
 }
