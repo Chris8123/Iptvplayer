@@ -191,6 +191,8 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     keepScreenOn = true
                     isFocusable = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    // Beim Neuverbinden/Umschalten letztes Bild stehen lassen statt 1–2 s Schwarz.
+                    setKeepContentOnPlayerReset(true)
                 }
             },
             update = { v ->
