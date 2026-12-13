@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "base64 0.22.1",
  "flate2",
