@@ -105,8 +105,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Scrim = Color(0xD0101418)
-private val Accent = Color(0xFF4FC3F7)
+private val Scrim = Color(0xD00E0E10)
+private val Accent = de.iptvplayer.app.ui.AppColors.accent
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -142,6 +142,13 @@ fun PlayerScreen(vm: PlayerViewModel) {
         }
     }
     LaunchedEffect(ui.message) { if (ui.message != null) { delay(3_000); vm.clearMessage() } }
+    // Senderliste, Kacheln und Menüs schließen sich nach einer Weile ohne Tastendruck.
+    var lastInput by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(ui.overlay, lastInput) {
+        val timeout = OVERLAY_TIMEOUT_MS[ui.overlay] ?: return@LaunchedEffect
+        delay(timeout)
+        vm.hideOverlay()
+    }
     // Ohne offenes Menü bekommt die Wiedergabefläche die Tasten.
     LaunchedEffect(ui.overlay) {
         if (ui.overlay in BAR_OVERLAYS) {
@@ -155,6 +162,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { lastInput = System.currentTimeMillis(); false }
             // onKeyEvent muss VOR focusable stehen, sonst kommen die Tasten nicht an.
             // Ist ein Menü/die Senderliste offen, gehen Tasten dorthin (nicht zappen).
             .onKeyEvent { ev ->
@@ -326,6 +334,15 @@ private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
 }
 
 private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
+
+/** Nach so langer Zeit ohne Taste schließen sich Listen und Menüs von selbst. */
+private val OVERLAY_TIMEOUT_MS = mapOf(
+    Overlay.LIST to 15_000L,
+    Overlay.BANNER to 15_000L,
+    Overlay.MENU to 20_000L,
+    Overlay.AUDIO to 20_000L,
+    Overlay.SUBTITLES to 20_000L,
+)
 
 /** Tasten bei Filmen/Folgen: ◀ ▶ spulen (gedrückt halten = schneller), OK = Pause/Leiste. */
 private fun handleVodKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel): Boolean {

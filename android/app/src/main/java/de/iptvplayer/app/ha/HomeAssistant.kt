@@ -20,6 +20,9 @@ import java.security.SecureRandom
 /** TLS-Modus in den Einstellungen. */
 enum class HaTlsMode(val label: String) { OFF("Aus (Port 1883)"), SYSTEM("TLS, gültiges Zertifikat"), PINNED("TLS, Fingerabdruck") }
 
+/** Hinweis aus Home Assistant, der im Bild eingeblendet wird. */
+data class HaNotice(val title: String?, val message: String, val image: android.graphics.Bitmap?, val seconds: Int, val id: Long)
+
 data class HaSettings(
     val enabled: Boolean = false,
     val host: String = "",
@@ -45,6 +48,14 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     private val _commands = MutableSharedFlow<HaCommand>(extraBufferCapacity = 16)
     /** Befehle aus Home Assistant (nur ausgeführt, solange die App im Vordergrund ist). */
     val commands: SharedFlow<HaCommand> = _commands.asSharedFlow()
+
+    private val _notice = MutableStateFlow<HaNotice?>(null)
+    /** Aktuell eingeblendeter Hinweis (ein neuer ersetzt den alten). */
+    val notice: StateFlow<HaNotice?> = _notice.asStateFlow()
+
+    fun showNotice(n: HaNotice) { _notice.value = n }
+
+    fun dismissNotice(id: Long) { if (_notice.value?.id == id) _notice.value = null }
 
     fun settings() = HaSettings(
         enabled = prefs.getBoolean("enabled", false),

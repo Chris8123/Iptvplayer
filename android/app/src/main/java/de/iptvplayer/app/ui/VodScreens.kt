@@ -7,6 +7,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -93,11 +99,13 @@ import de.iptvplayer.core.vodDisplayName
 /** Umschalter Live-TV / Filme / Serien oben in der Übersicht. */
 @Composable
 fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
+    // Symbole statt Text; der Name erscheint beim aktiven bzw. fokussierten Bereich daneben.
     Row(
         Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(AppColors.surface)
-            .padding(3.dp),
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Section.entries.forEach { s ->
             val interaction = remember { MutableInteractionSource() }
@@ -111,17 +119,26 @@ fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
                 },
                 label = "tabBg",
             )
-            Text(
-                s.title,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) AppColors.background else if (focused) AppColors.text else AppColors.textDim,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(17.dp))
+            val fg = if (active) AppColors.onAccent else if (focused) AppColors.text else AppColors.textDim
+            Row(
+                Modifier.clip(RoundedCornerShape(18.dp))
                     .background(bg)
-                    .then(if (focused) Modifier.border(1.5.dp, AppColors.text.copy(alpha = 0.8f), RoundedCornerShape(17.dp)) else Modifier)
+                    .then(if (focused) Modifier.border(1.5.dp, AppColors.text.copy(alpha = 0.8f), RoundedCornerShape(18.dp)) else Modifier)
                     .combinedClickableCompat(interaction) { onSelect(s) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+                    .semantics(mergeDescendants = true) { contentDescription = s.title }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .animateContentSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(SectionIcons.of(s), contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
+                if (active || focused) {
+                    Text(
+                        s.title, style = MaterialTheme.typography.labelLarge, color = fg,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -153,6 +170,10 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
     var searching by rememberSaveable(kind) { mutableStateOf(false) }
     var phoneShowsItems by rememberSaveable(kind) { mutableStateOf(false) }
     LaunchedEffect(kind) { vm.open(kind) }
+    // Raster-Position und zuletzt gewähltes Poster überleben die Detailseite (Raster verlässt dann die Komposition).
+    val gridState = rememberSaveable(kind, st.selected, saver = LazyGridState.Saver) { LazyGridState() }
+    var restoreKey by rememberSaveable(kind) { mutableStateOf<String?>(null) }
+    val openDetail: (VodItem?) -> Unit = { item -> restoreKey = item?.let { "${it.kind}|${it.id}" }; onDetail(item) }
 
     if (detail != null && detail.kind == kind) {
         BackHandler { onDetail(null) }
@@ -229,11 +250,11 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
                         CategoryList(cats, st.selected, Modifier.width(catWidth).fillMaxHeight()) { vm.select(kind, it) }
                         Spacer(Modifier.width(16.dp))
                     }
-                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, onDetail, Modifier.weight(1f).fillMaxHeight())
+                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.weight(1f).fillMaxHeight())
                 }
             } else if (showItems) {
                 if (phoneShowsItems) BackHandler { phoneShowsItems = false }
-                ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, onDetail, Modifier.fillMaxSize())
+                ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.fillMaxSize())
             } else {
                 CategoryList(cats, st.selected, Modifier.fillMaxSize()) { vm.select(kind, it); phoneShowsItems = true }
             }
@@ -316,7 +337,10 @@ private fun CategoryList(cats: List<de.iptvplayer.core.VodCategory>, selected: S
 }
 
 @Composable
-private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, vm: VodViewModel, player: PlayerViewModel, onDetail: (VodItem?) -> Unit, modifier: Modifier) {
+private fun ItemsPane(
+    st: VodListState, posterMin: androidx.compose.ui.unit.Dp, vm: VodViewModel, player: PlayerViewModel, onDetail: (VodItem?) -> Unit,
+    gridState: LazyGridState, restoreKey: String?, onRestored: () -> Unit, modifier: Modifier,
+) {
     when {
         st.loadingItems && st.items.isEmpty() && st.resume.isEmpty() ->
             Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -332,13 +356,15 @@ private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, 
             )
         }
         else -> LazyVerticalGrid(
-            GridCells.Adaptive(posterMin), modifier,
+            GridCells.Adaptive(posterMin), modifier, state = gridState,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Suche über mehrere Kategorien: anzeigen, in welcher der Titel gefunden wurde.
             val searching = st.query.isNotBlank() && (st.selected == VOD_ALL || st.selected == VOD_FAVORITES)
             items(st.items, key = { "${it.kind}|${it.id}" }) { item ->
-                PosterCard(item, onClick = { onDetail(item) }, category = if (searching) item.category else null)
+                val focus = remember { FocusRequester() }
+                if (restoreKey == "${item.kind}|${item.id}") LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; onRestored() }
+                PosterCard(item, onClick = { onDetail(item) }, category = if (searching) item.category else null, modifier = Modifier.focusRequester(focus))
             }
         }
     }
@@ -346,7 +372,7 @@ private fun ItemsPane(st: VodListState, posterMin: androidx.compose.ui.unit.Dp, 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PosterCard(item: VodItem, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, progress: Float? = null, subtitle: String? = null, category: String? = null) {
+private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, progress: Float? = null, subtitle: String? = null, category: String? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val dn = remember(item.name) { vodDisplayName(item.name) }
@@ -354,7 +380,7 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, onLongClick: (() -> U
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "posterScale")
     val elevation by animateDpAsState(if (focused) 14.dp else 0.dp, label = "posterShadow")
     Column(
-        Modifier.zIndex(if (focused) 1f else 0f)
+        modifier.zIndex(if (focused) 1f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .shadow(elevation, shape, ambientColor = AppColors.accent, spotColor = AppColors.accent)
             .clip(shape)
@@ -553,7 +579,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                                     val interaction = remember { MutableInteractionSource() }
                                     val focused by interaction.collectIsFocusedAsState()
                                     Text(
-                                        se.name, color = if (i == season) AppColors.background else AppColors.text,
+                                        se.name, color = if (i == season) AppColors.onAccent else AppColors.text,
                                         modifier = Modifier.clip(RoundedCornerShape(16.dp))
                                             .background(if (i == season) AppColors.accent else AppColors.surface)
                                             .then(if (focused) Modifier.border(2.dp, AppColors.text, RoundedCornerShape(16.dp)) else Modifier)

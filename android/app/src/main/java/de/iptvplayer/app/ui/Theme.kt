@@ -11,15 +11,22 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 
 /** Dunkles, ruhiges Farbschema (TV und Handy), Akzent wie im Player. */
+/**
+ * Dunkle Farben angelehnt an die Apple Human Interface Guidelines: neutrale Grau-Ebenen
+ * (Hintergrund → Fläche → erhöhte Fläche), ein klarer Akzent (Systemblau, kontrastreiche
+ * Variante). Text und Akzent haben auf allen Flächen mindestens 4,5 : 1 Kontrast.
+ */
 object AppColors {
-    val background = Color(0xFF0D1117)
-    val surface = Color(0xFF151B23)
-    val surfaceHigh = Color(0xFF222B36)
-    val logoTile = Color(0xFF2A3340)
-    val accent = Color(0xFF4FC3F7)
-    val text = Color(0xFFE6EDF3)
-    val textDim = Color(0xFF8B949E)
-    val warning = Color(0xFFFFB74D)
+    val background = Color(0xFF0E0E10)
+    val surface = Color(0xFF1C1C1E)
+    val surfaceHigh = Color(0xFF2C2C2E)
+    val logoTile = Color(0xFF3A3A3C)
+    val accent = Color(0xFF409CFF)
+    /** Text/Symbole auf Akzentfläche (dunkel: 6,8 : 1). */
+    val onAccent = Color(0xFF0E0E10)
+    val text = Color(0xFFF2F2F7)
+    val textDim = Color(0xFFAEAEB2)
+    val warning = Color(0xFFFF9F0A)
 }
 
 /**
@@ -45,7 +52,7 @@ private fun Themed(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = AppColors.accent,
-            onPrimary = Color(0xFF00222E),
+            onPrimary = AppColors.onAccent,
             background = AppColors.background,
             onBackground = AppColors.text,
             surface = AppColors.surface,

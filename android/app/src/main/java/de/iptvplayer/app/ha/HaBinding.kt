@@ -1,6 +1,7 @@
 package de.iptvplayer.app.ha
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
@@ -18,6 +19,8 @@ import de.iptvplayer.app.ui.groupKey
 import de.iptvplayer.core.HaCommand
 import de.iptvplayer.core.HaState
 import de.iptvplayer.core.NowNext
+import de.iptvplayer.core.WatchStats
+import de.iptvplayer.core.haFetchImage
 import de.iptvplayer.core.displayName
 import de.iptvplayer.core.locateChannelNumber
 import kotlinx.coroutines.Dispatchers
@@ -42,19 +45,40 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
     val app = application as IptvApp
     val ha = app.homeAssistant
     val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    // Lautstärke hat keinen eigenen Flow: nach Befehlen und alle 30 s neu einlesen.
+    // Lautstärke und Fortschritt haben keinen eigenen Flow: nach Befehlen und alle 30 s neu einlesen.
     val volumeTick = MutableStateFlow(0)
+    // Verbindung zum Anbieter: letzter bekannter Stand (spielt = ok, Fehler = getrennt).
+    val providerOk = MutableStateFlow<Boolean?>(null)
+    val watch = MutableStateFlow<WatchStats?>(null)
 
     lifecycleScope.launch {
         repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var noticeJob: kotlinx.coroutines.Job? = null
             ha.commands.collect {
+                if (it is HaCommand.Notify) {
+                    // Bild laden darf andere Befehle nicht aufhalten; ein neuer Hinweis ersetzt den alten.
+                    noticeJob?.cancel()
+                    noticeJob = launch { showNotice(it, app) }
+                    return@collect
+                }
                 execute(it, app, vm, player, audio)
                 volumeTick.value++
             }
         }
     }
     lifecycleScope.launch {
-        combine(player.ui, player.nowNext, volumeTick) { ui, nn, _ -> stateOf(ui, nn, audio) }
+        player.ui.collect {
+            when (it.engine.status) {
+                EngineStatus.PLAYING -> providerOk.value = true
+                EngineStatus.FAILED -> providerOk.value = false
+                else -> {}
+            }
+        }
+    }
+    lifecycleScope.launch {
+        combine(player.ui, player.nowNext, volumeTick, providerOk, watch) { ui, nn, _, ok, w ->
+            stateOf(ui, nn, audio, player.engine.value?.player, ok, w)
+        }
             .distinctUntilChanged()
             .debounce(500)
             .collect { ha.publish(it) }
@@ -69,16 +93,46 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
                 // Pop-up mit „Jetzt umschalten“ (auch ohne Home Assistant).
                 player.showReminder(r)
             }
+            // Sehdauer: nur wenn wirklich etwas läuft (nicht pausiert, nicht im Fehler).
+            val ui = player.ui.value
+            val day = localEpochDay()
+            val name = when {
+                !ui.active || ui.paused || ui.engine.status != EngineStatus.PLAYING -> null
+                ui.vod != null -> ""
+                else -> ui.channel?.let { displayName(it.name).name }
+            }
+            watch.value = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (name != null) app.playlistStore.addWatchTime(day, name, WATCH_TICK_SECS)
+                    app.playlistStore.watchStats(day)
+                }.getOrNull()
+            }
             volumeTick.value++
-            delay(30_000)
+            delay(WATCH_TICK_SECS.toLong() * 1000)
         }
     }
 }
 
-private fun stateOf(ui: PlayerUi, nowNext: Map<String, NowNext>, audio: AudioManager): HaState {
+private const val WATCH_TICK_SECS = 30u
+
+/** Lokaler Kalendertag (Tage seit 1970) für die Sehdauer pro Tag. */
+private fun localEpochDay(): Long {
+    val now = System.currentTimeMillis()
+    return (now + java.util.TimeZone.getDefault().getOffset(now)) / 86_400_000L
+}
+
+private fun stateOf(
+    ui: PlayerUi, nowNext: Map<String, NowNext>, audio: AudioManager, exo: androidx.media3.common.Player?,
+    providerOk: Boolean?, watch: WatchStats?,
+): HaState {
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max).coerceIn(0, 100).toUByte()
-    if (!ui.active) return HaState("idle", null, null, null, null, volume)
+    val base = HaState(
+        status = "idle", channel = null, channelNumber = null, programme = null, title = null, volume = volume,
+        logo = null, positionSecs = null, durationSecs = null, providerOk = providerOk,
+        watchMinutesToday = ((watch?.todaySecs ?: 0uL) / 60uL).toUInt(), favouriteChannel = watch?.favourite,
+    )
+    if (!ui.active) return base
     val status = when {
         ui.paused -> "paused"
         ui.engine.status == EngineStatus.PLAYING -> "playing"
@@ -87,10 +141,23 @@ private fun stateOf(ui: PlayerUi, nowNext: Map<String, NowNext>, audio: AudioMan
         else -> "buffering"
     }
     val vod = ui.vod
-    if (vod != null) return HaState(status, null, null, null, vod.episode?.title ?: vod.item.name, volume)
+    if (vod != null) {
+        val dur = exo?.duration?.takeIf { it > 0 }
+        val pos = exo?.currentPosition?.coerceAtLeast(0)
+        return base.copy(
+            status = status, title = vod.episode?.title ?: vod.item.name, logo = vod.item.poster,
+            positionSecs = pos?.takeIf { dur != null }?.let { (it / 1000).toUInt() }, durationSecs = dur?.let { (it / 1000).toUInt() },
+        )
+    }
     val ch = ui.channel
-    val programme = ch?.tvgId?.let { nowNext[it.lowercase()]?.current?.title }
-    return HaState(status, ch?.let { displayName(it.name).name }, ui.numberOf(ui.groupIndex, ui.index)?.toUInt(), programme, null, volume)
+    val current = ch?.tvgId?.let { nowNext[it.lowercase()]?.current }
+    val now = System.currentTimeMillis() / 1000
+    val running = current?.takeIf { now in it.start until it.stop }
+    return base.copy(
+        status = status, channel = ch?.let { displayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index)?.toUInt(),
+        programme = current?.title, logo = ch?.logo,
+        positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
+    )
 }
 
 /** Senderliste wie in der Übersicht (Favoriten + sichtbare Gruppen). */
@@ -125,9 +192,27 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
             ui.active -> player.zap(1)
         }
         HaCommand.PreviousChannel -> if (ui.active && ui.vod == null) player.zap(-1)
+        is HaCommand.Notify -> showNotice(cmd, app)
         is HaCommand.Volume -> {
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, (cmd.percent.toInt() * max + 50) / 100, 0)
         }
     }
+}
+
+private suspend fun showNotice(cmd: HaCommand.Notify, app: IptvApp) {
+    val broker = app.homeAssistant.settings().host
+    val image = cmd.imageUrl?.let { url ->
+        withContext(Dispatchers.IO) { runCatching { decodeNoticeImage(haFetchImage(url, broker)) }.getOrNull() }
+    }
+    app.homeAssistant.showNotice(HaNotice(cmd.title, cmd.message, image, cmd.seconds.toInt(), System.nanoTime()))
+}
+
+/** Bild verkleinert dekodieren (höchstens ~1280 px), damit große Kamerabilder keinen Speicher fressen. */
+private fun decodeNoticeImage(bytes: ByteArray): android.graphics.Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 1280 || bounds.outHeight / (sample * 2) >= 1280) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
