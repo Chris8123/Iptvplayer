@@ -27,7 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import de.iptvplayer.app.IptvApp
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 private object LogoMemory {
@@ -37,8 +37,16 @@ private object LogoMemory {
     }
     // URLs ohne gültiges Bild nicht bei jedem Scrollen neu anfragen.
     val failed = LruCache<String, Boolean>(2000)
-    // Begrenzte Parallelität: Logos sollen den Playlist-Download nicht ausbremsen.
-    val io = Dispatchers.IO.limitedParallelism(6)
+    // Wenige Threads mit Hintergrund-Priorität: Nach dem Umschalten tauchen Banner und
+    // Liste mit vielen Logos gleichzeitig auf. Aus dem Gerätespeicher geladen, wurden sie
+    // alle auf einmal dekodiert und nahmen auf schwachen Geräten (Fire TV Stick) dem
+    // Player Rechenzeit: kurze Ruckler. Mit leerem Cache kamen sie verteilt aus dem Netz.
+    val io = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "logo-io").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 }
 
 /**
