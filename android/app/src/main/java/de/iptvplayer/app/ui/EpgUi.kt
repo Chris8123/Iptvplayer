@@ -410,7 +410,7 @@ private fun GuideRow(
                         val replay = archived && p.stop <= now
                         Text((if (replay) "↺ " else "") + "${hhmm(p.start)}–${hhmm(p.stop)}",
                             style = if (isTv) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
-                            color = if (selected) Color(0xFF0D1117) else if (replay) AppColors.accent else GuideColors.time, maxLines = 1)
+                            color = if (selected) AppColors.onAccent else if (replay) AppColors.accent else GuideColors.time, maxLines = 1)
                     }
                 }
             }
@@ -422,12 +422,12 @@ private fun guideRowHeight(isTv: Boolean): Dp = if (isTv) 60.dp else 52.dp
 
 /** Farben des TV-Guides: hoher Kontrast auch auf Fernsehern mit kräftigem Bildmodus. */
 private object GuideColors {
-    val block = Color(0xFF1B2430)
-    val live = Color(0xFF263447)
-    val progress = Color(0x334FC3F7)
-    val selected = Color(0xFF4FC3F7)
-    val rowSelected = Color(0xFF2B3A4E)
-    val time = Color(0xFFC9D1D9)
-    val description = Color(0xFFD0D7DE)
-    val now = Color(0xFFFF5252)
+    val block = Color(0xFF232326)
+    val live = Color(0xFF1E2F47)
+    val progress = AppColors.accent.copy(alpha = 0.25f)
+    val selected = AppColors.accent
+    val rowSelected = Color(0xFF2A3A52)
+    val time = Color(0xFFD1D1D6)
+    val description = Color(0xFFD1D1D6)
+    val now = Color(0xFFFF453A)
 }
