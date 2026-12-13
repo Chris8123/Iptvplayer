@@ -54,6 +54,12 @@ Gerät **„IPTV Player“** (bzw. dein Gerätename) unter Einstellungen → Ger
 | `button.iptvplayer_play_pause`, `…_stop`, `…_next`, `…_previous` | Steuerung |
 | `number.iptvplayer_volume` | Lautstärke 0–100 % |
 | `event.iptvplayer_reminder` | Erinnerung an eine gemerkte Sendung |
+| `sensor.iptvplayer_progress` | Fortschritt in % (Film/Folge oder laufende Sendung); Position/Länge als Attribute am Sender-Sensor (ab 0.12.0) |
+| `image.iptvplayer_logo` | Senderlogo bzw. Filmposter (ab 0.12.0) |
+| `binary_sensor.iptvplayer_provider` | Verbindung zum Anbieter: an = zuletzt lief ein Stream, aus = zuletzt Fehler (ab 0.12.0) |
+| `sensor.iptvplayer_watch_today` | Sehdauer heute in Minuten (ab 0.12.0) |
+| `sensor.iptvplayer_favourite` | meistgesehener Sender der letzten 30 Tage (ab 0.12.0) |
+| `notify.iptvplayer_notify` | Hinweis im Bild einblenden (ab 0.12.0, siehe Abschnitt 5a) |
 
 Mit zwei Geräten (Handy + Fire TV) hängt HA beim zweiten `_2` an die Entitäts-IDs.
 
@@ -82,6 +88,100 @@ actions:
 
 Weitere Ideen: Licht dimmen, wenn `sensor.iptvplayer_status` auf `playing` geht; per Sprachassistent
 `text.set_value` mit `ZDF` auf `text.iptvplayer_select_channel`.
+
+## 5a. Hinweise im Bild (ab 0.12.0)
+
+Ein Hinweis erscheint oben rechts über dem laufenden Bild und verschwindet von selbst. Er nimmt
+keinen Fokus, die Fernbedienung bedient weiter die App. Er erscheint nur, wenn die App im Vordergrund läuft.
+
+Nur Text, z. B. „Waschmaschine fertig“:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.iptvplayer_notify
+data:
+  message: Waschmaschine ist fertig
+```
+
+Mit Titel, Kamerabild und Anzeigedauer (3–120 s, Standard 10 s) geht es per MQTT als JSON:
+
+```yaml
+alias: Türklingel im Fernseher
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.tuerklingel
+    to: "on"
+actions:
+  - action: mqtt.publish
+    data:
+      topic: iptvplayer/DEINE_GERAETE_ID/set/notify
+      payload: >-
+        {{ {"title": "Es klingelt", "message": "Haustür",
+            "image": "http://192.168.1.10:8123" ~ state_attr('camera.haustuer', 'entity_picture'),
+            "seconds": 20} | to_json }}
+```
+
+Die Geräte-ID steht in den Topics des Geräts unter Einstellungen → Geräte → MQTT → „MQTT-Info“.
+
+Regeln für das Bild:
+- nur `http://` oder `https://` ohne Benutzer/Passwort in der Adresse,
+- das Bild muss vom **selben Rechner wie der MQTT-Broker** kommen (beim Mosquitto-Add-on also von Home Assistant selbst,
+  z. B. über `/api/camera_proxy/…`). Andere Adressen lehnt die App ab, auch andere Geräte im Heimnetz,
+- keine Weiterleitungen, max. 2 MB, PNG/JPEG/GIF/WebP bis 4096 × 4096 Pixel,
+- `https` nur mit gültigem Zertifikat. Für selbst signierte Zertifikate die `http`-Adresse im Heimnetz nehmen.
+
+`entity_picture` einer Kamera enthält ein kurzlebiges Zugriffs-Token. Damit ist kein
+Langzeit-Token in der Automation nötig.
+
+## 5b. Als Mediaplayer in Home Assistant (ab 0.12.0)
+
+Per MQTT Discovery kann die App selbst keinen `media_player` anlegen, das unterstützt
+Home Assistant nicht. Mit dem eingebauten **Universal Media Player** werden die Entitäten zu
+einem Mediaplayer zusammengefasst. Das kommt in die `configuration.yaml`, danach HA neu starten:
+
+```yaml
+media_player:
+  - platform: universal
+    name: IPTV Player
+    unique_id: iptvplayer_universal
+    state_template: >-
+      {% set s = states('sensor.iptvplayer_status') %}
+      {{ {'playing': 'playing', 'buffering': 'buffering', 'paused': 'paused'}.get(s, 'idle') }}
+    attributes:
+      volume_level: sensor.iptvplayer_channel|volume_level
+      media_title: sensor.iptvplayer_programme
+      app_name: sensor.iptvplayer_channel
+      media_position: sensor.iptvplayer_channel|position
+      media_duration: sensor.iptvplayer_channel|duration
+    commands:
+      media_play_pause:
+        action: button.press
+        target: { entity_id: button.iptvplayer_play_pause }
+      media_play:
+        action: button.press
+        target: { entity_id: button.iptvplayer_play_pause }
+      media_pause:
+        action: button.press
+        target: { entity_id: button.iptvplayer_play_pause }
+      media_stop:
+        action: button.press
+        target: { entity_id: button.iptvplayer_stop }
+      media_next_track:
+        action: button.press
+        target: { entity_id: button.iptvplayer_next }
+      media_previous_track:
+        action: button.press
+        target: { entity_id: button.iptvplayer_previous }
+      volume_set:
+        action: number.set_value
+        target: { entity_id: number.iptvplayer_volume }
+        data: { value: "{{ (volume_level * 100) | round(0) }}" }
+```
+
+Das Senderlogo
+zeigt eine Bild-Karte mit `image.iptvplayer_logo` neben der Mediaplayer-Karte, den Fortschritt
+`sensor.iptvplayer_progress` (z. B. als Balken-Karte).
 
 ## 6. Optional: Rechte einschränken (ACL)
 

@@ -5,6 +5,7 @@ pub mod display;
 pub mod epg;
 pub mod groups;
 pub mod ha;
+pub mod ha_image;
 pub mod logos;
 pub mod m3u;
 pub mod net;

@@ -53,6 +53,9 @@ private val RECONNECT_DELAYS_MS = longArrayOf(500, 1_000, 2_000, 3_000, 5_000, 5
 
 /** Hängt die Wiedergabe so lange im Puffern, wird neu verbunden. */
 private const val STALL_TIMEOUT_MS = 20_000L
+/** Lip-Sync-Versatz wird mit höchstens 8 % der Spielzeit eingeblendet (Bild läuft kurz 8 % schneller/langsamer). */
+private const val LIPSYNC_RAMP_PERCENT = 8L
+
 /** So lange muss ein Stream laufen, bis der Fehlerzähler zurückgesetzt wird. */
 private const val STABLE_AFTER_MS = 15_000L
 
@@ -145,10 +148,30 @@ class PlayerEngine(
                     ?: error("Kein AudioSink")
                 // Lip-Sync: Die Audio-Uhr steuert das Bild. Wird die gemeldete Position um
                 // den Versatz verschoben, läuft das Bild entsprechend früher/später.
+                // Der Versatz wird nach dem Start (und nach Spulen/Umschalten) langsam
+                // eingeblendet statt auf einmal: Ein Sprung der Uhr ließ das Bild kurz stehen
+                // (negativer Versatz, die Uhr darf nicht rückwärts laufen) oder springen.
                 return object : ForwardingAudioSink(sink) {
+                    private var appliedUs = 0L
+                    private var lastPosUs = AudioSink.CURRENT_POSITION_NOT_SET
+
                     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
                         val pos = super.getCurrentPositionUs(sourceEnded)
-                        return if (pos == AudioSink.CURRENT_POSITION_NOT_SET) pos else pos + audioDelayUs
+                        if (pos == AudioSink.CURRENT_POSITION_NOT_SET) return pos
+                        val target = audioDelayUs
+                        val last = lastPosUs
+                        if (last != AudioSink.CURRENT_POSITION_NOT_SET && pos > last && appliedUs != target) {
+                            val step = (pos - last) * LIPSYNC_RAMP_PERCENT / 100
+                            appliedUs = if (target > appliedUs) minOf(target, appliedUs + step) else maxOf(target, appliedUs - step)
+                        }
+                        lastPosUs = pos
+                        return pos + appliedUs
+                    }
+
+                    override fun flush() {
+                        super.flush()
+                        appliedUs = 0
+                        lastPosUs = AudioSink.CURRENT_POSITION_NOT_SET
                     }
                 }
             }

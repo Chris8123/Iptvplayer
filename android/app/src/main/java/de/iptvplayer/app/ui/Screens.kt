@@ -156,7 +156,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
       // Dezenter Verlauf statt flacher Fläche (oben etwas heller, leicht bläulich).
-      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF16202C), AppColors.background, AppColors.background))))
+      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1A1A1E), AppColors.background, AppColors.background))))
       Box(
           Modifier.fillMaxSize().safeDrawingPadding()
               // Menü-Taste der Fernbedienung (☰): Einstellungen öffnen/schließen.

@@ -53,7 +53,22 @@ CREATE TABLE IF NOT EXISTS reminder (
     channel TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (url, start));
 -- Zuletzt gesehene Sender (maskierte URL), `at` = fortlaufende Nummer (neuester zuerst).
 CREATE TABLE IF NOT EXISTS recent (url TEXT PRIMARY KEY, at INTEGER NOT NULL);
+-- Sehdauer (Home Assistant): lokaler Kalendertag (Tage seit 1970), Sendername ('' = Film/Serie).
+CREATE TABLE IF NOT EXISTS watch_time (day INTEGER NOT NULL, channel TEXT NOT NULL, secs INTEGER NOT NULL,
+    PRIMARY KEY (day, channel));
 ";
+
+/// Sehdauer wird so viele Tage aufbewahrt (Lieblingssender = meistgesehen in diesem Zeitraum).
+pub const WATCH_DAYS: i64 = 30;
+/// Größter Zuwachs pro Aufruf (die App meldet alle 30 s).
+const MAX_WATCH_STEP: u32 = 120;
+
+/// Sehdauer heute und meistgesehener Sender der letzten [`WATCH_DAYS`] Tage.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct WatchStats {
+    pub today_secs: u64,
+    pub favourite: Option<String>,
+}
 
 /// So viele zuletzt gesehene Sender werden gemerkt.
 pub const MAX_RECENT: u32 = 10;
@@ -880,6 +895,40 @@ impl PlaylistStore {
         let db = self.lock();
         db.execute("DELETE FROM reminder WHERE start <= ?1", [limit]).map_err(db_err)?;
         Ok(due.into_iter().filter(|r| r.start >= now_unix - REMINDER_GRACE_SECS).collect())
+    }
+
+    /// Zählt Sehdauer für einen Tag (`day` = lokaler Kalendertag in Tagen seit 1970)
+    /// und einen Sender (`""` = Film/Serie). Alte Tage werden gelöscht.
+    pub fn add_watch_time(&self, day: i64, channel: String, secs: u32) -> Result<(), CoreError> {
+        let channel = crate::sanitize::clean_text(&channel, 100);
+        let db = self.lock();
+        db.execute(
+            "INSERT INTO watch_time (day, channel, secs) VALUES (?1, ?2, ?3)
+             ON CONFLICT(day, channel) DO UPDATE SET secs = MIN(secs + excluded.secs, 86400)",
+            rusqlite::params![day, channel, secs.min(MAX_WATCH_STEP)],
+        )
+        .map_err(db_err)?;
+        // Auch Einträge aus der „Zukunft“ (Uhr war verstellt) entfernen.
+        db.execute("DELETE FROM watch_time WHERE day <= ?1 - ?2 OR day > ?1 + 1", rusqlite::params![day, WATCH_DAYS])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn watch_stats(&self, day: i64) -> Result<WatchStats, CoreError> {
+        let db = self.lock();
+        let today: i64 = db
+            .query_row("SELECT COALESCE(SUM(secs), 0) FROM watch_time WHERE day = ?1", [day], |r| r.get(0))
+            .map_err(db_err)?;
+        let favourite = db
+            .query_row(
+                "SELECT channel FROM watch_time WHERE channel <> '' AND day > ?1 - ?2
+                 GROUP BY channel ORDER BY SUM(secs) DESC, channel LIMIT 1",
+                rusqlite::params![day, WATCH_DAYS],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
     }
 
     /// Löscht alle gespeicherten Sender (z. B. beim Wechsel der Playlist).
