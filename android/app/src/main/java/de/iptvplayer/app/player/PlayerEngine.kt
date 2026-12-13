@@ -56,6 +56,18 @@ private const val STALL_TIMEOUT_MS = 20_000L
 /** Lip-Sync-Versatz wird mit höchstens 8 % der Spielzeit eingeblendet (Bild läuft kurz 8 % schneller/langsamer). */
 private const val LIPSYNC_RAMP_PERCENT = 8L
 
+/**
+ * Live-TS: Manche Panels schicken pro Verbindung erst einen schnellen Anfangsschub und
+ * danach etwas langsamer als Echtzeit. Der Puffer läuft dann langsam leer, eine neue
+ * Verbindung füllt ihn sofort wieder. Deshalb: Fällt der Puffer nach einem Höchststand
+ * von [DRAIN_PEAK_MS] unter [DRAIN_LOW_MS], wird neu verbunden, bevor das Bild steht
+ * (höchstens alle [DRAIN_MIN_INTERVAL_MS], um das Panel nicht zu belasten).
+ */
+private const val DRAIN_CHECK_MS = 1_000L
+private const val DRAIN_PEAK_MS = 8_000L
+private const val DRAIN_LOW_MS = 2_000L
+private const val DRAIN_MIN_INTERVAL_MS = 30_000L
+
 /** So lange muss ein Stream laufen, bis der Fehlerzähler zurückgesetzt wird. */
 private const val STABLE_AFTER_MS = 15_000L
 
@@ -219,6 +231,25 @@ class PlayerEngine(
         }
     }
 
+    private var bufferPeakMs = 0L
+    private var lastDrainReconnectMs = 0L
+    private val drainWatch = object : Runnable {
+        override fun run() {
+            val src = source
+            if (released || src == null) return
+            handler.postDelayed(this, DRAIN_CHECK_MS)
+            if (isVod || src.isHls || forceHls || player.playbackState != Player.STATE_READY || !player.playWhenReady) return
+            val buffered = player.totalBufferedDuration
+            bufferPeakMs = maxOf(bufferPeakMs, buffered)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (bufferPeakMs >= DRAIN_PEAK_MS && buffered < DRAIN_LOW_MS && now - lastDrainReconnectMs >= DRAIN_MIN_INTERVAL_MS) {
+                lastDrainReconnectMs = now
+                reconnects++
+                startSource(keepAttempt = false)
+            }
+        }
+    }
+
     private val stableRunnable = Runnable { attempt = 0 }
     private val stallRunnable = Runnable { if (!released && source != null) scheduleReconnect("Stream hängt") }
     private val reconnectRunnable = Runnable { startSource(keepAttempt = true) }
@@ -315,6 +346,9 @@ class PlayerEngine(
         if (released) return
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(stallRunnable)
+        handler.removeCallbacks(drainWatch)
+        bufferPeakMs = 0
+        handler.postDelayed(drainWatch, DRAIN_CHECK_MS)
         dataSourceFactory.setUserAgent(src.userAgent ?: USER_AGENT)
         dataSourceFactory.setDefaultRequestProperties(src.referrer?.let { mapOf("Referer" to it) } ?: emptyMap())
         val item = MediaItem.Builder()
