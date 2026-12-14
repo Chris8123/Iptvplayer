@@ -1,6 +1,5 @@
 package de.iptvplayer.app.ui
 
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
@@ -155,8 +154,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
         return
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-      // Dezenter Verlauf statt flacher Fläche (oben etwas heller, leicht bläulich).
-      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1A1A1E), AppColors.background, AppColors.background))))
+      Box(Modifier.fillMaxSize().themeBackdrop())
       Box(
           Modifier.fillMaxSize().safeDrawingPadding()
               // Menü-Taste der Fernbedienung (☰): Einstellungen öffnen/schließen.
@@ -270,11 +268,11 @@ private fun ChannelsScreen(
             }
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
-                    GroupList(lineup, selectedGroup, Modifier.width(300.dp).fillMaxHeight()) {
+                    GroupList(lineup, selectedGroup, Modifier.width(300.dp).fillMaxHeight().glassPanel()) {
                         vm.selectedGroupKey.value = it.key()
                     }
                     Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.weight(1f).fillMaxHeight().glassPanel()) {
                         if (selectedGroup?.recent == true) ClearRecentRow(vm::clearRecent)
                         ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
                     }
@@ -769,12 +767,21 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             FavoritesEditor(vm, onDone = { page = "live" })
             return
         }
+        "grouporder" -> {
+            BackHandler { page = "live" }
+            GroupOrderPage(state, vm, onDone = { page = "live" })
+            return
+        }
         "ha" -> {
             HaSettingsPage(onDone = { page = "" })
             return
         }
         "licenses" -> {
             LicensesPage(onDone = { page = "app" })
+            return
+        }
+        "design" -> {
+            DesignPage(onDone = { page = "app" })
             return
         }
         "game" -> {
@@ -809,7 +816,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
             )
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().glassPanel().verticalScroll(rememberScrollState())) {
             when (page) {
                 "" -> {
                     // Ein Eintrag je Bereich; die Zeile darunter zeigt den aktuellen Stand.
@@ -842,6 +849,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 }
                 "live" -> {
                     SettingsEntry("Gruppen ein-/ausblenden", "${state.groups.size - state.hidden.size} von ${state.groups.size} sichtbar", Modifier.focusRequester(first)) { page = "groups" }
+                    SettingsEntry("Reihenfolge der Gruppen", "Gruppen verschieben, die Sendernummern folgen der Reihenfolge") { page = "grouporder" }
                     SettingsEntry(
                         "Favoriten verwalten",
                         if (state.favoritesCount > 0) "${state.favoritesCount} Favoriten sortieren oder entfernen" else "Noch keine – langes OK auf einem Sender",
@@ -865,6 +873,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 ) { vodVm.refresh() }
                 "app" -> {
                     SettingsEntry("App-Update", updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
+                    SettingsEntry("Design", "${AppColors.variant.label} · ${ThemeVariant.entries.size} Varianten, Glas-Optik") { page = "design" }
                     SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
                     // Geheimmenü: 7× OK (bzw. Tippen) auf „Über“ startet das Easter Egg.
                     var aboutTaps by remember { mutableIntStateOf(0) }

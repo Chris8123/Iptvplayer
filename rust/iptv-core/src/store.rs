@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS watch_time (day INTEGER NOT NULL, channel TEXT NOT NU
 
 /// Sehdauer wird so viele Tage aufbewahrt (Lieblingssender = meistgesehen in diesem Zeitraum).
 pub const WATCH_DAYS: i64 = 30;
+pub const MAX_GROUP_ORDER: usize = 20_000;
 /// Größter Zuwachs pro Aufruf (die App meldet alle 30 s).
 const MAX_WATCH_STEP: u32 = 120;
 
@@ -359,7 +360,34 @@ impl PlaylistStore {
         let rows = st
             .query_map([], |r| Ok(Group { name: r.get(0)?, channel_count: r.get(1)? }))
             .map_err(db_err)?;
-        rows.collect::<Result<_, _>>().map_err(db_err)
+        let groups: Vec<Group> = rows.collect::<Result<_, _>>().map_err(db_err)?;
+        drop(st);
+        drop(db);
+        Ok(apply_group_order(groups, &self.group_order()?))
+    }
+
+    pub fn group_order(&self) -> Result<Vec<String>, CoreError> {
+        let stored: Option<String> = self
+            .lock()
+            .query_row("SELECT value FROM setting WHERE key = 'group_order'", [], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?;
+        Ok(stored.and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok()).unwrap_or_default())
+    }
+
+    pub fn set_group_order(&self, order: Vec<String>) -> Result<(), CoreError> {
+        let mut seen = std::collections::HashSet::new();
+        let clean: Vec<String> = order
+            .into_iter()
+            .take(MAX_GROUP_ORDER)
+            .map(|n| crate::sanitize::clean_text(&n, crate::m3u::MAX_GROUP_LEN))
+            .filter(|n| seen.insert(n.clone()))
+            .collect();
+        if clean.is_empty() {
+            return self.lock().execute("DELETE FROM setting WHERE key = 'group_order'", []).map(|_| ()).map_err(db_err);
+        }
+        let json = serde_json::to_string(&clean).map_err(|_| CoreError::InvalidUrl)?;
+        self.set_setting("group_order", &json)
     }
 
     /// Sender einer Gruppe (`None` = ohne Gruppe), seitenweise.
@@ -937,6 +965,20 @@ impl PlaylistStore {
             .execute_batch("DELETE FROM channel; DELETE FROM grp; DELETE FROM meta; VACUUM;")
             .map_err(db_err)
     }
+}
+
+pub fn apply_group_order(groups: Vec<Group>, order: &[String]) -> Vec<Group> {
+    if order.is_empty() {
+        return groups;
+    }
+    let position: HashMap<&str, usize> = order.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+    let mut keyed: Vec<(usize, usize, Group)> = groups
+        .into_iter()
+        .enumerate()
+        .map(|(i, g)| (position.get(g.name.as_deref().unwrap_or("")).copied().unwrap_or(usize::MAX), i, g))
+        .collect();
+    keyed.sort_by_key(|k| (k.0, k.1));
+    keyed.into_iter().map(|k| k.2).collect()
 }
 
 /// Fehlertext für die EPG-Meldung: ohne URL (auch nicht maskiert), ohne Präfix.

@@ -5,6 +5,8 @@ import android.app.Application
 import de.iptvplayer.app.data.SecureStore
 import de.iptvplayer.app.ha.HomeAssistant
 import de.iptvplayer.app.update.AppUpdater
+import de.iptvplayer.app.ui.AppColors
+import de.iptvplayer.app.ui.ThemeVariant
 import de.iptvplayer.core.GroupVisibility
 import de.iptvplayer.core.LogoCache
 import de.iptvplayer.core.PlaylistKind
@@ -113,8 +115,14 @@ class IptvApp : Application() {
     /** App-Update über GitHub Releases. */
     val updater by lazy { AppUpdater(this) }
 
+    fun setTheme(variant: ThemeVariant) {
+        AppColors.variant = variant
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("theme", variant.id).apply()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        AppColors.variant = ThemeVariant.fromId(getSharedPreferences("ui", MODE_PRIVATE).getString("theme", null))
         // Keystore + Verbindungsaufbau nicht im Main-Thread.
         Thread({ homeAssistant.restart() }, "ha-start").start()
     }
