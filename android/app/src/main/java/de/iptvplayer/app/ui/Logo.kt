@@ -85,7 +85,7 @@ private fun decodeScaled(data: ByteArray, targetPx: Int): ImageBitmap? {
 @Composable
 fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modifier) {
     val bitmap = rememberCachedImage(url, width)
-    val m = modifier.width(width).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))
+    val m = modifier.width(width).aspectRatio(2f / 3f).clip(themeShape(8))
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Crop)
     } else {
@@ -98,6 +98,6 @@ fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modi
 @Composable
 fun ThumbImage(url: String, width: Dp, modifier: Modifier = Modifier) {
     val bitmap = rememberCachedImage(url, width)
-    val m = modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(AppColors.surfaceHigh)
+    val m = modifier.width(width).aspectRatio(16f / 9f).clip(themeShape(6)).background(AppColors.surfaceHigh)
     if (bitmap != null) Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Crop) else Box(m)
 }
