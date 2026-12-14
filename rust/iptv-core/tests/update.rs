@@ -1,5 +1,3 @@
-//! Angriffsszenarien gegen die Update-Funktion (lokaler Testserver statt GitHub).
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -74,7 +72,6 @@ fn release_json(port: u16, tag: &str, apk_url: Option<String>, sha: bool, extra:
     format!(r#"{{"tag_name":"{tag}","body":"Neu:\r\n- Update-Funktion\u202e","assets":[{}]{extra}}}"#, assets.join(","))
 }
 
-/// Standard-Server: Release `tag`, APK über eine Weiterleitung (wie bei GitHub).
 fn github_like(tag: &'static str, apk: &'static [u8], sha_of: &'static [u8]) -> u16 {
     server(Arc::new(move |p, port| match p {
         "/api" => ok(release_json(port, tag, None, true, "").as_bytes()),
@@ -133,7 +130,6 @@ fn prerelease_and_draft_are_ignored() {
 
 #[test]
 fn manipulated_apk_is_rejected_and_deleted() {
-    // Prüfsumme gehört zur echten APK, ausgeliefert wird eine andere Datei.
     let port = github_like("v0.8.0", b"PK\x03\x04 fake apk content for testZ", APK);
     let info = check_with(&src(port), "0.7.1").unwrap().unwrap();
     let dest = tmp("evil");
@@ -156,7 +152,7 @@ fn missing_checksum_blocks_update() {
 fn apk_from_foreign_repo_or_release_is_ignored() {
     for url in [
         "https://evil.example/iptv-player.apk".to_string(),
-        "http://127.0.0.1:{port}/dl/v0.0.1/iptv-player.apk".to_string(), // anderes Release
+        "http://127.0.0.1:{port}/dl/v0.0.1/iptv-player.apk".to_string(),
     ] {
         let port = server(Arc::new(move |p, port| match p {
             "/api" => ok(release_json(port, "v0.8.0", Some(url.replace("{port}", &port.to_string())), true, "").as_bytes()),
@@ -172,7 +168,7 @@ fn redirect_to_foreign_host_is_blocked() {
     let port = server(Arc::new(|p, port| match p {
         "/api" => ok(release_json(port, "v0.8.0", None, true, "").as_bytes()),
         p if p.ends_with(".sha256") => ok(format!("{}  iptv-player.apk\n", hex(APK)).as_bytes()),
-        // localhost ≠ 127.0.0.1 → nicht in der Host-Liste
+
         p if p.ends_with(".apk") => redirect(&format!("http://localhost:{port}/cdn/blob")),
         _ => ok(APK),
     }));
@@ -207,7 +203,6 @@ fn tampered_info_from_app_is_rechecked() {
 
 #[test]
 fn oversized_download_is_cut_off() {
-    // Server liefert mehr Daten als im Release angekündigt (ohne Content-Length).
     let port = server(Arc::new(|p, port| match p {
         "/api" => ok(release_json(port, "v0.8.0", None, true, "").as_bytes()),
         p if p.ends_with(".sha256") => ok(format!("{}  iptv-player.apk\n", hex(APK)).as_bytes()),
@@ -254,7 +249,6 @@ fn cancel_removes_partial_file() {
     assert!(!dest.exists() && !dest.with_extension("part").exists());
 }
 
-/// Echte Abfrage bei GitHub (Netz nötig): `cargo test --test update -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn live_github() {

@@ -111,11 +111,6 @@ fun Modifier.glassPanel(radius: Dp = 20.dp, padding: Dp = 8.dp): Modifier {
 
 fun Modifier.glassBorder(shape: Shape): Modifier = if (AppColors.variant.glass) border(1.dp, AppColors.border, shape) else this
 
-/**
- * Handys zeigen alles verkleinert (Schrift, Zeilen, Logos, Knöpfe), damit im Querformat
- * genug Zeilen passen; Fire TV/Tablets bleiben unverändert. Wirkt über die Dichte, also
- * auf alle Größenangaben gleichmäßig.
- */
 const val PHONE_SCALE = 0.72f
 
 @Composable

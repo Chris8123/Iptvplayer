@@ -39,36 +39,25 @@ import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Puffer-Profile: Start-Puffer gegen Umschaltzeit. */
 private data class BufferProfile(val minMs: Int, val maxMs: Int, val startMs: Int, val rebufferMs: Int)
 
 private val BUFFER_PROFILES = listOf(
-    BufferProfile(10_000, 30_000, 1_000, 2_500),   // Schnell umschalten
-    BufferProfile(15_000, 50_000, 2_500, 5_000),   // Ausgewogen
-    BufferProfile(30_000, 90_000, 5_000, 10_000),  // Maximale Stabilität
+    BufferProfile(10_000, 30_000, 1_000, 2_500),
+    BufferProfile(15_000, 50_000, 2_500, 5_000),
+    BufferProfile(30_000, 90_000, 5_000, 10_000),
 )
 
-/** Wartezeiten zwischen Wiederverbindungsversuchen (danach Fehlermeldung). */
 private val RECONNECT_DELAYS_MS = longArrayOf(500, 1_000, 2_000, 3_000, 5_000, 5_000, 8_000, 10_000, 10_000, 15_000, 15_000, 20_000)
 
-/** Hängt die Wiedergabe so lange im Puffern, wird neu verbunden. */
 private const val STALL_TIMEOUT_MS = 20_000L
-/** Lip-Sync-Versatz wird mit höchstens 8 % der Spielzeit eingeblendet (Bild läuft kurz 8 % schneller/langsamer). */
+
 private const val LIPSYNC_RAMP_PERCENT = 8L
 
-/**
- * Live-TS: Manche Panels schicken pro Verbindung erst einen schnellen Anfangsschub und
- * danach etwas langsamer als Echtzeit. Der Puffer läuft dann langsam leer, eine neue
- * Verbindung füllt ihn sofort wieder. Deshalb: Fällt der Puffer nach einem Höchststand
- * von [DRAIN_PEAK_MS] unter [DRAIN_LOW_MS], wird neu verbunden, bevor das Bild steht
- * (höchstens alle [DRAIN_MIN_INTERVAL_MS], um das Panel nicht zu belasten).
- */
 private const val DRAIN_CHECK_MS = 1_000L
 private const val DRAIN_PEAK_MS = 8_000L
 private const val DRAIN_LOW_MS = 2_000L
 private const val DRAIN_MIN_INTERVAL_MS = 30_000L
 
-/** So lange muss ein Stream laufen, bis der Fehlerzähler zurückgesetzt wird. */
 private const val STABLE_AFTER_MS = 15_000L
 
 enum class EngineStatus { IDLE, CONNECTING, PLAYING, RECONNECTING, FAILED }
@@ -79,23 +68,17 @@ data class EngineState(
     val error: String? = null,
 )
 
-/**
- * ExoPlayer mit Live-TV-Einstellungen: Puffer-Profile, Hardware/Software-Decoder,
- * Audio-Versatz (Lip-Sync) und automatischem Wiederverbinden.
- */
 @OptIn(UnstableApi::class)
 class PlayerEngine(
     private val context: Context,
     val settings: PlayerSettings,
     onStateChange: (EngineState) -> Unit,
 ) {
-    /** Letzter gemeldeter Zustand (für die Netz-Rückkehr). */
     private var status = EngineStatus.IDLE
     private val onState: (EngineState) -> Unit = { st -> status = st.status; onStateChange(st) }
-    /** Audio-Versatz in µs. Positiv = Ton später. Wird live übernommen. */
+
     @Volatile var audioDelayUs: Long = 0
 
-    /** Aktuelle Tonausgabe, z. B. „Dolby Digital Plus → HDMI“ oder „PCM 5.1“ (`null` = noch keine). */
     @Volatile var audioOutput: String? = null
         private set
 
@@ -109,21 +92,20 @@ class PlayerEngine(
     private var forceHls = false
     private var attempt = 0
     private var released = false
-    /** Film/Folge: hat ein Ende, wird bei Neuverbindung an der letzten Stelle fortgesetzt. */
+
     private var isVod = false
     private var resumeAtMs: Long = C.TIME_UNSET
-    /** Wird aufgerufen, wenn ein Film/eine Folge zu Ende ist. */
+
     var onEnded: (() -> Unit)? = null
 
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        // Kommen 15 s lang keine Daten, gilt die Verbindung als tot → neu verbinden.
+
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
-        // Jede Anfrage (auch HLS-Segmente/-Schlüssel) und jede Weiterleitung prüft der
-        // Rust-Kern: nur http/https, nicht aufs Gerät selbst, kein HTTPS→HTTP.
+
         .addNetworkInterceptor { chain ->
             val req = chain.request()
             if (!streamUrlAllowed(req.url.toString())) throw IOException(BLOCKED_TARGET)
@@ -139,13 +121,8 @@ class PlayerEngine(
 
     private val dataSourceFactory = OkHttpDataSource.Factory(http)
 
-    /** Lokaler Timeshift-Puffer: Nur Dateien in diesem Ordner dürfen gelesen werden. */
     val timeshiftDir: java.io.File = java.io.File(context.cacheDir, "timeshift")
 
-    /**
-     * Netz über OkHttp (mit Rust-Prüfung jeder Adresse); `file://` nur für den
-     * Timeshift-Ordner. So kann eine fremde HLS-Liste keine anderen App-Dateien öffnen.
-     */
     private val mixedFactory = DataSource.Factory { LocalOrNetworkDataSource(dataSourceFactory.createDataSource(), timeshiftDir) }
 
     private fun buildPlayer(): ExoPlayer {
@@ -158,11 +135,7 @@ class PlayerEngine(
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
                 val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
                     ?: error("Kein AudioSink")
-                // Lip-Sync: Die Audio-Uhr steuert das Bild. Wird die gemeldete Position um
-                // den Versatz verschoben, läuft das Bild entsprechend früher/später.
-                // Der Versatz wird nach dem Start (und nach Spulen/Umschalten) langsam
-                // eingeblendet statt auf einmal: Ein Sprung der Uhr ließ das Bild kurz stehen
-                // (negativer Versatz, die Uhr darf nicht rückwärts laufen) oder springen.
+
                 return object : ForwardingAudioSink(sink) {
                     private var appliedUs = 0L
                     private var lastPosUs = AudioSink.CURRENT_POSITION_NOT_SET
@@ -198,12 +171,12 @@ class PlayerEngine(
             .build()
 
         val extractors = DefaultExtractorsFactory()
-            // Schnelleres Bild nach dem Umschalten bei Sendern ohne regelmäßige IDR-Frames.
+
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
         val dataSource = mixedFactory
         val mediaSources = DefaultMediaSourceFactory(context, extractors)
             .setDataSourceFactory(dataSource)
-            // Kurze Aussetzer innerhalb von ExoPlayer selbst überbrücken.
+
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
 
         return ExoPlayer.Builder(context, renderers)
@@ -221,8 +194,7 @@ class PlayerEngine(
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             this@PlayerEngine.droppedFrames += droppedFrames
         }
-        // Wie der Ton ausgegeben wird: Dolby/DTS unverändert an Soundbar/AVR (Passthrough,
-        // wenn HDMI-Gerät und System es melden) oder dekodiert als PCM (Mehrkanal bzw. Stereo).
+
         override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
             audioOutput = audioOutputLabel(config.encoding, Integer.bitCount(config.channelConfig))
         }
@@ -267,14 +239,13 @@ class PlayerEngine(
                     handler.removeCallbacks(stableRunnable)
                     if (player.playWhenReady) handler.postDelayed(stallRunnable, STALL_TIMEOUT_MS)
                 }
-                // Live-Streams enden nicht: Ende = Server hat die Verbindung geschlossen.
+
                 Player.STATE_ENDED -> if (isVod) onEnded?.invoke() else scheduleReconnect("Stream beendet")
                 else -> Unit
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // Ohne Dateiendung kann ein HLS-Stream als TS fehlschlagen: einmal als HLS versuchen.
             if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !forceHls && source?.isHls == false) {
                 forceHls = true
                 startSource(keepAttempt = true)
@@ -289,13 +260,8 @@ class PlayerEngine(
         }
     }
 
-    // Erst hier bauen: Listener und Fabriken oben müssen schon initialisiert sein.
     val player: ExoPlayer = buildPlayer()
 
-    /**
-     * WLAN/Netz zurück (z. B. Fire TV nach Router-Neustart): nicht auf die nächste
-     * Wartezeit (bis 20 s) oder gar „fehlgeschlagen“ warten, sondern sofort neu verbinden.
-     */
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -314,11 +280,6 @@ class PlayerEngine(
         runCatching { connectivity?.registerDefaultNetworkCallback(netCallback) }
     }
 
-    /** Spielt eine (vom Rust-Kern geprüfte) Quelle ab. */
-    /**
-     * Timeshift: lokale HLS-Liste aus dem Rust-Mitschnitt. Startet am Anfang des
-     * Puffers (= Moment der Pause); spulen geht im ganzen Puffer.
-     */
     fun playTimeshift(playlistPath: String) {
         play(StreamSource(android.net.Uri.fromFile(java.io.File(playlistPath)).toString(), true, null, null), windowStart = true)
     }
@@ -337,7 +298,7 @@ class PlayerEngine(
         reconnects = 0
         videoDecoderName = null
         startSource(keepAttempt = false)
-        // Timeshift: bei Neuverbindung nicht wieder an den Anfang des Puffers springen.
+
         if (windowStart) resumeAtMs = C.TIME_UNSET
     }
 
@@ -370,7 +331,7 @@ class PlayerEngine(
             onState(EngineState(EngineStatus.FAILED, attempt, reason))
             return
         }
-        // Film: nach dem Neuverbinden an derselben Stelle weiter.
+
         if (isVod && player.currentPosition > 0) resumeAtMs = player.currentPosition
         val delay = RECONNECT_DELAYS_MS[attempt]
         attempt++
@@ -379,7 +340,6 @@ class PlayerEngine(
         handler.postDelayed(reconnectRunnable, delay)
     }
 
-    /** Hält die Wiedergabe an und trennt die Verbindung (z. B. App im Hintergrund). */
     fun stop() {
         handler.removeCallbacksAndMessages(null)
         player.stop()
@@ -400,7 +360,6 @@ class PlayerEngine(
         private const val BLOCKED_REDIRECT = "Unsichere Weiterleitung blockiert"
         private const val BLOCKED_TARGET = "Ziel-Adresse ist nicht erlaubt"
 
-        /** Fehlertext ohne URL (die enthält Zugangsdaten). */
         fun describe(e: PlaybackException): String {
             val cause = e.cause
             return when {
@@ -421,7 +380,6 @@ class PlayerEngine(
     }
 }
 
-/** Beschriftung der Tonausgabe für Info-Leiste, Menü und Statistik. */
 internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (encoding) {
     C.ENCODING_AC3 -> "Dolby Digital → HDMI"
     C.ENCODING_E_AC3 -> "Dolby Digital Plus → HDMI"
@@ -438,10 +396,6 @@ internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (enco
     }
 }
 
-/**
- * Wählt je Adresse: `file://` innerhalb von [allowedDir] per Datei, alles andere über
- * das Netz (dort prüft der Interceptor). Andere Dateien werden abgelehnt.
- */
 @OptIn(UnstableApi::class)
 private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File) : DataSource {
     private val file = FileDataSource()

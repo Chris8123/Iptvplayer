@@ -40,30 +40,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/** Eine Gruppe in der Reihenfolge der Senderliste. `firstNumber` = null bei Favoriten. */
 data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean, val firstNumber: Int?, val recent: Boolean = false) {
-    /** Favoriten und „Zuletzt gesehen“: ohne Kanalnummern. */
     val special: Boolean get() = favorites || recent
 }
 
 private const val RECENT_TITLE = "🕘 Zuletzt gesehen"
 
-/** Anzeigename der Gruppe (Favoriten, Zuletzt gesehen oder Gruppenname). */
 val LineupGroup.title: String
     get() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: "Ohne Gruppe"
 
-/** BANNER = Info-Leiste mit Fokus in der Kachelreihe (EPG, Verlauf, letzte Sender). */
 enum class Overlay { NONE, INFO, INFO_FULL, BANNER, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
-/** Film oder Folge im Player. `episodes` = Folgen der Staffel (für „Nächste Folge“). */
 data class VodPlayback(
     val item: VodItem,
     val episode: Episode?,
     val url: String,
     val episodes: List<Episode> = emptyList(),
-    /** Catch-up (Archiv des Panels): keine Position merken, Einstellungen des Senders nutzen. */
+
     val catchup: Boolean = false,
-    /** Schlüssel für Ton/Untertitel/Lip-Sync (bei Catch-up die Sender-URL). */
+
     val prefsKey: String = url,
 ) {
     val nextEpisode: Episode? get() = episode?.let { e -> episodes.getOrNull(episodes.indexOfFirst { it.id == e.id } + 1) }
@@ -75,12 +70,12 @@ data class PlayerUi(
     val groupIndex: Int = 0,
     val channels: List<Channel> = emptyList(),
     val index: Int = 0,
-    /** Gruppe, die gerade im Senderlisten-Overlay angezeigt wird. */
+
     val listGroupIndex: Int = 0,
     val listChannels: List<Channel> = emptyList(),
     val prefs: ChannelPrefs = ChannelPrefs(false, 0, null, null),
     val settings: PlayerSettings = PlayerSettings(false, 1u, 0u, false, false),
-    /** Lip-Sync für alle Sender (statt pro Sender). */
+
     val globalDelay: GlobalAudioDelay = GlobalAudioDelay(false, 0),
     val engine: EngineState = EngineState(),
     val overlay: Overlay = Overlay.INFO,
@@ -88,15 +83,15 @@ data class PlayerUi(
     val digits: String = "",
     val sleepEndsAtMs: Long? = null,
     val message: String? = null,
-    /** Gesetzt, wenn ein Film/eine Folge läuft (statt Live-TV). */
+
     val vod: VodPlayback? = null,
-    /** Vom Nutzer pausiert (für den Home-Assistant-Status). */
+
     val paused: Boolean = false,
-    /** Sekunden bis zur nächsten Folge (Hinweis kurz vor Ende), `null` = kein Hinweis. */
+
     val nextUpSecs: Int? = null,
-    /** Hinweis mit Zurück weggeklickt (gilt für die laufende Folge). */
+
     val nextUpDismissed: Boolean = false,
-    /** Live-TV läuft zeitversetzt aus dem Puffer auf dem Gerät (`null` = normal live). */
+
     val timeshift: TimeshiftUi? = null,
 ) {
     val channel: Channel? get() = channels.getOrNull(index)
@@ -104,25 +99,21 @@ data class PlayerUi(
     fun numberOf(groupIdx: Int, idx: Int): Int? = lineup.getOrNull(groupIdx)?.firstNumber?.let { it + idx }
 }
 
-/** Timeshift-Zustand für die Anzeige. */
 data class TimeshiftUi(
-    /** Puffer wird angelegt, Wiedergabe startet noch nicht (pausiert). */
+
     val waiting: Boolean = true,
     val bufferedSecs: Int = 0,
-    /** Abstand zum Live-Bild in Sekunden. */
+
     val behindSecs: Int = 0,
 )
 
-/** Höchstens so viel Live-TV wird für Timeshift vorgehalten. */
 private const val TIMESHIFT_MAX_SECS = 90 * 60
 private const val TIMESHIFT_MAX_BYTES = 2L * 1024 * 1024 * 1024
-/** So viel Speicher bleibt immer frei. */
+
 private const val TIMESHIFT_KEEP_FREE = 512L * 1024 * 1024
 
-/** Ab so vielen Sekunden vor Ende einer Folge erscheint „Nächste Folge“. */
 private const val NEXT_UP_SECS = 20
 
-/** Sleep-Timer-Stufen in Minuten (0 = aus). */
 private val SLEEP_STEPS = intArrayOf(0, 15, 30, 60, 90, 120)
 private const val AUDIO_DELAY_STEP_MS = 20
 private const val DIGIT_TIMEOUT_MS = 2_000L
@@ -134,7 +125,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val store get() = iptv.playlistStore
 
     init {
-        // Reste eines Timeshift-Puffers (App wurde z. B. beendet) beim Start löschen.
         viewModelScope.launch(Dispatchers.IO) { java.io.File(app.cacheDir, "timeshift").deleteRecursively() }
     }
 
@@ -142,11 +132,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
 
     private val _engine = MutableStateFlow<PlayerEngine?>(null)
-    /** Aktueller Player (wird bei Decoder-/Puffer-Wechsel neu gebaut). */
+
     val engine: StateFlow<PlayerEngine?> = _engine.asStateFlow()
 
-    /** Jetzt/Danach je tvg-id (klein) für laufende Gruppe und Senderliste. */
-    /** Zuletzt gesehene Sender (neueste zuerst, max. 10) für die Kacheln der Info-Leiste. */
     private val _recent = MutableStateFlow<List<Channel>>(emptyList())
     val recent: StateFlow<List<Channel>> = _recent.asStateFlow()
 
@@ -156,11 +144,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun programmes(tvgId: String, from: Long, to: Long): List<Programme> =
         runCatching { store.programmes(tvgId, from, to) }.getOrDefault(emptyList())
 
-    /** Archivtage (Catch-up) je Sender, 0 = kein Archiv. */
     fun archiveDays(urls: List<String>): List<Int> =
         runCatching { store.archiveDays(urls).map { it.toInt() } }.getOrDefault(emptyList())
 
-    /** Vergangene Sendung aus dem Archiv des Panels abspielen (spulbar wie ein Film). */
     fun startCatchup(ch: Channel, p: Programme) {
         viewModelScope.launch {
             val tz = java.util.TimeZone.getDefault().getOffset(p.start * 1000) / 1000
@@ -176,7 +162,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Lädt Jetzt/Danach für die Sender der aktuellen und der angezeigten Gruppe. */
     fun refreshNowNext() {
         val s = _ui.value
         val ids = (s.channels + s.listChannels + _recent.value).mapNotNull { it.tvgId }.distinct()
@@ -193,7 +178,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val tracks: StateFlow<Tracks> = _tracks.asStateFlow()
 
     private var playlistUrl: String? = null
-    /** Vorheriger Sender für „Letzter Kanal“: (Gruppe, Index). */
+
     private var previous: Pair<Int, Int>? = null
     private var digitJob: Job? = null
     private var sleepJob: Job? = null
@@ -207,7 +192,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Startet den Player mit einer Senderliste ab `groupIndex`/`index`. */
     fun start(lineup: List<LineupGroup>, groupIndex: Int, index: Int) {
         if (lineup.isEmpty()) return
         viewModelScope.launch {
@@ -222,7 +206,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Von außen (Home Assistant): Sender `index` der Gruppe `groupIndex` abspielen. */
     fun playExternal(lineup: List<LineupGroup>, groupIndex: Int, index: Int) {
         val s = _ui.value
         if (s.active && s.vod == null && s.lineup == lineup) {
@@ -233,16 +216,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // --- Timeshift: Live pausieren und zurückspulen ---
-
     private var timeshift: Timeshift? = null
     private var tsJob: Job? = null
 
-    /**
-     * Pause im Live-TV. Beim ersten Mal übernimmt der Rust-Mitschnitt die Verbindung
-     * (der Player hält an); weiter geht es zeitversetzt ab dem Moment der Pause.
-     * Läuft Timeshift schon, ist es Pause/Weiter.
-     */
     fun pauseLive() {
         val s = _ui.value
         val ch = s.channel ?: return
@@ -270,7 +246,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             timeshift = t
-            // Puffer und Abstand zum Live-Bild für die Anzeige; Aufnahmefehler → zurück zu Live.
+
             while (true) {
                 val st = withContext(Dispatchers.IO) { t.status() }
                 if (!st.recording) {
@@ -288,11 +264,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Nach der Pause weiter: Wiedergabe aus dem Puffer ab dem Pausenmoment. */
     private fun resumeTimeshift() {
         val t = timeshift ?: return
         viewModelScope.launch {
-            // Erstes Stück abwarten (wenige Sekunden).
             repeat(60) {
                 val st = withContext(Dispatchers.IO) { t.status() }
                 if (st.segments >= 1u) {
@@ -307,7 +281,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Timeshift beenden und wieder live schauen. */
     fun goLive() {
         stopTimeshift()
         val s = _ui.value
@@ -323,20 +296,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.timeshift != null) _ui.update { it.copy(timeshift = null, paused = false) }
     }
 
-    // --- Erinnerungen (🔔 im TV-Guide) ---
-
     private val _reminder = MutableStateFlow<Reminder?>(null)
-    /** Fällige Erinnerung für das Pop-up, `null` = keins. */
+
     val reminder: StateFlow<Reminder?> = _reminder.asStateFlow()
 
     fun showReminder(r: Reminder) { _reminder.value = r }
 
     fun dismissReminder() { _reminder.value = null }
 
-    /**
-     * Schaltet auf den Sender der Erinnerung. Gesucht wird in seiner Gruppe, sonst in
-     * Favoriten und „Zuletzt gesehen“. `false` = Sender ist nicht (mehr) erreichbar.
-     */
     suspend fun switchToReminder(lineup: List<LineupGroup>): Boolean {
         val r = _reminder.value ?: return false
         val ch = withContext(Dispatchers.IO) { runCatching { store.channelByUrl(r.url) }.getOrNull() }
@@ -353,7 +320,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         return false
     }
 
-    /** Spielt den zuletzt gesehenen Sender, falls er noch in der Liste ist. */
     fun resume(lineup: List<LineupGroup>, last: LastPlayed) {
         viewModelScope.launch {
             val gi = lineup.indexOfFirst { if (last.fromFavorites) it.favorites else !it.special && it.name == last.group }
@@ -364,14 +330,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // --- Filme und Serien ---
-
     private var progressJob: Job? = null
-    /** Position beim Wechsel in den Hintergrund (Film). */
+
     private var vodResumeMs: Long = 0
 
-    /** Startet einen Film oder eine Folge ab `startMs`. */
-    /** `candidates`: Catch-up-Adressen; die erste, die wirklich Video liefert, wird gespielt. */
     fun startVod(p: VodPlayback, startMs: Long, candidates: List<String> = emptyList()) {
         viewModelScope.launch {
             val (url, settings, global) = withContext(Dispatchers.IO) {
@@ -383,7 +345,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p)
             ensureEngine(settings)
             if (candidates.isEmpty()) return@launch playVod(p, startMs)
-            // Laufenden Stream vorher beenden: Viele Panels erlauben nur eine Verbindung.
+
             _engine.value?.stop()
             _ui.update { it.copy(engine = EngineState(EngineStatus.CONNECTING), message = "Archiv wird gesucht …") }
             var firstError: String? = null
@@ -392,7 +354,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     try { probeStream(c, url.orEmpty()); true } catch (e: CoreException) { if (firstError == null) firstError = e.message; false }
                 }
             }
-            // Inzwischen geschlossen oder etwas anderes gestartet: nicht im Hintergrund abspielen.
+
             if (!_ui.value.active || _ui.value.vod != p) return@launch
             if (found == null) {
                 _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = "${firstError ?: "Archiv nicht erreichbar"} · ${candidates.size} Varianten geprüft"), message = null) }
@@ -433,7 +395,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Merkt die Position (alle 15 s, beim Schließen und am Ende). */
     private fun saveVodProgress(ended: Boolean = false) {
         val v = _ui.value.vod ?: return
         if (v.catchup) return
@@ -458,7 +419,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(message = "Nächste Folge: ${next.title}") }
     }
 
-    /** Letzte 20 s einer Folge: „Nächste Folge in … s“ (OK = sofort, Zurück = ausblenden). */
     private fun updateNextUp() {
         val s = _ui.value
         val v = s.vod ?: return
@@ -479,7 +439,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         playVod(v.copy(episode = next, url = next.url), 0)
     }
 
-    /** Spulen um `deltaMs` (negativ = zurück). */
     fun seekBy(deltaMs: Long) {
         val p = _engine.value?.player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
@@ -498,7 +457,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(overlay = Overlay.INFO, paused = !p.playWhenReady) }
     }
 
-    /** Gruppe und Sender beim letzten Schließen (für die Übersicht). */
     var lastClosed: Pair<LineupGroup, String>? = null
         private set
 
@@ -539,7 +497,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         emptyList()
     }
 
-    /** Spielt Sender `index` aus Gruppe `groupIndex` (lädt die Gruppe bei Bedarf). */
     private fun playAt(groupIndex: Int, index: Int, preloaded: List<Channel>? = null) {
         stopTimeshift()
         playJob?.cancel()
@@ -590,9 +547,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // --- Info-Leiste: Verlauf und letzte Sender ---
-
-    /** Sender aus dem Verlauf abspielen – in seiner eigenen Gruppe (Zappen bleibt dort). */
     fun playRecent(ch: Channel) {
         viewModelScope.launch {
             val s = _ui.value
@@ -602,7 +556,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 idx >= 0 -> playAt(gi, idx, list)
                 else -> {
-                    // Gruppe ausgeblendet o. Ä.: über „Zuletzt gesehen“ abspielen.
                     val ri = ensureRecentGroup()
                     val recent = _recent.value
                     val r = recent.indexOfFirst { it.url == ch.url }
@@ -612,7 +565,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Senderliste mit „Zuletzt gesehen“ öffnen. */
     fun showRecentList() {
         val ri = ensureRecentGroup()
         if (ri < 0) {
@@ -623,10 +575,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         refreshNowNext()
     }
 
-    /**
-     * Index der Gruppe „Zuletzt gesehen“; fehlt sie (Player mit leerem Verlauf gestartet),
-     * wird sie wie in der Übersicht nach den Favoriten eingefügt. -1 = Verlauf leer.
-     */
     private fun ensureRecentGroup(): Int {
         val s = _ui.value
         s.lineup.indexOfFirst { it.recent }.takeIf { it >= 0 }?.let { return it }
@@ -653,9 +601,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .build()
     }
 
-    // --- Umschalten ---
-
-    /** `delta` +1 = Kanal hoch. Berücksichtigt „Kanalwechsel umkehren“. */
     fun zap(delta: Int) {
         val s = _ui.value
         if (s.channels.isEmpty()) return
@@ -673,19 +618,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun playFromList(index: Int) {
         val s = _ui.value
-        // Die Liste der angezeigten Gruppe ist schon geladen: direkt übernehmen.
+
         playAt(s.listGroupIndex, index, s.listChannels)
         showOverlay(Overlay.INFO)
     }
 
-    /** Aus dem TV-Guide: Sender der laufenden Gruppe abspielen. */
     fun playFromGuide(index: Int) {
         val s = _ui.value
         playAt(s.groupIndex, index)
         showOverlay(Overlay.INFO)
     }
 
-    /** Im Senderlisten-Overlay die Gruppe wechseln (links/rechts). */
     fun browseGroup(delta: Int) {
         val s = _ui.value
         if (s.lineup.size < 2) return
@@ -722,8 +665,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         playAt(numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
     }
 
-    // --- Overlays ---
-
     fun showOverlay(o: Overlay) {
         _ui.update {
             if (o == Overlay.LIST) it.copy(overlay = o, listGroupIndex = it.groupIndex, listChannels = it.channels)
@@ -737,8 +678,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleStats() = _ui.update { it.copy(showStats = !it.showStats) }
 
-    // --- Einstellungen pro Sender ---
-
     fun changeAudioDelay(steps: Int) {
         val g = _ui.value.globalDelay
         if (g.enabled) updateGlobalDelay(g.copy(ms = clampAudioDelay(g.ms + steps * AUDIO_DELAY_STEP_MS)))
@@ -750,7 +689,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (g.enabled) updateGlobalDelay(g.copy(ms = 0)) else updatePrefs { it.copy(audioDelayMs = 0) }
     }
 
-    /** Lip-Sync für alle Sender an/aus. Beim Einschalten wird der Wert des laufenden Senders übernommen. */
     fun toggleGlobalDelay() {
         val s = _ui.value
         updateGlobalDelay(if (s.globalDelay.enabled) s.globalDelay.copy(enabled = false) else GlobalAudioDelay(true, s.prefs.audioDelayMs))
@@ -770,7 +708,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite() = updatePrefs { it.copy(favorite = !it.favorite) }
 
-    /** Favorit eines beliebigen Senders umschalten (langes OK in der Senderliste). */
     fun toggleFavoriteOf(ch: Channel) {
         viewModelScope.launch {
             val now = withContext(Dispatchers.IO) {
@@ -792,19 +729,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun updatePrefs(change: (ChannelPrefs) -> ChannelPrefs) {
         val s = _ui.value
-        // Lip-Sync/Spuren gelten pro Sender bzw. pro Film/Folge (gespeicherte URL).
+
         val key = s.vod?.prefsKey ?: s.channel?.url ?: return
         val next = change(s.prefs)
         _ui.update { it.copy(prefs = next) }
         _engine.value?.audioDelayUs = effectiveAudioDelay(next.audioDelayMs, s.globalDelay) * 1000L
         prefsJob?.cancel()
         prefsJob = viewModelScope.launch {
-            delay(300) // Mehrfaches Drücken nur einmal speichern.
+            delay(300)
             withContext(Dispatchers.IO) { runCatching { store.setChannelPrefs(key, next) } }
         }
     }
 
-    /** Audio- oder Untertitelspur wählen. `trackGroup` = null → Untertitel aus. */
     fun selectTrack(type: Int, group: Tracks.Group?, trackIndex: Int) {
         val engine = _engine.value ?: return
         val p = engine.player
@@ -822,8 +758,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         showOverlay(Overlay.NONE)
     }
-
-    // --- Globale Player-Einstellungen ---
 
     private fun updateSettings(rebuild: Boolean, change: (PlayerSettings) -> PlayerSettings) {
         val next = change(_ui.value.settings)
@@ -860,18 +794,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Erneut versuchen: Sender komplett neu vorbereiten (auch nach Fehler in der URL-Prüfung). */
     fun retry() {
         val s = _ui.value
         if (s.vod != null) playVod(s.vod, _engine.value?.player?.currentPosition ?: 0L) else playAt(s.groupIndex, s.index)
     }
 
-    // --- Lebenszyklus: im Hintergrund nicht weiter streamen ---
-
     fun onAppStop() {
         val e = _engine.value ?: return
         stoppedInBackground = true
-        // Im Hintergrund nicht weiter aufnehmen; nach der Rückkehr wieder live.
+
         stopTimeshift()
         if (_ui.value.vod != null) {
             vodResumeMs = e.player.currentPosition

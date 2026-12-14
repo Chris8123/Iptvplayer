@@ -1,10 +1,3 @@
-//! Persistente Sichtbarkeit von Live-TV-Gruppen (ein-/ausblenden).
-//!
-//! Gespeichert wird eine Textdatei mit einem ausgeblendeten Gruppennamen pro
-//! Zeile. Gruppennamen sind vom Parser bereits von Steuerzeichen (inkl. `\n`)
-//! befreit, daher ist das Format eindeutig. Die leere Zeichenkette steht für
-//! „Ohne Gruppe“. Schreiben erfolgt atomar (temporäre Datei + rename).
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -36,8 +29,6 @@ fn key(group: Option<String>) -> String {
 
 #[uniffi::export]
 impl GroupVisibility {
-    /// Lädt den Zustand aus `path`. Fehlt die Datei oder ist sie defekt/zu groß,
-    /// startet man mit allen Gruppen sichtbar.
     #[uniffi::constructor]
     pub fn new(path: String) -> Self {
         let path = PathBuf::from(path);
@@ -74,9 +65,6 @@ impl GroupVisibility {
         self.persist(&set)
     }
 
-    /// Blendet mehrere Gruppen auf einmal ein/aus (z. B. „Alle abwählen“ oder
-    /// alle Treffer eines Filters) und speichert nur einmal. Alles oder nichts:
-    /// Bei Überschreitung des Limits bleibt der alte Zustand erhalten.
     pub fn set_hidden_many(&self, groups: Vec<Option<String>>, hidden: bool) -> Result<(), StoreError> {
         let mut set = self.hidden.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = set.clone();
@@ -96,7 +84,6 @@ impl GroupVisibility {
         Ok(())
     }
 
-    /// Alle ausgeblendeten Gruppen; `""` = „Ohne Gruppe“.
     pub fn hidden_groups(&self) -> Vec<String> {
         self.hidden.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
     }

@@ -1,5 +1,3 @@
-//! Netzwerk-Angriffsszenarien gegen einen lokalen Testserver.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -9,7 +7,6 @@ use iptv_core::m3u::Limits;
 use iptv_core::net::{fetch, load_playlist_with, make_agent, FetchLimits};
 use iptv_core::CoreError;
 
-/// Startet einen Server, der pro Verbindung `handler(pfad)` → Rohantwort liefert.
 fn server(handler: fn(&str, u16) -> Vec<u8>) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -77,7 +74,6 @@ fn rejects_declared_oversize() {
 
 #[test]
 fn rejects_undeclared_oversize() {
-    // Chunked/ohne Länge, aber mehr Daten als erlaubt.
     let port = server(|_, _| {
         let mut r = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
         r.extend(std::iter::repeat_n(b'x', 50_000));
@@ -92,7 +88,7 @@ fn rejects_gzip_bomb() {
     let port = server(|_, _| {
         let mut enc = GzEncoder::new(Vec::new(), Compression::best());
         enc.write_all(&vec![b'#'; 5_000_000]).unwrap();
-        let gz = enc.finish().unwrap(); // ~5 KB komprimiert → 5 MB entpackt
+        let gz = enc.finish().unwrap();
         let mut r = format!(
             "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             gz.len()
@@ -122,7 +118,6 @@ fn http_error_status_and_no_credential_leak() {
     let r = fetch(&format!("http://127.0.0.1:{port}/get.php?username=u&password=geheim"), &small());
     assert_eq!(r, Err(CoreError::Http { status: 401 }));
 
-    // Verbindungsfehler: Meldung darf das Passwort nicht enthalten.
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = l.local_addr().unwrap().port();
     drop(l);
@@ -146,7 +141,7 @@ fn tls_plain_server_on_https_fails() {
 }
 
 #[test]
-#[allow(deprecated)] // ring-Provider nur für den Testserver
+#[allow(deprecated)]
 fn tls_self_signed_cert_is_rejected() {
     use std::sync::Arc;
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -203,7 +198,7 @@ fn streams_playlist_without_length() {
 
 #[test]
 fn streaming_respects_byte_limit_with_concrete_message() {
-    let port = server(|_, _| chunked_lines(20_000)); // ca. 1,3 MB > 10 000 Bytes
+    let port = server(|_, _| chunked_lines(20_000));
     let r = load(port, &small(), &Limits::default());
     assert_eq!(r, Err(CoreError::TooLarge { limit_mb: 1 }));
     assert_eq!(r.unwrap_err().to_string(), "Playlist ist zu groß (Grenze: 1 MB)");
@@ -211,7 +206,6 @@ fn streaming_respects_byte_limit_with_concrete_message() {
 
 #[test]
 fn stops_reading_at_channel_limit() {
-    // Body größer als das Byte-Limit: Abbruch nach max_channels, bevor das Limit greift.
     let port = server(|_, _| chunked_lines(100_000));
     let fl = FetchLimits { max_bytes: 1024 * 1024, ..small() };
     let pl = load(port, &fl, &Limits { max_channels: 100, ..Limits::default() }).unwrap();

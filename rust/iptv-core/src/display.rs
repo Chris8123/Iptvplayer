@@ -1,24 +1,15 @@
-//! Aufbereitung von Sender- und Gruppennamen für die Anzeige.
-//!
-//! Anbieter-Listen schreiben Länderkennungen und Qualitätsangaben in den Namen
-//! („|DE| 4K+ PAKET“, „DE - SKY NATURE 4K“). Für eine ruhige Liste werden sie
-//! abgetrennt und von der App als kleine Kennzeichen gezeigt.
-
-/// Höchstlänge der Eingabe (Namen sind beim Import schon begrenzt).
 const MAX_INPUT: usize = 512;
 
-/// Qualitäts-/Technik-Kennungen am Namensende (Großschreibung).
 const QUALITY_TAGS: &[&str] = &[
     "8K", "4K", "UHD", "FHD", "HD", "SD", "HEVC", "H265", "H.265", "HDR", "50FPS", "60FPS", "RAW", "4K+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DisplayName {
-    /// Name ohne Länderpräfix und ohne Qualitätsangaben (nie leer, sonst Original).
     pub name: String,
-    /// Länderkennung, z. B. `DE` (nur 2–3 Großbuchstaben).
+
     pub country: Option<String>,
-    /// Qualitätsangaben in Originalreihenfolge, z. B. `["4K"]`.
+
     pub tags: Vec<String>,
 }
 
@@ -26,10 +17,9 @@ fn is_country(s: &str) -> bool {
     (2..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_uppercase())
 }
 
-/// Trennt ein Länderpräfix ab: `|DE| x`, `DE| x`, `DE - x`, `DE: x`, `[DE] x`.
 fn split_country(s: &str) -> (Option<String>, &str) {
     let t = s.trim_start();
-    // Mit umschließenden Zeichen: |DE|, [DE], (DE)
+
     for (open, close) in [('|', '|'), ('[', ']'), ('(', ')')] {
         if let Some(rest) = t.strip_prefix(open) {
             if let Some(end) = rest.find(close) {
@@ -40,12 +30,12 @@ fn split_country(s: &str) -> (Option<String>, &str) {
             }
         }
     }
-    // Ohne öffnendes Zeichen: DE| x, DE - x, DE: x
+
     let code_len = t.bytes().take_while(|b| b.is_ascii_uppercase()).count();
     if (2..=3).contains(&code_len) {
         let rest = &t[code_len..];
         let sep = rest.trim_start_matches(' ');
-        // „ARD-alpha“ ist kein Präfix: Bindestrich nur mit Leerzeichen danach.
+
         if sep.starts_with(['|', ':']) || sep.starts_with("- ") {
             return (Some(t[..code_len].to_string()), sep.trim_start_matches(['|', '-', ':', ' ']));
         }
@@ -53,14 +43,13 @@ fn split_country(s: &str) -> (Option<String>, &str) {
     (None, t)
 }
 
-/// Bereitet einen Sender- oder Gruppennamen für die Anzeige auf.
 #[uniffi::export]
 pub fn display_name(raw: String) -> DisplayName {
     let raw: String = raw.chars().take(MAX_INPUT).collect();
     let (country, rest) = split_country(&raw);
     let mut words: Vec<&str> = rest.split_whitespace().collect();
     let mut tags = Vec::new();
-    // Qualitätsangaben am Ende abtrennen, mindestens ein Wort bleibt stehen.
+
     while words.len() > 1 {
         let last = words[words.len() - 1].trim_matches(|c| c == '(' || c == ')' || c == '[' || c == ']');
         let upper = last.to_ascii_uppercase();
@@ -78,17 +67,12 @@ pub fn display_name(raw: String) -> DisplayName {
     DisplayName { name, country, tags }
 }
 
-/// Kleine Wörter, die in Namen klein geschrieben werden (außer am Anfang).
 const SMALL_WORDS: &[&str] = &["und", "der", "die", "das", "den", "dem", "des", "für", "von", "mit", "im", "am", "in", "auf", "zu", "and", "of", "the"];
-/// Normale Wörter mit 3 Buchstaben (keine Abkürzungen): werden wie längere behandelt.
+
 const WORDS3: &[&str] = &["SKY", "ONE", "TWO", "NEW", "NEU", "TOP", "FOX", "BOX", "MAX", "ALL", "BIG", "HOT", "POP"];
-/// Marken mit mehr als 3 Buchstaben, die in Großbuchstaben bleiben.
+
 const KEEP_UPPER: &[&str] = &["DMAX", "DAZN", "RTLZWEI", "RTLUP", "WDR", "NDR", "MDR", "SWR", "HBO", "MTV", "ESPN", "BBC", "CNN", "UEFA", "NBA", "NFL", "NHL", "UFC", "WWE"];
 
-/// „SKY FILM UND SERIE“ → „Sky Film und Serie“: Namen, die komplett in Großbuchstaben
-/// stehen, lesbarer schreiben. Kurze Wörter (≤ 3 Buchstaben: TV, RTL, ZDF), Wörter mit
-/// Ziffern (SAT.1, PRO7) und bekannte Marken bleiben groß. Gemischt geschriebene Namen
-/// („ProSieben“, „ARD-alpha“) bleiben unverändert.
 pub fn pretty_case(name: &str) -> String {
     let letters = name.chars().filter(|c| c.is_alphabetic()).count();
     if letters < 4 || name.chars().any(char::is_lowercase) {
@@ -113,20 +97,17 @@ pub fn pretty_case(name: &str) -> String {
             }
         }
     }
-    // Groß/klein kann bei wenigen Zeichen die Länge ändern: dann lieber das Original.
+
     if out.len() > name.len() { name.to_string() } else { out }
 }
 
-/// Film-/Serientitel fürs Raster und die Detailseite: „DE-[4K] - Star Trek: Strange
-/// New Worlds (2022) (US)“ → Name „Star Trek: Strange New Worlds“, Land „DE“, Tags
-/// „4K“. Das Jahr steht ohnehin separat da; das Herkunftsland in Klammern entfällt.
 #[uniffi::export]
 pub fn vod_display_name(raw: String) -> DisplayName {
     let raw: String = raw.chars().take(MAX_INPUT).collect();
     let mut t = raw.trim();
     let mut country = None;
     let mut tags: Vec<String> = Vec::new();
-    // Präfixe: „DE-“, „DE -“, „[4K]“, „|DE|“ … in beliebiger Folge (höchstens 4).
+
     for _ in 0..4 {
         let code_len = t.bytes().take_while(|b| b.is_ascii_uppercase()).count();
         if country.is_none() && (2..=3).contains(&code_len) && t[code_len..].trim_start().starts_with(['-', '|', ':']) {
@@ -148,14 +129,13 @@ pub fn vod_display_name(raw: String) -> DisplayName {
         }
         break;
     }
-    // Endungen: „(2022)“, „(US)“, „[4K]“.
+
     for _ in 0..4 {
         let Some(open) = t.rfind(['(', '[']).filter(|_| t.ends_with([')', ']'])) else { break };
         let inner = t[open + 1..t.len() - 1].trim();
         let is_year = inner.len() == 4 && inner.bytes().all(|b| b.is_ascii_digit());
         let upper = inner.to_ascii_uppercase();
         if is_year || is_country(inner) {
-            // nur weglassen
         } else if QUALITY_TAGS.contains(&upper.as_str()) {
             tags.push(upper);
         } else {
@@ -170,14 +150,11 @@ pub fn vod_display_name(raw: String) -> DisplayName {
     DisplayName { name, country: country.or(rest.country), tags }
 }
 
-/// Folgentitel ohne Serienname: „DE - Westend Girl (2026) (DE) - S01E02 - Shibuya Dreams“
-/// → „Shibuya Dreams“. Ohne verwertbaren Rest: „Folge {n}“.
 pub fn episode_title(raw: &str, number: u32) -> String {
     let t = raw.trim();
     let b = t.as_bytes();
     let mut cut = None;
     for i in 0..b.len() {
-        // Muster S<Ziffern>E<Ziffern> (Groß/klein egal), davor Anfang oder Nicht-Buchstabe.
         if (b[i] == b'S' || b[i] == b's') && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
             let mut j = i + 1;
             while j < b.len() && b[j].is_ascii_digit() { j += 1; }
@@ -197,8 +174,6 @@ pub fn episode_title(raw: &str, number: u32) -> String {
     if rest.is_empty() { format!("Folge {number}") } else { rest.to_string() }
 }
 
-/// Trenner-Einträge der Anbieter („##### DE ALLGEMEINES #####“, „===== SPORT =====“):
-/// keine Sender, werden beim Import übersprungen.
 pub fn is_separator(name: &str) -> bool {
     let t = name.trim();
     let mut chars = t.chars();
@@ -207,19 +182,17 @@ pub fn is_separator(name: &str) -> bool {
         && t.chars().take_while(|&c| c == first).count() >= 3
 }
 
-/// Vergleichsschlüssel für die EPG-Zuordnung über den Sendernamen:
-/// „DE: Das Erste HD“, „Das Erste“ und „Das Erste.de“ ergeben alle `daserste`.
 pub fn epg_name_key(raw: &str) -> String {
     let name = display_name(raw.to_string()).name;
     let mut n = name.trim();
-    // Sprach-/Regionszusatz am Ende: „euronews (ger)“, „ZDF [DE]“.
+
     if let Some(i) = n.rfind([' ', '(', '[']).filter(|_| n.ends_with([')', ']'])) {
         let tail = &n[i..];
         if tail.len() <= 8 && i > 0 {
             n = n[..i].trim_end_matches([' ', '(', '[']);
         }
     }
-    // XMLTV-Anzeigenamen mancher Quellen enden auf das Land („ZDF.de“).
+
     for suffix in [".de", ".at", ".ch"] {
         if n.len() > suffix.len() && n.to_ascii_lowercase().ends_with(suffix) {
             n = &n[..n.len() - suffix.len()];
@@ -239,7 +212,7 @@ pub fn epg_name_key(raw: &str) -> String {
             break;
         }
     }
-    // Übliche Kurzformen deutscher Sender.
+
     let alias = match key.as_str() {
         "ard" | "ardaserste" | "ard1" => "daserste",
         "pro7" => "prosieben",
@@ -253,8 +226,6 @@ pub fn epg_name_key(raw: &str) -> String {
     alias.to_string()
 }
 
-/// Suchschlüssel: klein, Umlaute ausgeschrieben, nur Buchstaben/Ziffern (max. 128 Zeichen).
-/// Enthält keine SQL-Platzhalter (`%`, `_`).
 pub fn search_key(raw: &str) -> String {
     let mut key = String::new();
     for c in raw.chars().flat_map(char::to_lowercase) {
@@ -273,16 +244,12 @@ pub fn search_key(raw: &str) -> String {
     key
 }
 
-/// Passt `text` zur Suche `query`? Gleiche Regeln wie die Datenbanksuche
-/// (Groß/klein, Umlaute, Satzzeichen egal). Leere Suche passt immer.
 #[uniffi::export]
 pub fn search_matches(query: String, text: String) -> bool {
     let q = search_key(&query);
     q.is_empty() || search_key(&text).contains(&q)
 }
 
-/// Schlüssel, unter dem der Programmführer eines Senders gespeichert wird:
-/// die `tvg-id` oder, wenn keine da ist, `~` + Namensschlüssel.
 pub fn epg_key(tvg_id: Option<String>, name: &str) -> Option<String> {
     match tvg_id.filter(|t| !t.trim().is_empty()) {
         Some(t) => Some(t),
@@ -356,7 +323,7 @@ mod tests {
         assert_eq!(d("4K").name, "4K");
         assert_eq!(d("DE - ").name, "DE -");
         assert_eq!(d("").name, "");
-        assert_eq!(d("ZDF").name, "ZDF"); // 3 Großbuchstaben ohne Trennzeichen = kein Länderpräfix
+        assert_eq!(d("ZDF").name, "ZDF");
         assert_eq!(d("ARD-alpha").name, "ARD-alpha");
         assert_eq!(d("ProSieben").name, "ProSieben");
         assert_eq!(d("|DE"), DisplayName { name: "|DE".into(), country: None, tags: vec![] });
@@ -374,7 +341,7 @@ mod tests {
         assert_eq!(pretty_case("ÄRZTE IM EINSATZ"), "Ärzte im Einsatz");
         assert_eq!(pretty_case("ProSieben MAXX"), "ProSieben MAXX");
         assert_eq!(pretty_case("ZDF"), "ZDF");
-        assert_eq!(pretty_case("İİİİ"), "İİİİ"); // Länge würde wachsen → Original
+        assert_eq!(pretty_case("İİİİ"), "İİİİ");
     }
 
     #[test]

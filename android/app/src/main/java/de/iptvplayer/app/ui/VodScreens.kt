@@ -96,10 +96,8 @@ import de.iptvplayer.core.VodSort
 import de.iptvplayer.core.displayName
 import de.iptvplayer.core.vodDisplayName
 
-/** Umschalter Live-TV / Filme / Serien oben in der Übersicht. */
 @Composable
 fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
-    // Symbole statt Text; der Name erscheint beim aktiven bzw. fokussierten Bereich daneben.
     Row(
         Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(22.dp))
@@ -161,7 +159,6 @@ private fun clockText(ms: Long): String {
     return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
 }
 
-/** Filme oder Serien: Kategorien links (Handy: erst Kategorien), Poster-Raster rechts. */
 @Composable
 fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: VodItem?, onDetail: (VodItem?) -> Unit, tabs: @Composable () -> Unit, onSettings: () -> Unit) {
     val lists by vm.lists.collectAsStateWithLifecycle()
@@ -171,7 +168,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
     var searching by rememberSaveable(kind) { mutableStateOf(false) }
     var phoneShowsItems by rememberSaveable(kind) { mutableStateOf(false) }
     LaunchedEffect(kind) { vm.open(kind) }
-    // Raster-Position und zuletzt gewähltes Poster überleben die Detailseite (Raster verlässt dann die Komposition).
+
     val gridState = rememberSaveable(kind, st.selected, saver = LazyGridState.Saver) { LazyGridState() }
     var restoreKey by rememberSaveable(kind) { mutableStateOf<String?>(null) }
     val openDetail: (VodItem?) -> Unit = { item -> restoreKey = item?.let { "${it.kind}|${it.id}" }; onDetail(item) }
@@ -185,7 +182,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val catWidth = if (maxWidth < 900.dp) 240.dp else 280.dp
-        // Handy quer: wenig Höhe → kompakter Kopf, kleinere Poster.
+
         val low = maxHeight < 500.dp
         val showItems = wide || phoneShowsItems || searching
         val header = rememberHeaderFocus(enabled = wide && !editCats && !searching)
@@ -200,7 +197,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
                     !wide && phoneShowsItems -> categoryTitle(st.selected)
                     else -> null
                 }
-                // Eine Kopfzeile: Tabs links (bzw. Unter-Titel), Aktionen rechts.
+
                 Box(Modifier.weight(1f)) {
                     if (title == null) tabs()
                     else Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -270,7 +267,6 @@ private fun sortLabel(s: VodSort) = when (s) {
     VodSort.RATING -> "Bewertung"
 }
 
-/** Kleiner Knopf „⇅ Neueste“ mit Auswahlmenü (D-Pad: OK öffnet, ▲▼ wählt). */
 @Composable
 private fun SortPicker(sort: VodSort, onSelect: (VodSort) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -360,7 +356,6 @@ private fun ItemsPane(
             GridCells.Adaptive(posterMin), modifier, state = gridState,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Suche über mehrere Kategorien: anzeigen, in welcher der Titel gefunden wurde.
             val searching = st.query.isNotBlank() && (st.selected == VOD_ALL || st.selected == VOD_FAVORITES)
             items(st.items, key = { "${it.kind}|${it.id}" }) { item ->
                 val focus = remember { FocusRequester() }
@@ -411,7 +406,6 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
     }
 }
 
-/** „Weiterschauen“: OK spielt direkt weiter, langes OK entfernt den Eintrag. */
 @Composable
 private fun ResumeList(list: List<VodResume>, vm: VodViewModel, player: PlayerViewModel, onDetail: (VodItem?) -> Unit, modifier: Modifier) {
     if (list.isEmpty()) {
@@ -429,7 +423,7 @@ private fun ResumeList(list: List<VodResume>, vm: VodViewModel, player: PlayerVi
                     val url = r.episode?.url ?: r.item.url
                     when {
                         url == null -> onDetail(r.item)
-                        // Folgenliste laden, damit danach automatisch die nächste Folge kommt.
+
                         r.episode != null -> scope.launch {
                             val all = vm.seriesDetails(r.item.id).getOrNull()?.seasons?.flatMap { it.episodes }.orEmpty()
                             player.startVod(VodPlayback(r.item, r.episode, url, all), r.positionMs.toLong())
@@ -450,7 +444,6 @@ private fun PlotText(plot: String?, lines: Int) {
     plot?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
 }
 
-/** Detailansicht: Poster, Infos, Abspielen/Fortsetzen, Merkliste; bei Serien Staffeln und Folgen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewModel, onClose: () -> Unit) {
@@ -471,7 +464,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
             vm.seriesDetails(item.id).onSuccess { s ->
                 series = s
                 positions = vm.positions(s.seasons.flatMap { it.episodes }.map(::episodeKey))
-                // Staffel der zuletzt gesehenen Folge vorauswählen.
+
                 val last = s.seasons.indexOfFirst { se -> se.episodes.any { positions.containsKey(episodeKey(it)) } }
                 if (season == 0 && last > 0) season = last
             }.onFailure { error = it.message }
@@ -481,7 +474,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
     val info: VodDetails? = movie?.info ?: series?.info
     val rawName = info?.name?.takeIf { it.isNotBlank() } ?: item.name
     val dn = remember(rawName) { vodDisplayName(rawName) }
-    // Poster der Liste zuerst (wird im Raster schon angezeigt), sonst das aus den Details.
+
     val poster = item.poster ?: info?.poster
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -495,7 +488,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
             val wide = maxWidth >= 600.dp
             val posterWidth = if (maxHeight < 500.dp) 130.dp else 180.dp
             val episodes = series?.seasons?.getOrNull(season)?.episodes.orEmpty()
-            // Alle Folgen in Reihenfolge: „Nächste Folge“ geht auch in die nächste Staffel.
+
             val allEpisodes = remember(series) { series?.seasons?.flatMap { it.episodes }.orEmpty() }
             val meta = listOfNotNull(
                 (item.year ?: info?.release?.take(4)?.toUIntOrNull())?.toString(),
@@ -509,7 +502,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                 info?.cast?.let { Text("Mit: $it", style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
                 info?.director?.let { Text("Regie: $it", style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-            // Knöpfe: breit nebeneinander (umbrechend), schmal untereinander in voller Breite.
+
             val actions: @Composable () -> Unit = {
                 val btn = if (wide) Modifier else Modifier.fillMaxWidth()
                 if (item.kind == VodKind.MOVIE) {
@@ -522,7 +515,6 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                         if (pos > 30_000) OutlinedButton(onClick = { player.startVod(VodPlayback(item, null, url), 0) }, modifier = btn) { Text("Von vorn", maxLines = 1) }
                     }
                 } else {
-                    // Weiterschauen: zuletzt angefangene Folge, sonst erste Folge.
                     val all = allEpisodes
                     val started = all.lastOrNull { positions.containsKey(episodeKey(it)) }
                     val target = started ?: all.firstOrNull()
@@ -540,7 +532,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
             val errorText: @Composable () -> Unit = {
                 error?.let { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
             }
-            // Schmal bzw. linke Spalte bei Serien: Poster + Eckdaten, darunter Text und Knöpfe.
+
             val compactHeader: @Composable () -> Unit = {
                 Column {
                     Row {
@@ -616,7 +608,6 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                     }
               }
               if (wide) {
-                  // Breit: Infos links fest (scrollen nicht mit), Staffeln und Folgen rechts.
                   Row(Modifier.fillMaxSize().padding(top = 8.dp)) {
                       Column(Modifier.weight(0.4f).fillMaxHeight().verticalScroll(rememberScrollState())) { compactHeader() }
                       Spacer(Modifier.width(20.dp))

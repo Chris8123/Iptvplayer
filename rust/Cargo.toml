@@ -6,8 +6,7 @@ members = ["iptv-core", "uniffi-bindgen"]
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "unwind"   # UniFFI fängt Panics an der FFI-Grenze ab
-# Nicht strippen: uniffi-bindgen liest Metadaten aus der Bibliothek;
-# AGP entfernt Debug-Symbole beim Packen der APK.
+panic = "unwind"
+
 strip = false
 overflow-checks = true

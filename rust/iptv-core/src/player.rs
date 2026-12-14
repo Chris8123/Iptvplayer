@@ -1,9 +1,3 @@
-//! Logik für die Wiedergabe (Phase 2): Stream-URL freigeben, Redirects prüfen,
-//! Kanalnummern auflösen und Einstellungen begrenzen.
-//!
-//! Die eigentliche Wiedergabe macht Media3/ExoPlayer in der App. Alles, was
-//! Eingaben aus der Playlist oder vom Nutzer prüft, liegt hier.
-
 use url::Url;
 
 use crate::net::{is_local_target, redirect_target};
@@ -11,26 +5,19 @@ use crate::sanitize::{clean_text, validate_logo_url};
 use crate::xtream::{Account, CRED_PLACEHOLDER, CRED_QUERY_PLACEHOLDER};
 use crate::CoreError;
 
-/// Grenzen für den Audio-Versatz (Lip-Sync) in Millisekunden.
 pub const MAX_AUDIO_DELAY_MS: i32 = 5_000;
-/// Höchstlänge für Header-Werte (User-Agent, Referer).
+
 const MAX_HEADER_LEN: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StreamSource {
-    /// Abspielbare URL (mit Zugangsdaten). Nie loggen; zur Anzeige `redact_url`.
     pub url: String,
-    /// HLS (`.m3u8`): adaptive Bitrate möglich. Sonst MPEG-TS/progressiv.
+
     pub is_hls: bool,
     pub user_agent: Option<String>,
     pub referrer: Option<String>,
 }
 
-/// Macht aus einer gespeicherten Sender-URL eine abspielbare Quelle.
-///
-/// Der Platzhalter `/{U}/{P}/` steht nur in URLs, in denen beim Import echte
-/// Zugangsdaten standen: Playlist-Einträge, die ihn schon enthalten, verwirft
-/// der Import. Eine Playlist kann so keine Zugangsdaten an fremde Server lenken.
 #[uniffi::export]
 pub fn prepare_stream(
     stored_url: String,
@@ -39,17 +26,15 @@ pub fn prepare_stream(
     referrer: Option<String>,
 ) -> Result<StreamSource, CoreError> {
     let url = if stored_url.contains(CRED_PLACEHOLDER) || stored_url.contains(CRED_QUERY_PLACEHOLDER) {
-        // Ohne Xtream-Zugang bliebe der Platzhalter stehen → sinnloser Abruf.
         Account::from_url(&playlist_url).ok_or(CoreError::InvalidUrl)?;
         crate::xtream::resolve_stream_url(stored_url, playlist_url)
     } else {
         stored_url
     };
-    // Wiedergabe nur über HTTP(S); andere Protokolle (rtmp, udp, …) sind nicht eingebaut.
+
     let checked = validate_logo_url(&url).ok_or(CoreError::InvalidUrl)?;
     let parsed = Url::parse(&checked).map_err(|_| CoreError::InvalidUrl)?;
-    // Kein Zugriff auf Dienste auf dem Gerät selbst (127.0.0.1, localhost, …).
-    // Heimnetz-Adressen (192.168.x.x) bleiben erlaubt, z. B. für einen TV-Server.
+
     if is_local_target(&parsed) {
         return Err(CoreError::BlockedHost);
     }
@@ -57,14 +42,10 @@ pub fn prepare_stream(
     let is_hls = path.ends_with(".m3u8") || path.ends_with(".m3u");
     let header = |v: Option<String>| v.map(|s| clean_text(&s, MAX_HEADER_LEN)).filter(|s| !s.is_empty());
     let referrer = header(referrer).and_then(|r| validate_logo_url(&r));
-    // Die normalisierte Form zurückgeben: So fragt der Player genau die Adresse
-    // an, die hier geprüft wurde (kein Unterschied zwischen Rust- und OkHttp-Parser).
+
     Ok(StreamSource { url: parsed.into(), is_hls, user_agent: header(user_agent), referrer })
 }
 
-/// Prüft eine Weiterleitung während der Wiedergabe: nur http/https, kein
-/// Wechsel von HTTPS auf HTTP (sonst gingen Zugangsdaten im Klartext raus) und
-/// kein Sprung auf das Gerät selbst.
 #[uniffi::export]
 pub fn stream_redirect_allowed(from: String, to: String) -> bool {
     let Ok(current) = Url::parse(&from) else { return false };
@@ -74,8 +55,6 @@ pub fn stream_redirect_allowed(from: String, to: String) -> bool {
     }
 }
 
-/// Prüft jede Anfrage des Players (auch HLS-Segmente und Schlüssel, deren URLs
-/// aus der Stream-Antwort stammen): nur http/https und nicht das Gerät selbst.
 #[uniffi::export]
 pub fn stream_url_allowed(url: String) -> bool {
     validate_logo_url(&url)
@@ -83,10 +62,6 @@ pub fn stream_url_allowed(url: String) -> bool {
         .is_some_and(|u| !is_local_target(&u))
 }
 
-/// Fragt eine Stream-Adresse kurz an und prüft die ersten Bytes, ohne abzuspielen
-/// (für Catch-up: Panels antworten bei falschem Format oder falscher Zeit oft mit
-/// „200 OK“ und einer Textseite). Erfolg = MPEG-TS, HLS-Liste oder MP4. Der Fehler
-/// beschreibt die Antwort ohne Zugangsdaten. Blockiert bis zu ~20 s: nicht im UI-Thread.
 #[uniffi::export]
 pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), CoreError> {
     use std::io::Read;
@@ -96,14 +71,14 @@ pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), Core
     let src = prepare_stream(stored_url, playlist_url, None, None)?;
     let limits = crate::net::FetchLimits {
         connect_timeout: std::time::Duration::from_secs(8),
-        // Panels starten die Archiv-Wiedergabe teils erst nach einigen Sekunden.
+
         total_timeout: std::time::Duration::from_secs(20),
         block_local: true,
         ..Default::default()
     };
     let agent = crate::net::make_agent(&limits);
     let (reader, _) = crate::net::open(&agent, &src.url, &limits)?;
-    // Höchstens 2 KB lesen; die Verbindung schließt beim Verlassen (Panels erlauben oft nur eine).
+
     let mut head = Vec::with_capacity(PROBE_BYTES);
     let read = reader.take(PROBE_BYTES as u64).read_to_end(&mut head);
     match media_kind(&head) {
@@ -117,14 +92,13 @@ pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), Core
 
 const PROBE_BYTES: usize = 2048;
 
-/// Erkennt Videodaten am Anfang einer Antwort.
 fn media_kind(head: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(&head[..head.len().min(64)]);
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with("#EXTM3U") {
         return Some("hls");
     }
-    // MPEG-TS: Sync-Byte 0x47 alle 188 Bytes (zweites prüfen, wenn schon da).
+
     if head.first() == Some(&0x47) && head.get(188).is_none_or(|b| *b == 0x47) && head.len() >= 4 {
         return Some("ts");
     }
@@ -134,8 +108,6 @@ fn media_kind(head: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Kurze Beschreibung einer Antwort, die kein Video ist: Text ohne HTML-Tags und
-/// Steuerzeichen, gekürzt; Benutzername/Passwort (falls vom Panel zurückgegeben) maskiert.
 fn describe_non_media(head: &[u8], secrets: &[String]) -> String {
     if head.is_empty() {
         return "Archiv: Server lieferte keine Daten (Sendung oder Zeitzone passt nicht?)".into();
@@ -166,14 +138,11 @@ fn describe_non_media(head: &[u8], secrets: &[String]) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ChannelPosition {
-    /// Index in der übergebenen Gruppenliste.
     pub group_index: u32,
-    /// Index des Senders innerhalb der Gruppe.
+
     pub index: u32,
 }
 
-/// Löst eine eingetippte Kanalnummer (ab 1) auf. `counts` = Senderzahl je
-/// sichtbarer Gruppe in Anzeigereihenfolge; die Nummern laufen durchgehend.
 #[uniffi::export]
 pub fn locate_channel_number(counts: Vec<u32>, number: u32) -> Option<ChannelPosition> {
     let mut rest = number.checked_sub(1)?;
@@ -186,13 +155,11 @@ pub fn locate_channel_number(counts: Vec<u32>, number: u32) -> Option<ChannelPos
     None
 }
 
-/// Begrenzt den Audio-Versatz auf ±[`MAX_AUDIO_DELAY_MS`].
 #[uniffi::export]
 pub fn clamp_audio_delay(ms: i32) -> i32 {
     ms.clamp(-MAX_AUDIO_DELAY_MS, MAX_AUDIO_DELAY_MS)
 }
 
-/// Wirksamer Versatz: global (für alle Sender) oder der des Senders/Titels.
 #[uniffi::export]
 pub fn effective_audio_delay(channel_ms: i32, global: crate::store::GlobalAudioDelay) -> i32 {
     clamp_audio_delay(if global.enabled { global.ms } else { channel_ms })
@@ -236,7 +203,7 @@ mod tests {
         let ok = prepare_stream("http://panel.example:8080/live/{U}/{P}/42.ts".into(), PL.into(), None, None).unwrap();
         assert_eq!(ok.url, "http://panel.example:8080/live/max/geheim/42.ts");
         assert!(!ok.is_hls);
-        // Platzhalter ohne Xtream-Playlist: Fehler statt Abruf mit Platzhalter.
+
         assert!(prepare_stream("http://a.example/{U}/{P}/1.ts".into(), "http://a.example/list.m3u".into(), None, None).is_err());
     }
 
@@ -255,7 +222,7 @@ mod tests {
         ] {
             assert!(prepare_stream(bad.into(), PL.into(), None, None).is_err(), "{bad}");
         }
-        // Heimnetz ist erlaubt (eigener TV-Server).
+
         assert!(prepare_stream("http://192.168.1.10:9981/stream/1".into(), PL.into(), None, None).is_ok());
     }
 
@@ -298,8 +265,6 @@ mod tests {
         assert!(!stream_url_allowed("".into()));
     }
 
-    /// Einfacher Fuzz-Test: zufällige/zerstückelte Eingaben dürfen nie zu einer
-    /// Panik führen und nie eine Nicht-HTTP(S)- oder lokale URL freigeben.
     #[test]
     fn fuzz_no_panic_and_only_http() {
         let seeds = [
