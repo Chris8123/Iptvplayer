@@ -69,7 +69,7 @@ private fun NoticeCard(n: HaNotice) {
     Column(
         Modifier.width(if (n.image != null) 400.dp else 340.dp)
             .clip(shape)
-            .background(AppColors.surfaceHigh.copy(alpha = 0.94f))
+            .background(AppColors.solidHigh.copy(alpha = 0.94f))
             .padding(16.dp),
     ) {
         n.image?.let { bmp ->

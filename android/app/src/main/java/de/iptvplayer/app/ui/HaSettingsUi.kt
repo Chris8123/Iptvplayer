@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -88,20 +87,16 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                     "Es wird kein Port geöffnet. Öffentliche Adressen werden abgelehnt.",
                 style = MaterialTheme.typography.bodySmall, color = AppColors.textDim,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(s.host, { s = s.copy(host = it.take(253)) }, label = { Text("Broker (IP oder Name)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
-                OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = Modifier.width(110.dp).then(exit))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(s.username, { s = s.copy(username = it.take(256)) }, label = { Text("Benutzer") }, singleLine = true,
-                    keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
-                OutlinedTextField(password, { password = it.take(256); clearPassword = false },
-                    label = { Text(if (hasPassword && !clearPassword) "Passwort (gespeichert)" else "Passwort") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
-            }
+            OutlinedTextField(s.host, { s = s.copy(host = it.take(253)) }, label = { Text("Broker (IP oder Name)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
+            OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
+            OutlinedTextField(s.username, { s = s.copy(username = it.take(256)) }, label = { Text("Benutzer") }, singleLine = true,
+                keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
+            OutlinedTextField(password, { password = it.take(256); clearPassword = false },
+                label = { Text(if (hasPassword && !clearPassword) "Passwort (gespeichert)" else "Passwort") },
+                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             if (hasPassword && password.isEmpty()) {
                 FocusRow(onClick = { clearPassword = !clearPassword }) {
                     Text("Gespeichertes Passwort löschen", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)

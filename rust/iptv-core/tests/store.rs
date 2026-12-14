@@ -1031,3 +1031,45 @@ fn watch_time_and_favourite() {
     assert_eq!((s.today_secs, s.favourite.as_deref()), (10, Some("ZDF")));
     assert_eq!(store.watch_stats(day).unwrap().today_secs, 0);
 }
+
+#[test]
+fn group_order_is_applied_and_sanitized() {
+    let port = server(|p| {
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"1","category_name":"Sport"},{"category_id":"2","category_name":"News"},{"category_id":"3","category_name":"Kinder"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            ok(r#"[{"name":"A","stream_id":1,"category_id":"1"},{"name":"B","stream_id":2,"category_id":"2"},{"name":"C","stream_id":3,"category_id":"3"}]"#)
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path.clone()).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=m3u8"), &limits()).unwrap();
+    let names = |s: &PlaylistStore| s.groups().unwrap().into_iter().map(|g| g.name.unwrap()).collect::<Vec<_>>();
+    assert_eq!(names(&store), ["Sport", "News", "Kinder"]);
+    store.set_group_order(vec!["Kinder".into(), "Unbekannt".into(), "Kinder".into(), "Sport\u{0}".into()]).unwrap();
+    assert_eq!(store.group_order().unwrap(), ["Kinder", "Unbekannt", "Sport"]);
+    assert_eq!(names(&store), ["Kinder", "Sport", "News"], "unbekannte Namen ignoriert, Rest in Playlist-Reihenfolge");
+    drop(store);
+    let store = PlaylistStore::new(path).unwrap();
+    assert_eq!(names(&store), ["Kinder", "Sport", "News"], "bleibt nach Neustart");
+    store.set_group_order(vec![]).unwrap();
+    assert_eq!(names(&store), ["Sport", "News", "Kinder"], "leer = Reihenfolge der Playlist");
+    let big: Vec<String> = (0..iptv_core::store::MAX_GROUP_ORDER + 500).map(|i| format!("g{i}")).collect();
+    store.set_group_order(big).unwrap();
+    assert_eq!(store.group_order().unwrap().len(), iptv_core::store::MAX_GROUP_ORDER);
+    store.set_group_order(vec!["x".repeat(10_000)]).unwrap();
+    assert!(store.group_order().unwrap()[0].chars().count() <= 256);
+}
+
+#[test]
+fn group_order_pure_function() {
+    use iptv_core::store::apply_group_order;
+    use iptv_core::Group;
+    let g = |n: Option<&str>| Group { name: n.map(str::to_string), channel_count: 1 };
+    let input = vec![g(Some("A")), g(None), g(Some("B"))];
+    let out = apply_group_order(input.clone(), &["B".into(), "".into()]);
+    assert_eq!(out.iter().map(|x| x.name.clone()).collect::<Vec<_>>(), [Some("B".into()), None, Some("A".into())]);
+    assert_eq!(apply_group_order(input.clone(), &[]), input);
+}

@@ -469,6 +469,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changePlaylist() = openSourceForm(iptv.playlists.active())
 
+    fun saveGroupOrder(order: List<String>) {
+        viewModelScope.launch {
+            val groups = withContext(Dispatchers.IO) {
+                runCatching { iptv.playlistStore.setGroupOrder(order); iptv.playlistStore.groups() }.getOrNull()
+            } ?: return@launch
+            _state.update { s -> if (s is UiState.Ready) s.copy(groups = groups) else s }
+        }
+    }
+
     /** Mehrere Gruppen auf einmal ein-/ausblenden (Alle, Filtertreffer). */
     fun setGroupsHidden(groups: List<String?>, hidden: Boolean) {
         if (groups.isEmpty()) return

@@ -203,7 +203,7 @@ fun GuideScreen(
     val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     // Ganzer Bildschirm (Chris' Wunsch 0.9.6): kein Overscan-Rand mehr, Fire TV/Android TV
     // gleichen den Bildbereich selbst ab.
-    BoxWithConstraints(modifier.fillMaxSize().background(AppColors.background)) {
+    BoxWithConstraints(modifier.fillMaxSize().themeBackdrop()) {
         val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
         val minSlotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
         val visibleSlots = ((maxWidth - nameCol) / minSlotW).toInt().coerceAtLeast(2)
@@ -424,8 +424,8 @@ private fun guideRowHeight(isTv: Boolean): Dp = if (isTv) 60.dp else 52.dp
 private object GuideColors {
     val block = Color(0xFF232326)
     val live = Color(0xFF1E2F47)
-    val progress = AppColors.accent.copy(alpha = 0.25f)
-    val selected = AppColors.accent
+    val progress: Color get() = AppColors.accent.copy(alpha = 0.25f)
+    val selected: Color get() = AppColors.accent
     val rowSelected = Color(0xFF2A3A52)
     val time = Color(0xFFD1D1D6)
     val description = Color(0xFFD1D1D6)

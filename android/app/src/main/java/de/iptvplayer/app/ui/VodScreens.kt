@@ -104,6 +104,7 @@ fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
         Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(AppColors.surface)
+            .glassBorder(RoundedCornerShape(22.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -247,10 +248,10 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
                     if (!searching) {
-                        CategoryList(cats, st.selected, Modifier.width(catWidth).fillMaxHeight()) { vm.select(kind, it) }
+                        CategoryList(cats, st.selected, Modifier.width(catWidth).fillMaxHeight().glassPanel()) { vm.select(kind, it) }
                         Spacer(Modifier.width(16.dp))
                     }
-                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.weight(1f).fillMaxHeight())
+                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.weight(1f).fillMaxHeight().glassPanel())
                 }
             } else if (showItems) {
                 if (phoneShowsItems) BackHandler { phoneShowsItems = false }
