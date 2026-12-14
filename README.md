@@ -108,3 +108,5 @@ Copyright (c) 2026 Chris8123. **Alle Rechte vorbehalten** – der Code ist einse
 stehen unter ihren eigenen Lizenzen, überwiegend MIT und Apache-2.0, einzelne MPL-2.0, ISC, BSD-3-Clause, Unicode-3.0.
 Die vollständigen Texte liegen in `android/app/src/main/assets/third_party_licenses.txt` und sind in der App unter
 *Einstellungen → App → Open-Source-Lizenzen* abrufbar. Neu erzeugen (Rust-Teil): `cd rust && cargo about generate -m iptv-core/Cargo.toml about.hbs`.
+
+
