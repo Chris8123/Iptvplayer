@@ -1,19 +1,3 @@
-//! Home-Assistant-Anbindung über MQTT (Phase 6).
-//!
-//! Die App ist nur **Client**: Sie verbindet sich ausgehend mit dem MQTT-Broker
-//! (z. B. dem Mosquitto-Add-on von Home Assistant). Es wird kein Port geöffnet.
-//! Über MQTT Discovery legt Home Assistant Sensoren (Sender, Sendung, Zustand),
-//! Knöpfe (Play/Pause, Stop, Sender ±), ein Textfeld (Sender wählen), einen
-//! Lautstärkeregler und ein Ereignis (Erinnerung) automatisch an.
-//!
-//! Absicherung:
-//! - nur Broker im Heimnetz (private/link-lokale Adressen, alle DNS-Antworten geprüft,
-//!   verbunden wird mit der geprüften Adresse – kein DNS-Rebinding),
-//! - Benutzer/Passwort des Brokers, optional TLS (öffentliche CA oder fest
-//!   hinterlegter SHA-256-Fingerabdruck für selbst signierte Zertifikate),
-//! - eigener, kleiner MQTT-3.1.1-Client: nur QoS 0, eingehende Pakete max. 64 KiB,
-//!   nur bekannte Befehls-Topics, Werte geprüft, Befehle begrenzt (10 pro 5 s).
-
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -28,7 +12,6 @@ use sha2::{Digest, Sha256};
 use crate::sanitize::clean_text;
 use crate::CoreError;
 
-/// Größtes eingehendes MQTT-Paket (Befehle sind wenige Bytes).
 pub const MAX_PACKET: usize = 64 * 1024;
 const KEEP_ALIVE_SECS: u16 = 30;
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -38,33 +21,28 @@ const RATE_WINDOW: Duration = Duration::from_secs(5);
 const RATE_MAX: usize = 10;
 const MAX_NAME: usize = 100;
 
-/// TLS zum Broker.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HaTls {
-    /// Unverschlüsselt (Port 1883) – nur im eigenen Heimnetz sinnvoll.
     Off,
-    /// TLS mit öffentlich gültigem Zertifikat (z. B. Let's Encrypt).
+
     System,
-    /// TLS mit fest hinterlegtem SHA-256-Fingerabdruck des Server-Zertifikats
-    /// (für selbst signierte Zertifikate des Mosquitto-Add-ons).
+
     Pinned { sha256_hex: String },
 }
 
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HaConfig {
-    /// IP-Adresse oder Name des Brokers im Heimnetz (z. B. 192.168.1.10 oder homeassistant.local).
     pub host: String,
     pub port: u16,
     pub username: Option<String>,
     pub password: Option<String>,
     pub tls: HaTls,
-    /// Anzeigename des Geräts in Home Assistant (z. B. „Fire TV Wohnzimmer“).
+
     pub device_name: String,
-    /// Feste Geräte-ID (6–32 Zeichen a–z, 0–9), bleibt über Neustarts gleich.
+
     pub device_id: String,
 }
 
-/// Debug-Ausgabe ohne Passwort (falls die Einstellungen je geloggt werden).
 impl std::fmt::Debug for HaConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HaConfig")
@@ -79,7 +57,6 @@ impl std::fmt::Debug for HaConfig {
     }
 }
 
-/// Befehl aus Home Assistant (bereits geprüft).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HaCommand {
     ChannelNumber { number: u32 },
@@ -89,33 +66,30 @@ pub enum HaCommand {
     NextChannel,
     PreviousChannel,
     Volume { percent: u8 },
-    /// Hinweis im Bild (z. B. „Waschmaschine fertig“), optional mit Bild aus dem Heimnetz.
+
     Notify { title: Option<String>, message: String, image_url: Option<String>, seconds: u32 },
 }
 
-/// Zustand der App für die Sensoren.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct HaState {
-    /// „idle“, „playing“, „paused“, „buffering“ oder „error“.
     pub status: String,
     pub channel: Option<String>,
     pub channel_number: Option<u32>,
     pub programme: Option<String>,
-    /// Film-/Folgentitel bei VOD und Catch-up.
+
     pub title: Option<String>,
     pub volume: u8,
-    /// Senderlogo (nur http(s); Zugangsdaten und Query werden nicht weitergegeben).
+
     pub logo: Option<String>,
-    /// Fortschritt in Sekunden: Film/Folge oder laufende Sendung.
+
     pub position_secs: Option<u32>,
     pub duration_secs: Option<u32>,
-    /// Verbindung zum Anbieter: zuletzt ok / Fehler, `None` = unbekannt.
+
     pub provider_ok: Option<bool>,
     pub watch_minutes_today: u32,
     pub favourite_channel: Option<String>,
 }
 
-/// Rückmeldungen an die App (in Kotlin implementiert). Wird aus dem MQTT-Thread aufgerufen.
 #[uniffi::export(with_foreign)]
 pub trait HaListener: Send + Sync {
     fn on_command(&self, command: HaCommand);
@@ -141,7 +115,6 @@ pub struct HaClient {
 
 #[uniffi::export]
 impl HaClient {
-    /// Prüft die Einstellungen (ohne zu verbinden).
     #[uniffi::constructor]
     pub fn new(config: HaConfig, listener: Arc<dyn HaListener>) -> Result<Arc<Self>, CoreError> {
         let cfg = check_config(config)?;
@@ -158,7 +131,6 @@ impl HaClient {
         }))
     }
 
-    /// Startet die Verbindung im Hintergrund (verbindet bei Abbruch selbst neu).
     pub fn start(&self) {
         if self.running.swap(true, Ordering::SeqCst) {
             return;
@@ -172,9 +144,6 @@ impl HaClient {
         *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = handle;
     }
 
-    /// Trennt (meldet „offline“) und wartet, bis der Hintergrund-Thread beendet ist –
-    /// sonst könnte das „offline“ der alten Verbindung nach dem „online“ einer neuen
-    /// ankommen. Nicht im Main-Thread aufrufen (kann einige Sekunden dauern).
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(h) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -182,14 +151,12 @@ impl HaClient {
         }
     }
 
-    /// Aktuellen Zustand senden (der letzte wird nach einem Neuverbinden wiederholt).
     pub fn publish_state(&self, state: HaState) {
         let s = state_json(&state);
         *self.last_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
         self.send(Outbound::State(s));
     }
 
-    /// Erinnerung an eine gemerkte Sendung als Ereignis an Home Assistant.
     pub fn publish_reminder(&self, title: String, channel: String, start_unix: i64) {
         let ev = json!({
             "event_type": "reminder",
@@ -203,7 +170,6 @@ impl HaClient {
 
 impl HaClient {
     fn send(&self, m: Outbound) {
-        // Voll (Broker nicht erreichbar): verwerfen statt Speicher zu füllen.
         if let Err(TrySendError::Full(_)) = self.tx.try_send(m) {}
     }
 }
@@ -218,7 +184,6 @@ fn ha_err(m: impl Into<String>) -> CoreError {
     CoreError::Network { message: m.into() }
 }
 
-/// Einstellungen prüfen und vereinheitlichen.
 pub fn check_config(mut c: HaConfig) -> Result<HaConfig, CoreError> {
     c.host = c.host.trim().trim_start_matches('[').trim_end_matches(']').to_string();
     let host_ok = !c.host.is_empty()
@@ -253,8 +218,6 @@ pub fn check_config(mut c: HaConfig) -> Result<HaConfig, CoreError> {
     Ok(c)
 }
 
-/// Nur Heimnetz: private IPv4 (10/8, 172.16/12, 192.168/16), link-lokal, IPv6 ULA/link-lokal.
-/// Kein Loopback (das wäre das Gerät selbst), keine öffentlichen Adressen.
 pub fn is_home_network(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(a) => a.is_private() || a.is_link_local(),
@@ -268,7 +231,6 @@ pub fn is_home_network(ip: IpAddr) -> bool {
     }
 }
 
-/// Löst den Broker auf; alle Adressen müssen im Heimnetz liegen.
 pub fn resolve_home(host: &str, port: u16) -> Result<Vec<SocketAddr>, CoreError> {
     let addrs: Vec<SocketAddr> = (host, port)
         .to_socket_addrs()
@@ -280,16 +242,13 @@ pub fn resolve_home(host: &str, port: u16) -> Result<Vec<SocketAddr>, CoreError>
     }
     #[cfg(test)]
     if port == tests::LOOPBACK_PORT.load(Ordering::SeqCst) && addrs.iter().all(|a| a.ip().is_loopback()) {
-        return Ok(addrs); // nur für den Test-Broker (nicht in der App enthalten)
+        return Ok(addrs);
     }
     if addrs.iter().any(|a| !is_home_network(a.ip())) {
         return Err(ha_err("Broker liegt nicht im Heimnetz – aus Sicherheitsgründen gesperrt"));
     }
     Ok(addrs)
 }
-
-// ---------------------------------------------------------------------------
-// MQTT 3.1.1 (Ausschnitt)
 
 fn put_str(out: &mut Vec<u8>, s: &[u8]) {
     out.extend_from_slice(&(s.len().min(u16::MAX as usize) as u16).to_be_bytes());
@@ -317,8 +276,8 @@ fn packet(header: u8, body: &[u8]) -> Vec<u8> {
 pub(crate) fn connect_packet(cfg: &HaConfig, will_topic: &str) -> Vec<u8> {
     let mut b = Vec::new();
     put_str(&mut b, b"MQTT");
-    b.push(4); // 3.1.1
-    let mut flags = 0x02 | 0x04 | 0x20; // clean session, will, will retain (QoS 0)
+    b.push(4);
+    let mut flags = 0x02 | 0x04 | 0x20;
     if cfg.username.is_some() {
         flags |= 0x80;
     }
@@ -349,11 +308,10 @@ pub(crate) fn publish_packet(topic: &str, payload: &[u8], retain: bool) -> Vec<u
 fn subscribe_packet(filter: &str) -> Vec<u8> {
     let mut b = vec![0, 1];
     put_str(&mut b, filter.as_bytes());
-    b.push(0); // QoS 0
+    b.push(0);
     packet(0x82, &b)
 }
 
-/// Ein vollständiges Paket aus dem Puffer lösen. `Ok(None)` = noch unvollständig.
 pub(crate) fn take_packet(buf: &mut VecDeque<u8>) -> Result<Option<(u8, Vec<u8>)>, CoreError> {
     if buf.len() < 2 {
         return Ok(None);
@@ -385,7 +343,6 @@ pub(crate) fn take_packet(buf: &mut VecDeque<u8>) -> Result<Option<(u8, Vec<u8>)
     Ok(Some((header, body)))
 }
 
-/// Eingehendes PUBLISH zerlegen: (Topic, Nutzdaten, Paket-ID bei QoS 1).
 pub(crate) fn parse_publish(header: u8, body: &[u8]) -> Option<(String, Vec<u8>, Option<u16>)> {
     let tl = usize::from(u16::from_be_bytes([*body.first()?, *body.get(1)?]));
     let topic = std::str::from_utf8(body.get(2..2 + tl)?).ok()?.to_string();
@@ -401,7 +358,6 @@ pub(crate) fn parse_publish(header: u8, body: &[u8]) -> Option<(String, Vec<u8>,
     Some((topic, body.get(rest..)?.to_vec(), id))
 }
 
-/// Befehl aus Topic + Nutzdaten (nur bekannte Topics, Werte geprüft).
 pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaCommand> {
     let name = topic.strip_prefix(base)?.strip_prefix("/set/")?;
     let limit = if name == "notify" { MAX_NOTIFY_PAYLOAD } else { 256 };
@@ -435,12 +391,10 @@ pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaComman
     }
 }
 
-/// Größte Nutzlast eines Hinweises (Text + Bild-URL als JSON).
 const MAX_NOTIFY_PAYLOAD: usize = 2048;
 const MAX_NOTIFY_TEXT: usize = 300;
 const NOTIFY_DEFAULT_SECS: u32 = 10;
 
-/// Hinweis: reiner Text oder JSON `{"title", "message", "image", "seconds"}`.
 fn parse_notify(text: &str) -> Option<HaCommand> {
     let (title, message, image, seconds) = match serde_json::from_str::<serde_json::Value>(text) {
         Ok(serde_json::Value::Object(o)) => {
@@ -452,7 +406,7 @@ fn parse_notify(text: &str) -> Option<HaCommand> {
     };
     let title = title.map(|t| clean_text(&t, MAX_NAME)).filter(|t| !t.is_empty());
     let message = clean_text(&message, MAX_NOTIFY_TEXT);
-    // Ungültige Bild-URL: Hinweis trotzdem zeigen, nur ohne Bild.
+
     let image_url = image.and_then(|u| crate::ha_image::check_image_url(&u)).map(|u| u.to_string());
     if message.is_empty() && title.is_none() && image_url.is_none() {
         return None;
@@ -461,8 +415,6 @@ fn parse_notify(text: &str) -> Option<HaCommand> {
     Some(HaCommand::Notify { title, message, image_url, seconds })
 }
 
-/// Logo-URL für Home Assistant: nur http(s), ohne Zugangsdaten, Query und Fragment
-/// (Anbieter hängen dort manchmal Tokens an).
 fn public_logo(raw: &str) -> Option<String> {
     let mut u = url::Url::parse(raw).ok()?;
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
@@ -494,7 +446,7 @@ fn state_json(s: &HaState) -> String {
         "programme": t(&s.programme),
         "title": t(&s.title),
         "volume": s.volume.min(100),
-        // 0–1 für den Universal Media Player (Attribut am Sender-Sensor).
+
         "volume_level": f64::from(s.volume.min(100)) / 100.0,
         "logo": s.logo.as_deref().and_then(public_logo),
         "position": pos,
@@ -507,7 +459,6 @@ fn state_json(s: &HaState) -> String {
     .to_string()
 }
 
-/// Discovery-Nachrichten (Topic, JSON) für Home Assistant.
 pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     let id = &cfg.device_id;
     let base = format!("iptvplayer/{id}");
@@ -525,7 +476,7 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
         let o = extra.as_object_mut().expect("Objekt");
         o.insert("name".into(), json!(name));
         o.insert("unique_id".into(), json!(format!("iptvplayer_{id}_{obj}")));
-        // „object_id“ ist seit HA 2025.10 abgelöst.
+
         o.insert("default_entity_id".into(), json!(format!("{component}.iptvplayer_{obj}")));
         o.insert("availability_topic".into(), json!(avail));
         o.insert("device".into(), device.clone());
@@ -561,9 +512,6 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Verbindung
-
 trait Conn: Read + Write + Send {}
 impl<T: Read + Write + Send> Conn for T {}
 
@@ -596,7 +544,7 @@ fn open_conn(cfg: &HaConfig) -> Result<Box<dyn Conn>, CoreError> {
             let conf = tls_config(tls)?;
             let name = rustls::pki_types::ServerName::try_from(cfg.host.clone()).map_err(|_| ha_err("Ungültiger Broker-Name für TLS"))?;
             let mut conn = rustls::ClientConnection::new(Arc::new(conf), name).map_err(|_| ha_err("TLS konnte nicht starten"))?;
-            // Handshake vollständig mit langer Zeitgrenze (die kurze Lese-Zeitgrenze würde ihn abbrechen).
+
             let mut tcp = tcp;
             tcp.set_read_timeout(Some(Duration::from_secs(10))).ok();
             while conn.is_handshaking() {
@@ -628,8 +576,6 @@ fn tls_config(tls: &HaTls) -> Result<rustls::ClientConfig, CoreError> {
     })
 }
 
-/// Akzeptiert genau das Zertifikat mit dem hinterlegten SHA-256-Fingerabdruck;
-/// die Handshake-Signatur wird trotzdem normal geprüft.
 #[derive(Debug)]
 struct PinnedVerifier {
     pin: String,
@@ -676,7 +622,6 @@ impl rustls::client::danger::ServerCertVerifier for PinnedVerifier {
     }
 }
 
-/// Liest, was da ist (Zeitüberschreitung = nichts Neues). `Err` = Verbindung weg.
 fn fill(conn: &mut dyn Conn, buf: &mut VecDeque<u8>) -> Result<bool, CoreError> {
     let mut tmp = [0u8; 4096];
     match conn.read(&mut tmp) {
@@ -814,7 +759,7 @@ fn session(
                 3 => {
                     let Some((topic, payload, id)) = parse_publish(h, &body) else { continue };
                     if let Some(id) = id {
-                        w(&mut conn, &packet(0x40, &id.to_be_bytes()))?; // PUBACK
+                        w(&mut conn, &packet(0x40, &id.to_be_bytes()))?;
                     }
                     if let Some(cmd) = parse_command(&base, &topic, &payload) {
                         if rate.allow(Instant::now()) {
@@ -844,7 +789,6 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::AtomicU16;
 
-    /// Port des Test-Brokers, für den Loopback erlaubt ist (nur Test-Build).
     pub(super) static LOOPBACK_PORT: AtomicU16 = AtomicU16::new(0);
     static BROKER_LOCK: Mutex<()> = Mutex::new(());
 
@@ -882,7 +826,6 @@ mod tests {
         }
     }
 
-    /// Startet Client + Test-Broker; `broker` bekommt den Socket nach dem CONNECT.
     fn with_broker(tls: HaTls, broker: impl FnOnce(&mut dyn ReadWrite, Vec<u8>) + Send + 'static, srv_tls: Option<Arc<rustls::ServerConfig>>) -> (Arc<Rec>, Arc<HaClient>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -985,7 +928,7 @@ mod tests {
             HaTls::Off,
             |s, _| {
                 s.write_all(&[0x20, 2, 0, 0]).unwrap();
-                // PUBLISH mit angeblich 100 000 Bytes
+
                 s.write_all(&[0x30, 0xa0, 0x8d, 0x06]).unwrap();
                 std::thread::sleep(Duration::from_secs(2));
             },
@@ -1013,7 +956,7 @@ mod tests {
                 .with_single_cert(vec![der], key)
                 .unwrap(),
         );
-        // richtiger Fingerabdruck → verbunden
+
         let (rec, client) = with_broker(HaTls::Pinned { sha256_hex: pin.clone() }, |s, _| {
             s.write_all(&[0x20, 2, 0, 0]).unwrap();
             s.flush().unwrap();
@@ -1021,14 +964,14 @@ mod tests {
         }, Some(srv.clone()));
         wait_until("TLS verbunden", || rec.conns.lock().unwrap().iter().any(|c| c.0));
         client.stop();
-        // falscher Fingerabdruck → abgelehnt, kein CONNECT (Passwort) gesendet
+
         let wrong = "0".repeat(64);
         let (rec, client) = with_broker(HaTls::Pinned { sha256_hex: wrong }, |_, _| panic!("CONNECT trotz falschem Zertifikat"), Some(srv.clone()));
         wait_until("TLS abgelehnt", || !rec.conns.lock().unwrap().is_empty());
         client.stop();
         let (ok, m) = rec.conns.lock().unwrap()[0].clone();
         assert!(!ok && m.contains("Fingerabdruck"), "{m}");
-        // System-CAs → selbst signiert abgelehnt
+
         let (rec, client) = with_broker(HaTls::System, |_, _| panic!("CONNECT trotz ungültigem Zertifikat"), Some(srv));
         wait_until("TLS System abgelehnt", || !rec.conns.lock().unwrap().is_empty());
         client.stop();
@@ -1085,18 +1028,18 @@ mod tests {
         assert_eq!(h, 0x31);
         let (t, payload, id) = parse_publish(h, &body).unwrap();
         assert_eq!((t.as_str(), payload.len(), id), ("a/b", 300, None));
-        // unvollständig → warten
+
         let mut q: VecDeque<u8> = p[..10].iter().copied().collect();
         assert_eq!(take_packet(&mut q).unwrap(), None);
-        // zu groß / kaputte Längenangabe
+
         let mut q: VecDeque<u8> = [0x30, 0xff, 0xff, 0xff, 0x7f].into_iter().collect();
         assert!(take_packet(&mut q).is_err());
         let mut q: VecDeque<u8> = [0x30, 0x80, 0x80, 0x80, 0x80, 0x01].into_iter().collect();
         assert!(take_packet(&mut q).is_err());
-        // kaputtes PUBLISH (Topic länger als Paket)
+
         assert_eq!(parse_publish(0x30, &[0xff, 0xff, b'a']), None);
         assert_eq!(parse_publish(0x32, &[0, 1, b'a']), None, "QoS 1 ohne Paket-ID");
-        // CONNECT enthält Will + Login
+
         let c = connect_packet(&check_config(cfg()).unwrap(), "iptvplayer/x/availability");
         assert_eq!(c[0], 0x10);
         assert!(c.windows(7).any(|w| w == b"offline"));
@@ -1104,7 +1047,6 @@ mod tests {
 
     #[test]
     fn parser_survives_garbage() {
-        // Einfacher Zufallsgenerator (reproduzierbar, ohne zusätzliche Abhängigkeit).
         let mut x: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = || {
             x ^= x << 13;
@@ -1204,7 +1146,7 @@ mod tests {
                 seconds: 120,
             })
         );
-        // Ungültiges Bild wird verworfen, Text bleibt.
+
         assert_eq!(
             parse_command(b, &t, br#"{"message":"x","image":"file:///etc/passwd","seconds":-5}"#),
             Some(HaCommand::Notify { title: None, message: "x".into(), image_url: None, seconds: 3 })

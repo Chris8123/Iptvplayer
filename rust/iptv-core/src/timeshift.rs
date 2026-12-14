@@ -1,12 +1,3 @@
-//! Timeshift: Live-TV pausieren und zurückspulen.
-//!
-//! Der laufende Sender (MPEG-TS) wird auf dem Gerät mitgeschnitten und in kurze
-//! Stücke (~4 s, an Videoanfängen) geteilt. Daraus entsteht eine lokale HLS-Liste
-//! (`live.m3u8`) mit gleitendem Fenster, die der Player wie einen Live-Stream mit
-//! Zurückspulen abspielt. Eine einzige Verbindung zum Anbieter (wie beim normalen
-//! Live-TV), Größe und Dauer sind begrenzt, alles liegt im Cache der App und wird
-//! beim Beenden gelöscht.
-
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -19,29 +10,26 @@ use crate::net::FetchLimits;
 use crate::CoreError;
 
 const PACKET: usize = 188;
-/// Zieldauer eines Stücks in Sekunden.
+
 const TARGET_SECS: f64 = 4.0;
-/// Ohne passenden Schnittpunkt spätestens hier schneiden (Bytes).
+
 const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
-/// Mehr Fehlversuche hintereinander beenden die Aufnahme.
+
 const MAX_RECONNECTS: u32 = 8;
 pub const PLAYLIST_NAME: &str = "live.m3u8";
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TimeshiftStatus {
-    /// Pfad der lokalen HLS-Liste.
     pub playlist: String,
-    /// Aufgenommene Stücke im Fenster.
+
     pub segments: u32,
-    /// Gepufferte Dauer in Sekunden.
+
     pub buffered_secs: f64,
-    /// Aufnahme läuft (noch verbunden oder verbindet neu).
+
     pub recording: bool,
-    /// Letzter Fehler (ohne Zugangsdaten), falls die Aufnahme endete.
+
     pub error: Option<String>,
 }
-
-// ------------------------------------------------------------ Ringpuffer
 
 #[derive(Debug, Clone)]
 struct Segment {
@@ -51,20 +39,19 @@ struct Segment {
     discontinuity: bool,
 }
 
-/// Fertige Stücke im Fenster plus HLS-Liste.
 struct Window {
     dir: PathBuf,
     segs: VecDeque<Segment>,
     max_secs: f64,
     max_bytes: u64,
-    /// Zahl der aus dem Fenster gefallenen Diskontinuitäten (EXT-X-DISCONTINUITY-SEQUENCE).
+
     dropped_discontinuities: u64,
 }
 
 impl Window {
     fn push(&mut self, seg: Segment) -> std::io::Result<()> {
         self.segs.push_back(seg);
-        // Ältestes entfernen, solange Dauer oder Größe zu groß sind (mind. 3 Stücke behalten).
+
         while self.segs.len() > 3
             && (self.secs() > self.max_secs || self.bytes() > self.max_bytes)
         {
@@ -102,7 +89,6 @@ impl Window {
         out
     }
 
-    /// Atomar schreiben: Der Player liest nie eine halbe Liste.
     fn write_playlist(&self) -> std::io::Result<()> {
         let tmp = self.dir.join("live.m3u8.tmp");
         fs::write(&tmp, self.playlist())?;
@@ -114,10 +100,6 @@ fn segment_name(seq: u64) -> String {
     format!("seg{seq}.ts")
 }
 
-// ------------------------------------------------------------ TS teilen
-
-/// Teilt einen MPEG-TS-Datenstrom in HLS-Stücke. Jedes Stück beginnt mit PAT und PMT
-/// und (wenn erkennbar) mit einem Videoanfang, damit der Player überall einsteigen kann.
 struct Segmenter {
     carry: Vec<u8>,
     synced: bool,
@@ -157,7 +139,6 @@ impl Segmenter {
         }
     }
 
-    /// Neue Verbindung: Reste verwerfen, nächstes Stück als Diskontinuität markieren.
     fn reconnect(&mut self, dir: &Path) -> std::io::Result<Option<Segment>> {
         self.carry.clear();
         self.synced = false;
@@ -166,14 +147,12 @@ impl Segmenter {
         Ok(done)
     }
 
-    /// Daten einspeisen; liefert fertig geschriebene Stücke.
     fn feed(&mut self, data: &[u8], dir: &Path) -> std::io::Result<Vec<Segment>> {
         let mut out = Vec::new();
         self.carry.extend_from_slice(data);
         let mut i = 0;
         while self.carry.len() - i >= PACKET {
             if !self.synced {
-                // Drei Sync-Bytes im Abstand von 188 Bytes (bzw. bis zum Pufferende).
                 let ok = self.carry[i] == 0x47
                     && (1..3).all(|k| self.carry.get(i + k * PACKET).is_none_or(|b| *b == 0x47));
                 if !ok {
@@ -217,8 +196,7 @@ impl Segmenter {
             }
         }
         self.seen_rai |= p.rai;
-        // Schnittpunkt: Anfang eines Video-PES (bei Sendern mit Kennzeichnung nur Keyframes);
-        // Radio ohne Video: Anfang eines Audio-PES.
+
         let candidate = match pes {
             Some((sid, _)) if (0xE0..=0xEF).contains(&sid) => p.rai || !self.seen_rai,
             Some((sid, _)) if (0xC0..=0xDF).contains(&sid) => !self.seen_video,
@@ -274,13 +252,11 @@ impl Segmenter {
         self.finish_at(dir, None)
     }
 
-    /// Schließt das offene Stück; `end_pts` = Zeitstempel des ersten Pakets danach.
     fn finish_at(&mut self, dir: &Path, end_pts: Option<u64>) -> std::io::Result<Option<Segment>> {
         let Some(mut c) = self.cur.take() else { return Ok(None) };
         c.file.flush()?;
         let secs = c.secs(end_pts);
         if c.bytes <= 2 * PACKET as u64 || secs <= 0.0 {
-            // Nur Tabellen oder keine Dauer: verwerfen.
             let _ = fs::remove_file(dir.join(segment_name(c.seq)));
             return Ok(None);
         }
@@ -289,12 +265,10 @@ impl Segmenter {
 }
 
 impl Open {
-    /// Dauer bis `end_pts` (sonst bis zum letzten PTS); ohne brauchbare Zeitstempel die
-    /// verstrichene Zeit (Live kommt in Echtzeit).
     fn secs(&self, end_pts: Option<u64>) -> f64 {
         let by_pts = match (self.first_pts, end_pts.or(self.last_pts)) {
             (Some(a), Some(b)) => {
-                let d = b.wrapping_sub(a) & ((1u64 << 33) - 1); // 33-Bit-Uhr läuft über
+                let d = b.wrapping_sub(a) & ((1u64 << 33) - 1);
                 Some(d as f64 / 90_000.0)
             }
             _ => None,
@@ -332,7 +306,6 @@ impl<'a> Packet<'a> {
     }
 }
 
-/// PMT-PID des ersten Programms aus einer PAT.
 fn pat_pmt_pid(payload: &[u8]) -> Option<u16> {
     let ptr = usize::from(*payload.first()?);
     let sec = payload.get(1 + ptr..)?;
@@ -353,7 +326,6 @@ fn pat_pmt_pid(payload: &[u8]) -> Option<u16> {
     None
 }
 
-/// Stream-ID und PTS am Anfang eines PES-Pakets.
 fn pes_start(payload: &[u8]) -> Option<(u8, Option<u64>)> {
     if payload.len() < 9 || payload[0..3] != [0, 0, 1] {
         return None;
@@ -375,8 +347,6 @@ fn pes_start(payload: &[u8]) -> Option<(u8, Option<u64>)> {
     Some((sid, pts))
 }
 
-// ------------------------------------------------------------ Aufnahme
-
 struct Shared {
     window: Mutex<Window>,
     stop: AtomicBool,
@@ -384,7 +354,6 @@ struct Shared {
     error: Mutex<Option<String>>,
 }
 
-/// Laufende Aufnahme eines Senders. Endet mit `stop()` (oder beim Freigeben).
 #[derive(uniffi::Object)]
 pub struct Timeshift {
     shared: Arc<Shared>,
@@ -393,17 +362,13 @@ pub struct Timeshift {
 
 #[uniffi::export]
 impl Timeshift {
-    /// Startet die Aufnahme von `stored_url` (Platzhalter erlaubt) in `dir` (wird geleert).
-    /// `max_secs`/`max_bytes`: Fenstergröße; die App rechnet freien Speicher ein.
     #[uniffi::constructor]
     pub fn start(stored_url: String, playlist_url: String, dir: String, max_secs: u32, max_bytes: u64) -> Result<Arc<Self>, CoreError> {
         let src = crate::player::prepare_stream(stored_url, playlist_url, None, None)?;
         if src.is_hls {
-            // HLS-Sender haben eigene Stücke; dafür gibt es hier keinen Mitschnitt.
             return Err(CoreError::Vod { message: "Timeshift gibt es nur für TS-Sender".into() });
         }
-        // Eigener Unterordner je Aufnahme: Eine alte Aufnahme, die gerade noch endet,
-        // kann so nie in den neuen Puffer schreiben. Reste früherer Aufnahmen weg.
+
         let base = PathBuf::from(dir);
         let _ = fs::remove_dir_all(&base);
         static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -441,7 +406,6 @@ impl Timeshift {
         }
     }
 
-    /// Beendet die Aufnahme und löscht den Puffer.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         let _ = fs::remove_dir_all(&self.dir);
@@ -506,7 +470,7 @@ fn record(url: &str, dir: &Path, shared: &Shared) {
                 Err(e) => break 'outer Err(format!("Speichern fehlgeschlagen: {e}")),
             }
         }
-        // Verbindung weg: neu verbinden, im Puffer als Diskontinuität markieren.
+
         if let Ok(Some(s)) = seg.reconnect(dir) {
             let mut w = shared.window.lock().unwrap_or_else(|e| e.into_inner());
             let _ = w.push(s);
@@ -546,7 +510,7 @@ mod tests {
         p[2] = pid as u8;
         let mut at = 4;
         if rai {
-            p[3] = 0x30; // Adaptationsfeld + Nutzdaten
+            p[3] = 0x30;
             p[4] = 1;
             p[5] = 0x40;
             at = 6;
@@ -558,7 +522,6 @@ mod tests {
     }
 
     fn pat() -> [u8; PACKET] {
-        // pointer 0, table 0, Länge 13, tsid, Version, Sektion, letzte, Programm 1 → PMT-PID 0x100, CRC
         pkt(0, true, false, &[0, 0x00, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE1, 0x00, 1, 2, 3, 4])
     }
 
@@ -572,7 +535,6 @@ mod tests {
         v
     }
 
-    /// TS mit PAT/PMT und je Sekunde einem Video-Keyframe (PTS in 90 kHz).
     fn stream(seconds: u64, start_pts: u64) -> Vec<u8> {
         let mut out = Vec::new();
         for s in 0..seconds {
@@ -600,7 +562,7 @@ mod tests {
         let dir = tmp("split");
         let mut seg = Segmenter::new();
         let mut w = Window { dir: dir.clone(), segs: VecDeque::new(), max_secs: 3600.0, max_bytes: u64::MAX, dropped_discontinuities: 0 };
-        // Etwas Müll vorweg und Daten in krummen Häppchen (wie aus dem Netz).
+
         let mut data = vec![1, 2, 3];
         data.extend(stream(21, 0));
         for chunk in data.chunks(1000) {
@@ -608,7 +570,7 @@ mod tests {
                 w.push(s).unwrap();
             }
         }
-        // 21 s Keyframes je Sekunde → Stücke à 4 s (das letzte ist noch offen).
+
         assert_eq!(w.segs.len(), 5);
         assert!(w.segs.iter().all(|s| (s.secs - 4.0).abs() < 0.01), "{:?}", w.segs);
         let first = fs::read(dir.join("seg0.ts")).unwrap();
@@ -629,7 +591,7 @@ mod tests {
         for s in seg.feed(&stream(9, 0), &dir).unwrap() {
             w.push(s).unwrap();
         }
-        // Verbindung neu: PTS springt (anderer Server), Uhr läuft über 2^33.
+
         if let Some(s) = seg.reconnect(&dir).unwrap() {
             w.push(s).unwrap();
         }
@@ -645,8 +607,6 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Echte Aufnahme prüfen: `TS_SAMPLE=/pfad/datei.ts cargo test -- --ignored real_ts`;
-    /// danach z. B. `ffprobe <ausgabe>/live.m3u8`.
     #[test]
     #[ignore]
     fn real_ts_sample() {
@@ -669,11 +629,11 @@ mod tests {
     fn garbage_and_size_limits_are_safe() {
         let dir = tmp("garbage");
         let mut seg = Segmenter::new();
-        // Zufällige Bytes ohne Tabellen: kein Stück, kein Absturz.
+
         let mut x: u32 = 12345;
         let junk: Vec<u8> = (0..200_000).map(|_| { x = x.wrapping_mul(1_103_515_245).wrapping_add(12345); (x >> 16) as u8 }).collect();
         assert!(seg.feed(&junk, &dir).unwrap().is_empty());
-        // Kaputte Pakete mit Sync-Byte und unsinnigen Längen.
+
         let mut bad = [0x47u8; PACKET];
         bad[3] = 0x30;
         bad[4] = 250;

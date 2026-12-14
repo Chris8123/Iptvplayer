@@ -15,7 +15,6 @@ fuzz_target!(|data: &[u8]| {
     let sum: u64 = pl.groups.iter().map(|g| g.channel_count as u64).sum();
     assert_eq!(sum, pl.channels.len() as u64);
     for c in &pl.channels {
-        // Invarianten: nur erlaubte Schemes, keine Steuerzeichen, Längen begrenzt.
         assert!(validate_stream_url(&c.url).is_some(), "unsichere URL: {:?}", c.url);
         assert!(!c.name.is_empty() && c.name.chars().count() <= MAX_NAME_LEN && clean(&c.name));
         if let Some(g) = &c.group { assert!(g.chars().count() <= MAX_GROUP_LEN && clean(g)); }

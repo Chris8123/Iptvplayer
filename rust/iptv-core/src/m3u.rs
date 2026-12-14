@@ -1,24 +1,16 @@
-//! M3U/M3U8-Playlist-Parser (Extended M3U mit IPTV-Attributen).
-//!
-//! Reiner Parser ohne I/O. Alle Eingaben gelten als nicht vertrauenswürdig:
-//! Größen sind begrenzt, Steuerzeichen werden entfernt und nur erlaubte
-//! URL-Schemes werden übernommen.
-
 use std::collections::HashMap;
 use std::io::BufRead;
 
 use crate::sanitize::{clean_text, validate_logo_url, validate_stream_url};
 
-/// Obergrenzen gegen Speicher-/CPU-Erschöpfung durch präparierte Listen.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// Maximale Länge einer Zeile in Bytes; längere Zeilen werden verworfen.
     pub max_line_len: usize,
-    /// Maximale Anzahl Kanäle; danach wird abgeschnitten (`truncated = true`).
+
     pub max_channels: usize,
-    /// Maximale Anzahl unterschiedlicher Gruppen.
+
     pub max_groups: usize,
-    /// Maximale Anzahl EPG-URLs aus dem Header.
+
     pub max_epg_urls: usize,
 }
 
@@ -51,7 +43,6 @@ pub struct Channel {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Group {
-    /// `None` = Kanäle ohne Gruppe.
     pub name: Option<String>,
     pub channel_count: u32,
 }
@@ -59,12 +50,12 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Playlist {
     pub epg_urls: Vec<String>,
-    /// Gruppen in Reihenfolge ihres ersten Auftretens.
+
     pub groups: Vec<Group>,
     pub channels: Vec<Channel>,
-    /// Einträge, die wegen ungültiger/unsicherer Daten verworfen wurden.
+
     pub skipped_entries: u32,
-    /// `true`, wenn die Liste wegen `max_channels` abgeschnitten wurde.
+
     pub truncated: bool,
 }
 
@@ -83,7 +74,6 @@ struct PendingInfo {
     referrer: Option<String>,
 }
 
-/// Fehler beim streamenden Parsen: Formatfehler oder Lesefehler der Quelle.
 #[derive(Debug)]
 pub enum StreamError {
     Parse(ParseError),
@@ -93,14 +83,11 @@ pub enum StreamError {
 pub fn parse(input: &[u8], limits: &Limits) -> Result<Playlist, ParseError> {
     parse_reader(input, limits).map_err(|e| match e {
         StreamError::Parse(p) => p,
-        // Lesen aus einem Slice kann nicht fehlschlagen.
+
         StreamError::Io(_) => unreachable!(),
     })
 }
 
-/// Liest die nächste Zeile (ohne `\n`) nach `buf`. Zeilen über `max` Bytes werden
-/// nicht gepuffert, sondern nur überlesen (Rückgabe `Some(true)`), damit eine
-/// präparierte Riesenzeile keinen Speicher frisst. `None` = Ende der Daten.
 fn next_line<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -> std::io::Result<Option<bool>> {
     buf.clear();
     let mut too_long = false;
@@ -133,8 +120,6 @@ fn next_line<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -> std::io::R
     }
 }
 
-/// Parst eine Playlist zeilenweise aus `reader`, ohne sie komplett im Speicher
-/// zu halten. Bei Erreichen von `max_channels` wird das Lesen abgebrochen.
 pub fn parse_reader<R: BufRead>(reader: R, limits: &Limits) -> Result<Playlist, StreamError> {
     let mut channels: Vec<Channel> = Vec::new();
     let mut pl = parse_stream(reader, limits, |c| {
@@ -145,9 +130,6 @@ pub fn parse_reader<R: BufRead>(reader: R, limits: &Limits) -> Result<Playlist, 
     Ok(pl)
 }
 
-/// Wie [`parse_reader`], gibt aber jeden Kanal sofort an `sink` weiter statt ihn
-/// zu sammeln (z. B. direkt in die Datenbank). Gibt `sink` `false` zurück, wird
-/// abgebrochen (`truncated = true`). Das Ergebnis enthält keine Kanäle.
 pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
     mut reader: R,
     limits: &Limits,
@@ -171,7 +153,6 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
         let raw: &[u8] = if first_line { buf.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&buf) } else { &buf };
         first_line = false;
         if too_long {
-            // Überlange Zeile: zugehörigen Eintrag verwerfen.
             if pending.take().is_some() || !raw.starts_with(b"#") {
                 skipped = skipped.saturating_add(1);
             }
@@ -210,7 +191,6 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
         if let Some(rest) = strip_prefix_ci(line, "#EXTINF:") {
             saw_extinf = true;
             if pending.is_some() {
-                // Vorheriges #EXTINF ohne URL.
                 skipped = skipped.saturating_add(1);
             }
             pending = Some(parse_extinf(rest));
@@ -236,10 +216,9 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
             continue;
         }
         if line.starts_with('#') {
-            continue; // Andere Kommentare/Direktiven (#KODIPROP, #EXT-X-…) ignorieren.
+            continue;
         }
 
-        // URL-Zeile
         let info = pending.take().unwrap_or_default();
         let Some(url) = validate_stream_url(line) else {
             skipped = skipped.saturating_add(1);
@@ -336,9 +315,7 @@ fn fallback_name(url: &str) -> String {
     if n.is_empty() { "Unbenannt".to_string() } else { n }
 }
 
-/// `#EXTINF:` bereits entfernt. Format: `<dauer> key="wert" key2=wert2,Titel`
 fn parse_extinf(rest: &str) -> PendingInfo {
-    // Dauer überspringen (bis Leerzeichen oder Komma).
     let after_dur = rest
         .find(|c: char| c.is_whitespace() || c == ',')
         .map(|i| &rest[i..])
@@ -351,9 +328,6 @@ fn parse_extinf(rest: &str) -> PendingInfo {
     }
 }
 
-/// Liest `key="wert"`-Paare bis zum ersten Komma außerhalb von Anführungszeichen.
-/// Liefert die Attribute (Schlüssel klein geschrieben, erster gewinnt) und den Titel.
-/// Läuft in O(n) über die Eingabe.
 fn parse_attributes(s: &str) -> (HashMap<String, String>, Option<&str>) {
     let mut attrs = HashMap::new();
     let b = s.as_bytes();
@@ -369,9 +343,9 @@ fn parse_attributes(s: &str) -> (HashMap<String, String>, Option<&str>) {
                 }
                 let key = &s[key_start..i];
                 if i >= b.len() || b[i] != b'=' {
-                    continue; // Schlüssel ohne Wert: ignorieren.
+                    continue;
                 }
-                i += 1; // '='
+                i += 1;
                 let value = if i < b.len() && (b[i] == b'"' || b[i] == b'\'') {
                     let q = b[i];
                     i += 1;
@@ -381,7 +355,7 @@ fn parse_attributes(s: &str) -> (HashMap<String, String>, Option<&str>) {
                     }
                     let v = &s[vs..i];
                     if i < b.len() {
-                        i += 1; // schließendes Anführungszeichen
+                        i += 1;
                     }
                     v
                 } else {
@@ -427,7 +401,7 @@ mod tests {
         assert_eq!(pl.channels[0].name, "Das Erste HD");
         assert_eq!(pl.channels[0].tvg_id.as_deref(), Some("das.erste"));
         assert_eq!(pl.channels[0].logo.as_deref(), Some("https://logo.example/ard.png"));
-        assert_eq!(pl.channels[1].name, "ZDF, HD"); // Komma im Titel
+        assert_eq!(pl.channels[1].name, "ZDF, HD");
         assert_eq!(pl.channels[2].user_agent.as_deref(), Some("MyAgent/1.0"));
         assert_eq!(pl.channels[2].referrer.as_deref(), Some("https://ref.example/"));
         assert_eq!(
@@ -505,7 +479,7 @@ mod tests {
         let long = format!("#EXTINF:-1,{}\nhttp://a.example/1\n", "x".repeat(200));
         let input = format!("#EXTM3U\n{long}#EXTINF:-1,Kurz\nhttp://a.example/2\n");
         let pl = parse(input.as_bytes(), &limits).unwrap();
-        // EXTINF-Zeile verworfen → URL ohne Info wird mit Fallback-Namen übernommen
+
         assert_eq!(pl.channels.len(), 2);
         assert_eq!(pl.channels[1].name, "Kurz");
         let input = format!("#EXTM3U\n#EXTINF:-1,A\nhttp://a.example/{}\n", "y".repeat(200));
@@ -516,7 +490,6 @@ mod tests {
 
     #[test]
     fn giant_line_is_not_buffered() {
-        // 20 MB ohne Zeilenumbruch: darf nicht im Zeilenpuffer landen.
         let data = vec![b'x'; 20 * 1024 * 1024];
         let mut r = std::io::BufReader::new(&data[..]);
         let mut buf = Vec::new();

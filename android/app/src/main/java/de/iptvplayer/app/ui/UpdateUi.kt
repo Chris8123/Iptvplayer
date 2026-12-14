@@ -28,7 +28,6 @@ import de.iptvplayer.app.update.AppUpdater.State
 @Composable
 internal fun rememberUpdater(): AppUpdater = (LocalContext.current.applicationContext as IptvApp).updater
 
-/** Kurztext für die Einstellungen. */
 @Composable
 internal fun updateSummary(updater: AppUpdater): String {
     val s by updater.state.collectAsStateWithLifecycle()
@@ -54,13 +53,11 @@ internal fun onUpdateEntry(updater: AppUpdater) {
     }
 }
 
-/** Update-Hinweis als Dialog; Knöpfe per D-Pad erreichbar, Fokus startet auf der Hauptaktion. */
 @Composable
 internal fun UpdateDialog(updater: AppUpdater) {
     val visible by updater.dialog.collectAsStateWithLifecycle()
     val state by updater.state.collectAsStateWithLifecycle()
-    // Installer direkt nach dem Download aus der Activity öffnen (auch wenn der Dialog ausgeblendet ist;
-    // ist die App im Hintergrund, erst bei der Rückkehr).
+
     val activity = LocalContext.current
     LaunchedEffect(state) { (state as? State.Verified)?.let { updater.openInstaller(activity, it.info) } }
     if (!visible) return

@@ -78,7 +78,6 @@ fun hhmm(unix: Long): String = timeFmt.format(Date(unix * 1000))
 
 fun nowUnix(): Long = System.currentTimeMillis() / 1000
 
-/** Aktuelle Uhrzeit, aktualisiert alle 30 s (für Fortschrittsbalken). */
 @Composable
 fun rememberNow(): Long {
     val now by produceState(nowUnix()) {
@@ -90,7 +89,6 @@ fun rememberNow(): Long {
     return now
 }
 
-/** Dünner Fortschrittsbalken der laufenden Sendung. */
 @Composable
 fun ProgrammeProgress(p: Programme, now: Long, modifier: Modifier = Modifier, color: Color = AppColors.accent) {
     val total = (p.stop - p.start).coerceAtLeast(1)
@@ -100,7 +98,6 @@ fun ProgrammeProgress(p: Programme, now: Long, modifier: Modifier = Modifier, co
     }
 }
 
-/** Kurzzeile „20:15 Tatort“ unter dem Sendernamen. */
 @Composable
 fun NowLine(current: Programme?, next: Programme?, now: Long, modifier: Modifier = Modifier) {
     val p = current ?: next ?: return
@@ -117,11 +114,6 @@ private const val SLOT_SECS = 1800L
 private const val LOAD_BEFORE = 3 * 3600L
 private const val LOAD_AFTER = 12 * 3600L
 
-/**
- * TV-Guide-Raster im TiviMate-Stil: Sender untereinander, Sendungen als Blöcke
- * auf einer Zeitachse. Fernbedienung: ▲▼ Sender, ◀▶ Sendung/Zeit, OK abspielen,
- * Zurück schließt. Handy: Tippen spielt ab, Pfeile oben verschieben die Zeit.
- */
 @Composable
 fun GuideScreen(
     title: String,
@@ -132,7 +124,7 @@ fun GuideScreen(
     onPlay: (Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Archivtage je Sender (Catch-up); leer = kein Catch-up. */
+
     loadArchive: (List<String>) -> List<Int> = { emptyList() },
     onCatchup: (Channel, Programme) -> Unit = { _, _ -> },
 ) {
@@ -143,13 +135,13 @@ fun GuideScreen(
         val days = withContext(Dispatchers.IO) { loadArchive(urls) }
         archive = urls.zip(days).filter { it.second > 0 }.toMap()
     }
-    /** Vergangene Sendung im Archiv des Senders? */
+
     fun replayable(c: Channel?, p: Programme?): Boolean {
         if (c == null || p == null) return false
         val days = archive[c.url] ?: return false
         return p.start < now && p.start >= now - days * 86_400L
     }
-    // Erinnerungen (Hinweis in der App + Ereignis an Home Assistant): Schlüssel Sender-URL + Beginn.
+
     val store = (LocalContext.current.applicationContext as IptvApp).playlistStore
     val scope = rememberCoroutineScope()
     var reminders by remember { mutableStateOf<Set<Pair<String, Long>>>(emptySet()) }
@@ -171,7 +163,7 @@ fun GuideScreen(
     var windowStart by remember { mutableLongStateOf(nowUnix() / SLOT_SECS * SLOT_SECS - SLOT_SECS) }
     var selRow by remember { mutableIntStateOf(startIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0))) }
     var selTime by remember { mutableLongStateOf(nowUnix()) }
-    // Geladene Sendungen je Sender; Ladefenster um windowStart (in 6-h-Schritten).
+
     val loadBase = windowStart / (6 * 3600) * (6 * 3600)
     val cache = remember(loadBase) { mutableStateMapOf<String, List<Programme>>() }
     val listState = rememberLazyListState()
@@ -190,7 +182,6 @@ fun GuideScreen(
 
     fun programmesOf(i: Int): List<Programme> = channels.getOrNull(i)?.tvgId?.let { cache[it.lowercase()] } ?: emptyList()
 
-    /** OK/Tippen: vergangene Sendung mit Archiv → nachschauen, künftige → Erinnerung an/aus, sonst Sender live. */
     fun activate(row: Int, p: Programme?) {
         val c = channels.getOrNull(row)
         when {
@@ -201,13 +192,12 @@ fun GuideScreen(
     }
 
     val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-    // Ganzer Bildschirm (Chris' Wunsch 0.9.6): kein Overscan-Rand mehr, Fire TV/Android TV
-    // gleichen den Bildbereich selbst ab.
+
     BoxWithConstraints(modifier.fillMaxSize().themeBackdrop()) {
         val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
         val minSlotW: Dp = if (maxWidth < 600.dp) 110.dp else 160.dp
         val visibleSlots = ((maxWidth - nameCol) / minSlotW).toInt().coerceAtLeast(2)
-        // Halbstunden-Spalten auf die volle Breite strecken: kein leerer Streifen rechts.
+
         val slotW: Dp = ((maxWidth - nameCol) / visibleSlots).coerceAtLeast(minSlotW / 2)
         val span = visibleSlots * SLOT_SECS
 
@@ -231,15 +221,13 @@ fun GuideScreen(
         Column(
             Modifier.fillMaxSize()
                 .onKeyEvent { ev ->
-                    // Zurück schließt den Guide direkt. Sonst verschiebt Compose beim ersten Druck
-                    // nur den Fokus aus dem Guide (Player darunter) und erst der zweite schließt.
+
                     if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                         if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) onClose()
                         return@onKeyEvent true
                     }
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (ev.nativeKeyEvent.keyCode) {
-                        // Am Ende weiter = an den Anfang (und umgekehrt), nur bei neuem Tastendruck.
                         KeyEvent.KEYCODE_DPAD_UP -> selRow = if (selRow == 0 && ev.nativeKeyEvent.repeatCount == 0) channels.size - 1 else (selRow - 1).coerceAtLeast(0)
                         KeyEvent.KEYCODE_DPAD_DOWN -> selRow = if (selRow == channels.size - 1 && ev.nativeKeyEvent.repeatCount == 0) 0 else (selRow + 1).coerceAtMost(channels.size - 1)
                         KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> selRow = (selRow - 8).coerceAtLeast(0)
@@ -256,7 +244,6 @@ fun GuideScreen(
                 .focusRequester(focus)
                 .focusable(),
         ) {
-            // Kopfzeile mit Datum und Zeitachse.
             Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(nameCol), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Schließen", tint = AppColors.text,
@@ -271,7 +258,7 @@ fun GuideScreen(
                         Text(hhmm(windowStart + i * SLOT_SECS), style = MaterialTheme.typography.labelLarge, color = AppColors.text,
                             modifier = Modifier.offset(x = slotW * i).align(Alignment.CenterStart).padding(start = 6.dp))
                     }
-                    // Jetzt-Markierung nur in der Zeitleiste (keine Linie quer durch die Titel).
+
                     if (now in windowStart until windowStart + span) {
                         Box(Modifier.offset(x = slotW * ((now - windowStart).toFloat() / SLOT_SECS) - 1.dp).align(Alignment.BottomStart)
                             .width(3.dp).height(14.dp).background(GuideColors.now))
@@ -284,7 +271,7 @@ fun GuideScreen(
                     }
                 }
             }
-            // Nur ganze Zeilen anzeigen; der Rest der Höhe geht an die Details (keine Lücke).
+
             val rowH = guideRowHeight(isTv)
             val detailsMin = if (isTv) 150.dp else 116.dp
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -309,9 +296,9 @@ fun GuideScreen(
                     )
                 }
             }
-            // Details der gewählten Sendung.
+
             val sel = programmesOf(selRow).firstOrNull { selTime >= it.start && selTime < it.stop }
-            // Restliche Höhe (≥ detailsMin): Die Liste darüber springt nicht, der Text bleibt in der Fläche.
+
             Column(
                 Modifier.fillMaxWidth().weight(1f).clipToBounds()
                     .background(AppColors.surface).border(1.dp, GuideColors.rowSelected)
@@ -395,7 +382,6 @@ private fun GuideRow(
                         .then(if (selected) Modifier.border(2.dp, AppColors.accent, shape) else Modifier)
                         .clickable { onProgramme(p) },
                 ) {
-                    // Laufende Sendung: bereits gesehener Teil leicht heller (statt einer Linie durch den Text).
                     if (live && !selected) {
                         val done = ((now - s).toFloat() / (e - s).coerceAtLeast(1)).coerceIn(0f, 1f)
                         Box(Modifier.fillMaxHeight().fillMaxWidth(done).background(GuideColors.progress))
@@ -406,7 +392,7 @@ private fun GuideRow(
                             color = if (selected) Color.Black else Color.White,
                             fontWeight = if (live || selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        // ↺ = im Archiv, kann nachgeschaut werden.
+
                         val replay = archived && p.stop <= now
                         Text((if (replay) "↺ " else "") + "${hhmm(p.start)}–${hhmm(p.stop)}",
                             style = if (isTv) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
@@ -420,7 +406,6 @@ private fun GuideRow(
 
 private fun guideRowHeight(isTv: Boolean): Dp = if (isTv) 60.dp else 52.dp
 
-/** Farben des TV-Guides: hoher Kontrast auch auf Fernsehern mit kräftigem Bildmodus. */
 private object GuideColors {
     val block = Color(0xFF232326)
     val live = Color(0xFF1E2F47)

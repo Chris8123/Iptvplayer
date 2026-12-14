@@ -1,5 +1,3 @@
-// Prüft die generierten UniFFI-Kotlin-Bindings auf dem Desktop-JVM gegen die
-// echte Rust-Bibliothek (ohne Android-SDK). Aufruf: ./gradlew test (siehe README).
 plugins { kotlin("jvm") version "2.2.0" }
 repositories { mavenCentral() }
 

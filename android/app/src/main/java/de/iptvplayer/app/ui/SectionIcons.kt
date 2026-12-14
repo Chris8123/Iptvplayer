@@ -9,14 +9,13 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/** Eigene Linien-Symbole (24 × 24, 2 px) für die Bereiche Live-TV, Filme, Serien. */
 object SectionIcons {
     val Live: ImageVector by lazy {
         icon("live") {
             roundRect(2f, 4f, 22f, 17f)
             moveTo(8f, 21f); lineTo(16f, 21f)
             moveTo(12f, 17f); lineTo(12f, 21f)
-            // Sendewellen
+
             moveTo(9.5f, 8.5f); quadTo(12f, 6.5f, 14.5f, 8.5f)
             moveTo(10.8f, 11f); quadTo(12f, 10f, 13.2f, 11f)
             moveTo(12f, 13.4f); lineTo(12f, 13.5f)
@@ -37,10 +36,9 @@ object SectionIcons {
 
     val Series: ImageVector by lazy {
         icon("series") {
-            // hinterer Bildschirm (Stapel = mehrere Folgen)
             moveTo(7f, 4f); lineTo(20f, 4f); quadTo(22f, 4f, 22f, 6f); lineTo(22f, 15f)
             roundRect(2f, 8f, 18f, 20f)
-            // Play-Symbol
+
             moveTo(8.5f, 11.5f); lineTo(12.5f, 14f); lineTo(8.5f, 16.5f); close()
         }
     }

@@ -1,31 +1,22 @@
-//! Easter Egg „Antenne ausrichten“ (7× OK auf „Über IPTV Player“).
-//!
-//! Irgendwo auf dem Kreis versteckt sich ein Sender. Mit ◀ ▶ wird die Antenne
-//! gedreht; je näher sie am Sender steht, desto weniger Bildrauschen. Hält man das
-//! Signal eine Sekunde lang fast perfekt, ist der Sender gefunden. Jede Runde wird
-//! der Empfangsbereich schmaler. Ohne Ton, ohne Netz, ohne gespeicherte Daten.
-
 use std::sync::Mutex;
 
-/// Millisekunden, die das Signal über [`LOCK_LEVEL`] bleiben muss.
 const LOCK_MS: u32 = 1000;
-/// Ab hier gilt der Empfang als „perfekt“.
+
 pub const LOCK_LEVEL: f32 = 0.9;
-/// Halbe Breite des Empfangsbereichs in Grad (Runde 1), schrumpft je Runde.
+
 const START_WIDTH: f32 = 70.0;
 const MIN_WIDTH: f32 = 20.0;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct AntennaView {
-    /// Antennenrichtung in Grad (0 bis unter 360).
     pub angle: f32,
-    /// Empfang 0 (nur Rauschen) bis 1 (klares Bild).
+
     pub signal: f32,
-    /// Fortschritt beim Halten des Signals, 0 bis 1.
+
     pub lock: f32,
-    /// Sender in dieser Runde gefunden (OK = nächste Runde).
+
     pub found: bool,
-    /// Runde, ab 1.
+
     pub round: u32,
     pub hint: String,
 }
@@ -54,7 +45,6 @@ impl AntennaHunt {
         AntennaHunt { state: Mutex::new(s) }
     }
 
-    /// Antenne um `delta` Grad drehen (negativ = links). Pro Aufruf höchstens 45°.
     pub fn turn(&self, delta: f32) -> AntennaView {
         let mut s = self.lock();
         if !s.found && delta.is_finite() {
@@ -66,7 +56,6 @@ impl AntennaHunt {
         s.view()
     }
 
-    /// Zeit vergeht (Bildwechsel): Signal halten zählt nur, solange es stark genug ist.
     pub fn tick(&self, elapsed_ms: u32) -> AntennaView {
         let mut s = self.lock();
         if !s.found {
@@ -82,7 +71,6 @@ impl AntennaHunt {
         s.view()
     }
 
-    /// Nach einem Fund: nächste Runde mit schmalerem Empfangsbereich.
     pub fn next_round(&self) -> AntennaView {
         let mut s = self.lock();
         if s.found {
@@ -108,7 +96,6 @@ impl AntennaHunt {
 
 impl State {
     fn next_rand(&mut self) -> u64 {
-        // xorshift64*: reicht für ein Spiel, keine Kryptografie.
         let mut x = self.rng;
         x ^= x >> 12;
         x ^= x << 25;
@@ -117,7 +104,6 @@ impl State {
         x.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
-    /// Sender mindestens 90° von der aktuellen Richtung entfernt verstecken.
     fn place_target(&mut self) {
         let offset = 90.0 + (self.next_rand() % 181) as f32;
         let side = if self.next_rand().is_multiple_of(2) { 1.0 } else { -1.0 };
@@ -127,7 +113,7 @@ impl State {
     fn signal(&self) -> f32 {
         let d = (self.angle - self.target).rem_euclid(360.0);
         let d = d.min(360.0 - d);
-        // Linear: Bei der kleinsten Breite bleiben ±2° für „perfekt“ (mit 1°-Schritten erreichbar).
+
         (1.0 - d / self.width).max(0.0)
     }
 
@@ -156,7 +142,6 @@ mod tests {
     use super::*;
 
     fn find(game: &AntennaHunt) -> u32 {
-        // Im Kreis drehen, bis das Signal stark genug ist, dann halten.
         let mut steps = 0;
         while game.view().signal < LOCK_LEVEL {
             game.turn(1.0);
@@ -178,7 +163,7 @@ mod tests {
         assert!(find(&game) > 0);
         let v = game.view();
         assert!(v.found && v.lock >= 1.0 && v.signal == 1.0);
-        // Gefunden: Drehen ändert nichts mehr, bis OK.
+
         assert_eq!(game.turn(30.0).angle, v.angle);
         let next = game.next_round();
         assert_eq!(next.round, 2);
@@ -208,10 +193,10 @@ mod tests {
             let v = game.turn(d);
             assert!(v.angle.is_finite() && (0.0..360.0).contains(&v.angle), "{d}: {}", v.angle);
         }
-        // Riesige Zeitsprünge zählen höchstens 250 ms je Bild.
+
         let v = game.tick(u32::MAX);
         assert!(v.lock <= 0.25);
-        // Viele Runden: Breite bleibt begrenzt, Runde läuft nicht über.
+
         for _ in 0..200 {
             find(&game);
             game.next_round();

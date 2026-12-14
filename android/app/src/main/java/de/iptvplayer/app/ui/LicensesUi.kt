@@ -35,10 +35,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Lizenztexte der enthaltenen Open-Source-Bibliotheken (assets/third_party_licenses.txt).
- * In Abschnitte zu je 30 Zeilen geteilt, jeder fokussierbar: so scrollt das D-Pad der Fernbedienung.
- */
 @Composable
 internal fun LicensesPage(onDone: () -> Unit) {
     val context = LocalContext.current

@@ -112,7 +112,6 @@ import kotlinx.coroutines.delay
 internal const val NO_GROUP = "Ohne Gruppe"
 private const val FAV_KEY = FAVORITES_KEY
 
-/** Senderliste für den Player: Favoriten (falls vorhanden), dann sichtbare Gruppen mit durchgehender Nummerierung. */
 fun buildLineup(visible: List<Group>, favoritesCount: Int, recentCount: Int): List<LineupGroup> = buildList {
     if (favoritesCount > 0) add(LineupGroup(null, favoritesCount, favorites = true, firstNumber = null))
     if (recentCount > 0) add(LineupGroup(null, recentCount, favorites = false, firstNumber = null, recent = true))
@@ -131,7 +130,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playerUi by player.ui.collectAsStateWithLifecycle()
     val resume by vm.resume.collectAsStateWithLifecycle()
-    // Filme/Serien erst nach Senderliste und EPG im Hintergrund prüfen (nicht alles gleichzeitig).
+
     LaunchedEffect(Unit) { vm.startupRefreshDone.await(); vodVm.checkOnStart() }
     LaunchedEffect(resume, state) {
         val s = state
@@ -157,7 +156,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
       Box(Modifier.fillMaxSize().themeBackdrop())
       Box(
           Modifier.fillMaxSize().safeDrawingPadding()
-              // Menü-Taste der Fernbedienung (☰): Einstellungen öffnen/schließen.
+
               .onPreviewKeyEvent { ev ->
                   if (ev.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_MENU || state !is UiState.Ready) return@onPreviewKeyEvent false
                   if (ev.type == KeyEventType.KeyDown) vm.settingsOpen.value = !vm.settingsOpen.value
@@ -179,7 +178,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
                 val detail by vodVm.detail.collectAsStateWithLifecycle()
                 val settings by vm.settingsOpen.collectAsStateWithLifecycle()
                 val openSettings = { vm.settingsOpen.value = true }
-                // Tabs stehen in der Kopfzeile des jeweiligen Bereichs (eine Zeile statt zwei).
+
                 val tabs: @Composable () -> Unit = { SectionTabs(section, vodVm::showSection) }
                 if (settings) {
                     BackHandler { vm.settingsOpen.value = false }
@@ -246,7 +245,6 @@ private fun ChannelsScreen(
         val phoneChannels = !wide && showChannelsOnPhone
         val header = rememberHeaderFocus(enabled = wide)
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 12.dp, vertical = 4.dp)) {
-            // Eine Kopfzeile: Bereichs-Tabs links, TV-Guide und Einstellungen rechts.
             Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).then(header), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { tabs() }
                 if (selectedGroup != null && (wide || phoneChannels)) {
@@ -255,7 +253,6 @@ private fun ChannelsScreen(
                 HeaderIcon(Icons.Filled.Settings, "Einstellungen", onClick = onSettings)
             }
             if (phoneChannels) {
-                // Schmal (Split-Screen): Gruppe als Unterzeile mit Zurück.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { vm.phoneShowsChannels.value = false }
                     Text(selectedGroup?.let { displayGroup(it).name } ?: NO_GROUP, style = MaterialTheme.typography.titleMedium,
@@ -297,7 +294,6 @@ private fun ChannelsScreen(
     }
 }
 
-/** Erste Zeile in „Zuletzt gesehen“: Liste leeren. */
 @Composable
 private fun ClearRecentRow(onClear: () -> Unit) {
     FocusRow(onClick = onClear) {
@@ -307,10 +303,6 @@ private fun ClearRecentRow(onClear: () -> Unit) {
     }
 }
 
-/**
- * Favoriten verwalten: OK/Tippen = auswählen (zum Entfernen), langes OK = Verschiebe-Modus
- * (▲▼ verschieben, OK = ablegen); auf dem Handy ↑/↓-Knöpfe. „Speichern“ übernimmt alles.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
@@ -332,13 +324,13 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
             .onPreviewKeyEvent { ev ->
                 val code = ev.nativeKeyEvent.keyCode
                 val ok = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER
-                // Loslassen gehört dem Zeilen-Handler (setzt das lange OK zurück); nur nach dem Ablegen schlucken.
+
                 if (ev.type != KeyEventType.KeyDown) {
                     if (ok && swallowOkUp) { swallowOkUp = false; return@onPreviewKeyEvent true }
                     return@onPreviewKeyEvent false
                 }
                 val m = moving ?: return@onPreviewKeyEvent false
-                // OK noch gedrückt vom langen Druck: Wiederholungen dürfen den Modus nicht gleich wieder beenden.
+
                 if (ok && ev.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
                 when (code) {
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> { move(m, -1); true }
@@ -409,7 +401,6 @@ internal fun HeaderIcon(icon: ImageVector, description: String, tint: Color = Ap
     }
 }
 
-/** Zeile mit sichtbarem Fokus für die Fire-TV-Fernbedienung (D-Pad). */
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FocusRow(
@@ -444,7 +435,6 @@ internal fun FocusRow(
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Akzentbalken links für den aktiven Eintrag.
         Box(Modifier.width(3.dp).fillMaxHeight().background(if (highlighted) AppColors.accent else Color.Transparent))
         Row(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             content()
@@ -452,8 +442,6 @@ internal fun FocusRow(
     }
 }
 
-
-/** Anzeigename über den Rust-Kern (Länderpräfix/Qualität abgetrennt). */
 private fun displayGroup(g: LineupGroup): DisplayName =
     if (g.special) DisplayName(g.title, null, emptyList()) else displayName(g.name ?: NO_GROUP)
 
@@ -503,7 +491,7 @@ private fun ChannelList(
 ) {
     val now = rememberNow()
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    // Zuletzt gespielten Sender markieren, hinscrollen und fokussieren (Fernbedienung).
+
     val playing = remember(channels, playingUrl) { channels.indexOfFirst { it.url == playingUrl } }
     val listState = rememberLazyListState()
     val focus = remember { FocusRequester() }
@@ -511,8 +499,7 @@ private fun ChannelList(
     LaunchedEffect(playing) {
         if (playing < 0) return@LaunchedEffect
         listState.scrollToItem((playing - 3).coerceAtLeast(0))
-        // Fokus nur bei Fernbedienung/Tastatur: Auf dem Handy würde das Fokussieren
-        // die Liste verschieben (erste Zeile angeschnitten).
+
         if (!keyboard) return@LaunchedEffect
         withFrameNanos { }
         runCatching { focus.requestFocus() }
@@ -551,7 +538,6 @@ private fun ChannelList(
     }
 }
 
-/** Einheitliche Logo-Kachel: kleine oder dunkle Logos bleiben lesbar. */
 @Composable
 private fun LogoTile(url: String?, name: String) {
     Box(
@@ -617,10 +603,8 @@ internal fun GroupEditor(
     }
 }
 
-/** EPG-Statuszeile: antippen klappt die vollständige Meldung bzw. Quelle und Hinweis auf. */
 @Composable
 private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainViewModel, headModifier: Modifier = Modifier) {
-    // Bei einem Fehler gleich aufgeklappt, damit „EPG-Quelle wählen“ sichtbar ist.
     var open by rememberSaveable(epg.error != null) { mutableStateOf(epg.error != null) }
     var userOpened by remember { mutableStateOf(false) }
     var chooseSource by rememberSaveable { mutableStateOf(false) }
@@ -635,8 +619,7 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
         )
         else -> Triple("Kein Programmführer – antippen", null, AppColors.textDim)
     }
-    // Kopfzeile und Aktionen sind getrennte Fokus-Ziele: Eine fokussierte Karte als
-    // Ganzes würde die Knöpfe darin für die Fernbedienung unerreichbar machen.
+
     val headInteraction = remember { MutableInteractionSource() }
     val headFocused by headInteraction.collectIsFocusedAsState()
     val firstAction = remember { FocusRequester() }
@@ -659,7 +642,7 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
                 SmallAction("Erneut laden", Modifier.focusRequester(firstAction)) { open = false; onReload() }
                 SmallAction("EPG-Quelle wählen …") { chooseSource = true }
             }
-            // Fernbedienung: nach dem Aufklappen durch OK gleich auf die erste Aktion.
+
             if (userOpened) LaunchedEffect(Unit) { runCatching { firstAction.requestFocus() } }
         }
     }
@@ -681,7 +664,6 @@ private fun SmallAction(text: String, modifier: Modifier = Modifier, onClick: ()
             .padding(vertical = 6.dp, horizontal = 8.dp))
 }
 
-/** Auswahl: nur Anbieter, öffentliche Quelle (Vorschlag) oder eigene XMLTV-URL. */
 @Composable
 private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Unit) {
     val presets = remember { epgPresets() }
@@ -728,7 +710,6 @@ private fun SourceOption(title: String, info: String, selected: Boolean, onClick
             .clickable(interactionSource = interaction, indication = null, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Nur die Zeile ist Fokus-Ziel (sonst zwei Stopps pro Eintrag).
         RadioButton(selected = selected, onClick = null)
         Column(Modifier.padding(start = 4.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
@@ -737,16 +718,10 @@ private fun SourceOption(title: String, info: String, selected: Boolean, onClick
     }
 }
 
-/**
- * Einstellungen: alles, was die Playlist steuert (Aktualisieren, Playlist ändern,
- * Gruppen, Favoriten, Programmführer, Filme/Serien, Hinweise). Der Hauptbildschirm
- * zeigt nur noch Tabs, Guide/Suche und das Zahnrad.
- */
 @Composable
 internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodViewModel, onClose: () -> Unit) {
-    // Hauptmenü ("") → Untermenü (playlist, live, epg, vod, app) → Seite (groups, favorites, …).
     var page by rememberSaveable { mutableStateOf("") }
-    // Zurück auf den Eintrag, über den das Untermenü geöffnet wurde (Fernbedienung).
+
     var lastMain by rememberSaveable { mutableStateOf("playlist") }
     when (page) {
         "groups" -> {
@@ -794,7 +769,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
     val updater = rememberUpdater()
     val first = remember(page) { FocusRequester() }
     LaunchedEffect(page) { runCatching { first.requestFocus() } }
-    // Seite einer einzelnen Playlist ("pl:<id>") liegt unter „Playlist“.
+
     val parent = if (page.startsWith("pl:")) "playlist" else ""
     if (page != "") BackHandler { page = parent }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
@@ -819,7 +794,6 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
         Column(Modifier.fillMaxSize().glassPanel().verticalScroll(rememberScrollState())) {
             when (page) {
                 "" -> {
-                    // Ein Eintrag je Bereich; die Zeile darunter zeigt den aktuellen Stand.
                     fun open(p: String) { lastMain = p; page = p }
                     @Composable
                     fun mainEntry(key: String, title: String, subtitle: String) =
@@ -840,7 +814,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         Modifier.focusRequester(first),
                     ) { vm.refresh(); onClose() }
                     state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
-                    // Alle Playlists: OK öffnet Wechseln, Quelle ändern, Umbenennen, Löschen.
+
                     playlists.forEach { p ->
                         val active = p.id == activeId
                         SettingsEntry((if (active) "✓ " else "") + p.name, p.kind.label() + if (active) " · aktiv" else " · OK = wechseln, bearbeiten") { page = "pl:${p.id}" }
@@ -875,7 +849,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     SettingsEntry("App-Update", updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
                     SettingsEntry("Design", "${AppColors.variant.label} · ${ThemeVariant.entries.size} Varianten, Glas-Optik") { page = "design" }
                     SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
-                    // Geheimmenü: 7× OK (bzw. Tippen) auf „Über“ startet das Easter Egg.
+
                     var aboutTaps by remember { mutableIntStateOf(0) }
                     SettingsEntry("Über IPTV Player", "Version ${updater.currentVersion} · Design by C. Strunk") {
                         if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
@@ -888,7 +862,6 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
     }
 }
 
-/** Eine Playlist: wechseln, Quelle ändern, umbenennen, löschen (Löschen mit Bestätigung). */
 @Composable
 private fun PlaylistPage(p: PlaylistEntry, active: Boolean, vm: MainViewModel, modifier: Modifier, onDone: () -> Unit) {
     var renaming by rememberSaveable(p.id) { mutableStateOf(false) }
@@ -926,11 +899,6 @@ internal fun SettingsEntry(title: String, subtitle: String, modifier: Modifier =
     }
 }
 
-/**
- * Fernbedienung: ▼ auf dem letzten Eintrag springt zum ersten, ▲ auf dem ersten zum letzten.
- * Nur bei einem neuen Tastendruck (gehaltene Taste bleibt am Ende stehen).
- * `list` kommt an die LazyColumn, `item(i)` an jeden Eintrag.
- */
 internal class WrapFocus(private val state: LazyListState, private val scope: kotlinx.coroutines.CoroutineScope) {
     private val first = FocusRequester()
     private val last = FocusRequester()
@@ -963,11 +931,6 @@ internal fun rememberWrapFocus(state: LazyListState): WrapFocus {
     return remember(state) { WrapFocus(state, scope) }
 }
 
-/**
- * Textfeld auf dem Fire TV verlassen: ▼/▲ springen zum nächsten Element darunter/darüber,
- * statt die Bildschirmtastatur erneut zu öffnen. „Fertig“/„Suchen“ auf der Tastatur
- * schließt sie und springt nach unten (z. B. in die Suchergebnisse).
- */
 @Composable
 internal fun rememberTextFieldExit(): Pair<Modifier, KeyboardActions> {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -985,21 +948,13 @@ internal fun rememberTextFieldExit(): Pair<Modifier, KeyboardActions> {
     return modifier to KeyboardActions(onDone = { down() }, onSearch = { down() }, onGo = { down() })
 }
 
-/** Feste Höhe der Kopfzeile in allen Bereichen (sonst springt sie beim Tab-Wechsel). */
 internal val HEADER_HEIGHT = 48.dp
 
-/**
- * Fernbedienung: Zurück aus einer Liste springt in die Kopfzeile (Tabs, Menü),
- * statt ganz nach oben scrollen zu müssen. Ist die Kopfzeile schon fokussiert,
- * gilt das normale Zurück. Rückgabe = Modifier für die Kopfzeile.
- */
 @Composable
 internal fun rememberHeaderFocus(enabled: Boolean): Modifier {
     val requester = remember { FocusRequester() }
     var inHeader by remember { mutableStateOf(false) }
-    // Nur mit Fernbedienung/Tastatur: Im Touch-Modus (Handy) kann die Kopfzeile keinen
-    // Fokus bekommen, dann schluckte dieser Handler jedes Zurück und die App ließ sich
-    // nicht mehr beenden.
+
     val keys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     BackHandler(enabled = enabled && keys && !inHeader) { runCatching { requester.requestFocus() } }
     return Modifier.onFocusChanged { inHeader = it.hasFocus }.focusRequester(requester)

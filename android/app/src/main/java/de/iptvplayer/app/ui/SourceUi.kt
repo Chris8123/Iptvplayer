@@ -53,7 +53,6 @@ import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.xtreamLogin
 import de.iptvplayer.core.xtreamPlaylistUrl
 
-/** Anzeigename der Quellen-Art. */
 internal fun PlaylistKind.label() = when (this) {
     PlaylistKind.URL -> "M3U-Playlist (Adresse)"
     PlaylistKind.FILE -> "M3U-Datei (Speicher/USB)"
@@ -70,7 +69,6 @@ private fun PlaylistKind.help() = when (this) {
         "Live-TV, Filme, Serien, Programmführer und Catch-up werden darüber geladen. Die Daten bleiben verschlüsselt auf dem Gerät."
 }
 
-/** Quelle einrichten: beim ersten Start, „Playlist hinzufügen“ und „Quelle ändern“. */
 @Composable
 internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
     val context = LocalContext.current
@@ -86,14 +84,13 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
     var pass by rememberSaveable(state.source) { mutableStateOf(login?.password.orEmpty()) }
     var file by rememberSaveable(state.source) { mutableStateOf(state.source.takeIf { it.startsWith("content://") }) }
     var localError by remember { mutableStateOf<String?>(null) }
-    // Dateiname über den ContentResolver: nicht im Haupt-Thread abfragen.
+
     val fileName by produceState<String?>(null, file) {
         value = file?.let { withContext(Dispatchers.IO) { displayName(context, it) } }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            // Lesezugriff auch nach einem Neustart (zum Aktualisieren).
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             file = uri.toString()
             localError = null
@@ -245,7 +242,6 @@ private fun InsecureHint() = Text(
     color = AppColors.warning, style = MaterialTheme.typography.bodySmall,
 )
 
-/** Dateiname einer gewählten Datei (nur zur Anzeige). */
 private fun displayName(context: android.content.Context, uri: String): String = runCatching {
     context.contentResolver.query(uri.toUri(), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null

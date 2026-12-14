@@ -43,15 +43,10 @@ import androidx.compose.ui.unit.dp
 import de.iptvplayer.core.AntennaHunt
 import kotlin.random.Random
 
-/**
- * Easter Egg „Antenne ausrichten“ (7× OK auf „Über IPTV Player“): ◀ ▶ drehen die
- * Antenne (halten = schneller), bis das Rauschen einem klaren Testbild weicht.
- * OK = nächster Sender, Zurück = Ende. Spiellogik im Rust-Kern (`antenna.rs`).
- */
 @Composable
 internal fun AntennaPage(onDone: () -> Unit) {
     val context = LocalContext.current
-    // Reste des früheren Easter Eggs (Tondateien, Bestwert) aufräumen.
+
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             java.io.File(context.cacheDir, "game").deleteRecursively()
@@ -92,7 +87,6 @@ internal fun AntennaPage(onDone: () -> Unit) {
     ) {
         val v = view
         Canvas(Modifier.fillMaxSize()) {
-            // Testbild in eigenem Design: Farbbalken, Kreis, Raster; Deckkraft = Signal.
             val a = v.signal.coerceIn(0f, 1f)
             val bars = listOf(0xFFE8E8E8, 0xFFE8D84A, 0xFF4AD8D8, 0xFF4AD84A, 0xFFD84AD8, 0xFFD84A4A, 0xFF4A4AD8)
             val bw = size.width / bars.size
@@ -107,7 +101,7 @@ internal fun AntennaPage(onDone: () -> Unit) {
             drawCircle(Color.Black.copy(alpha = a * 0.6f), size.height * 0.22f, c)
             drawCircle(Color.White.copy(alpha = a), size.height * 0.22f, c, style = Stroke(4f))
             drawRect(Color(0xFF1B1B2E).copy(alpha = a), Offset(0f, size.height * 0.7f), Size(size.width, size.height * 0.3f))
-            // Rauschen: je schwächer das Signal, desto mehr Punkte (Muster wechselt je Bild).
+
             val rnd = Random(frame)
             val dots = ((1f - a) * 1600).toInt()
             val dot = size.minDimension / 140f
@@ -115,14 +109,14 @@ internal fun AntennaPage(onDone: () -> Unit) {
                 val g = rnd.nextFloat()
                 drawRect(Color(g, g, g), Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height), Size(dot, dot))
             }
-            // Antenne unten mittig, gedreht nach Richtung.
+
             val base = Offset(size.width / 2, size.height * 0.9f)
             rotate(v.angle, pivot = base) {
                 drawLine(Color(0xFFB0BEC5), base, base.copy(y = base.y - size.height * 0.12f), 6f)
                 drawLine(Color(0xFFB0BEC5), base.copy(x = base.x - 40f, y = base.y - size.height * 0.1f),
                     base.copy(x = base.x + 40f, y = base.y - size.height * 0.1f), 5f)
             }
-            // Haltebalken.
+
             if (v.lock > 0f && !v.found) {
                 drawRect(AppColors.accent, Offset(size.width * 0.3f, size.height * 0.97f), Size(size.width * 0.4f * v.lock, 6f))
             }

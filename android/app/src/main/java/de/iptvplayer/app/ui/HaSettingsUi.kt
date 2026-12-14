@@ -42,7 +42,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Kurztext für die Einstellungsübersicht. */
 @Composable
 internal fun haSummary(): String {
     val ha = (LocalContext.current.applicationContext as IptvApp).homeAssistant
@@ -50,7 +49,6 @@ internal fun haSummary(): String {
     return status
 }
 
-/** Einstellungen für die Home-Assistant-Anbindung (MQTT-Broker). */
 @Composable
 internal fun HaSettingsPage(onDone: () -> Unit) {
     val ha = (LocalContext.current.applicationContext as IptvApp).homeAssistant
@@ -77,7 +75,7 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Status: $status", color = AppColors.textDim, style = MaterialTheme.typography.bodySmall)
-            // Ganze Zeile fokussier- und per OK schaltbar (Fire TV: der kleine Schalter allein war nicht erreichbar).
+
             FocusRow(onClick = { s = s.copy(enabled = !s.enabled) }) {
                 Text("Verbindung zu Home Assistant", Modifier.weight(1f).padding(start = 8.dp))
                 Switch(checked = s.enabled, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))

@@ -17,10 +17,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.SecureRandom
 
-/** TLS-Modus in den Einstellungen. */
 enum class HaTlsMode(val label: String) { OFF("Aus (Port 1883)"), SYSTEM("TLS, gültiges Zertifikat"), PINNED("TLS, Fingerabdruck") }
 
-/** Hinweis aus Home Assistant, der im Bild eingeblendet wird. */
 data class HaNotice(val title: String?, val message: String, val image: android.graphics.Bitmap?, val seconds: Int, val id: Long)
 
 data class HaSettings(
@@ -33,24 +31,20 @@ data class HaSettings(
     val deviceName: String = "",
 )
 
-/**
- * Verbindung zu Home Assistant über den MQTT-Broker (Logik im Rust-Kern).
- * Standardmäßig aus. Das Broker-Passwort liegt verschlüsselt im [SecureStore].
- */
 class HomeAssistant(context: Context, private val secure: SecureStore) : HaListener {
     private val prefs = context.getSharedPreferences("home_assistant", Context.MODE_PRIVATE)
     private var client: HaClient? = null
 
     private val _status = MutableStateFlow("Aus")
-    /** Verbindungszustand als Text für die Einstellungen. */
+
     val status: StateFlow<String> = _status.asStateFlow()
 
     private val _commands = MutableSharedFlow<HaCommand>(extraBufferCapacity = 16)
-    /** Befehle aus Home Assistant (nur ausgeführt, solange die App im Vordergrund ist). */
+
     val commands: SharedFlow<HaCommand> = _commands.asSharedFlow()
 
     private val _notice = MutableStateFlow<HaNotice?>(null)
-    /** Aktuell eingeblendeter Hinweis (ein neuer ersetzt den alten). */
+
     val notice: StateFlow<HaNotice?> = _notice.asStateFlow()
 
     fun showNotice(n: HaNotice) { _notice.value = n }
@@ -69,7 +63,6 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
 
     fun hasPassword(): Boolean = secure.loadHaPassword() != null
 
-    /** Speichert und verbindet neu. `password` = null lässt das gespeicherte unverändert. Nicht im Main-Thread aufrufen. */
     fun save(s: HaSettings, password: String?) {
         prefs.edit()
             .putBoolean("enabled", s.enabled)
@@ -84,7 +77,6 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         restart()
     }
 
-    /** (Neu) verbinden mit den gespeicherten Einstellungen. Nicht im Main-Thread aufrufen (Keystore). */
     @Synchronized
     fun restart() {
         client?.let { it.stop(); it.close() }
@@ -131,7 +123,6 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         _status.value = if (connected) message else "Getrennt: $message"
     }
 
-    /** Feste, zufällige Geräte-ID (12 Hex-Zeichen), damit HA das Gerät wiedererkennt. */
     private fun deviceId(): String {
         prefs.getString("device_id", null)?.let { return it }
         val b = ByteArray(6).also { SecureRandom().nextBytes(it) }
