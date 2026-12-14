@@ -27,9 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,20 +37,20 @@ import de.iptvplayer.app.IptvApp
 import androidx.compose.runtime.remember
 
 private fun Modifier.variantPreview(v: ThemeVariant): Modifier = drawBehind {
-    drawRect(Brush.verticalGradient(listOf(v.backdropTop, v.background)))
-    if (v.glass) {
-        val r = maxOf(size.width, size.height) * 0.9f
-        drawRect(Brush.radialGradient(listOf(v.glowA.copy(alpha = 0.6f), Color.Transparent), center = Offset(size.width * 0.1f, 0f), radius = r))
-        drawRect(Brush.radialGradient(listOf(v.glowB.copy(alpha = 0.6f), Color.Transparent), center = Offset(size.width * 0.95f, size.height), radius = r))
-    }
-    val panel = Offset(size.width * 0.18f, size.height * 0.28f)
+    drawRect(v.background)
+    val r = 4f + 10f * v.radius
     drawRoundRect(
-        v.surfaceHigh,
-        topLeft = panel,
-        size = androidx.compose.ui.geometry.Size(size.width * 0.64f, size.height * 0.44f),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f),
+        v.surface,
+        topLeft = Offset(size.width * 0.12f, size.height * 0.18f),
+        size = Size(size.width * 0.76f, size.height * 0.28f),
+        cornerRadius = CornerRadius(r, r),
     )
-    drawCircle(v.accent, radius = size.height * 0.07f, center = Offset(size.width * 0.28f, size.height * 0.5f))
+    drawRoundRect(
+        v.accent,
+        topLeft = Offset(size.width * 0.12f, size.height * 0.56f),
+        size = Size(size.width * 0.76f, size.height * 0.28f),
+        cornerRadius = CornerRadius(r, r),
+    )
 }
 
 @Composable
@@ -70,8 +70,8 @@ internal fun DesignPage(onDone: () -> Unit) {
                 val selected = AppColors.variant == v
                 FocusRow(onClick = { app.setTheme(v) }, highlighted = selected, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
                     Box(
-                        Modifier.size(width = 72.dp, height = 44.dp).clip(RoundedCornerShape(10.dp)).variantPreview(v)
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp)),
+                        Modifier.size(width = 72.dp, height = 44.dp).clip(themeShape(10)).variantPreview(v)
+                            .border(1.dp, AppColors.textDim.copy(alpha = 0.4f), themeShape(10)),
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
