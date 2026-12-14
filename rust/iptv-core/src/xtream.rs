@@ -1,11 +1,3 @@
-//! Xtream-Codes-Panels (`get.php?username=…&password=…`).
-//!
-//! Live-TV wird über `player_api.php` getrennt von Filmen/Serien geladen. Die
-//! Antwort wird streamend gelesen; jeder Sender geht direkt an einen Callback.
-//! Gespeicherte Stream-URLs enthalten statt der Zugangsdaten Platzhalter
-//! ([`CRED_PLACEHOLDER`]); erst `player::prepare_stream` setzt sie wieder ein
-//! (nur für URLs auf dem Server der Playlist).
-
 use std::collections::HashMap;
 use std::fmt;
 use std::io::BufReader;
@@ -20,27 +12,23 @@ use crate::net::{self, FetchLimits};
 use crate::sanitize::{clean_text, validate_logo_url};
 use crate::CoreError;
 
-/// Steht in gespeicherten URLs an Stelle von `/<benutzer>/<passwort>/`.
 pub const CRED_PLACEHOLDER: &str = "/{U}/{P}/";
-/// Dasselbe für Adressen mit Zugangsdaten in der Query (`timeshift.php`).
+
 pub const CRED_QUERY_PLACEHOLDER: &str = "username={U}&password={P}";
 
-/// Zeichen, die in einem Pfadsegment kodiert werden müssen.
 const SEGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'<').add(b'>').add(b'`')
     .add(b'?').add(b'{').add(b'}').add(b'/').add(b'%').add(b'\\').add(b'^').add(b'|').add(b'[').add(b']');
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
-    /// `scheme://host[:port]` ohne abschließenden Schrägstrich.
     pub base: String,
     pub username: String,
     pub password: String,
-    /// Dateiendung für Live-Streams (`ts` oder `m3u8`).
+
     pub ext: &'static str,
 }
 
 impl Account {
-    /// Erkennt eine Xtream-`get.php`-URL mit Zugangsdaten.
     pub fn from_url(raw: &str) -> Option<Account> {
         let url = Url::parse(raw).ok()?;
         if !url.path().ends_with("/get.php") {
@@ -57,12 +45,11 @@ impl Account {
         if let Some(p) = url.port() {
             base.push_str(&format!(":{p}"));
         }
-        // Panels unter einem Unterpfad (z. B. /iptv/get.php) beibehalten.
+
         base.push_str(url.path().trim_end_matches("/get.php"));
         Some(Account { base, username, password, ext })
     }
 
-    /// Vollständiger XMLTV-Programmführer des Panels (mit Zugangsdaten).
     pub fn xmltv_url(&self) -> String {
         let mut u = Url::parse(&format!("{}/xmltv.php", self.base)).expect("Basis-URL ist gültig");
         u.query_pairs_mut().append_pair("username", &self.username).append_pair("password", &self.password);
@@ -78,7 +65,6 @@ impl Account {
         u.into()
     }
 
-    /// `player_api.php` ohne `action`: Konto- und Serverinfo (u. a. Server-Uhrzeit).
     pub(crate) fn info_url(&self) -> String {
         let mut u = Url::parse(&format!("{}/player_api.php", self.base)).expect("Basis-URL ist gültig");
         u.query_pairs_mut().append_pair("username", &self.username).append_pair("password", &self.password);
@@ -93,8 +79,6 @@ impl Account {
         )
     }
 
-    /// Ersetzt die Zugangsdaten in einer Stream-URL durch den Platzhalter, damit
-    /// sie nicht im Klartext in der Datenbank liegen.
     pub fn mask(&self, stream_url: &str) -> String {
         let mut out = stream_url.replacen(&self.cred_segments(), CRED_PLACEHOLDER, 1);
         if out == stream_url {
@@ -105,21 +89,15 @@ impl Account {
     }
 }
 
-/// Xtream-Codes-Zugang als drei getrennte Felder (Eingabe in der App).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct XtreamLogin {
-    /// Server, z. B. `http://panel.example:8080` (ohne Schema wird `http://` angenommen).
     pub server: String,
     pub username: String,
     pub password: String,
 }
 
-/// Höchstlänge für Benutzername und Passwort.
 const MAX_LOGIN_LEN: usize = 256;
 
-/// Baut aus Server, Benutzer und Passwort die `get.php`-URL, die der Import und die
-/// Wiedergabe verwenden. Prüft Schema (nur http/https), Host und Länge; Benutzer und
-/// Passwort werden kodiert (kein Einschleusen weiterer Parameter).
 #[uniffi::export]
 pub fn xtream_playlist_url(login: XtreamLogin) -> Result<String, CoreError> {
     let user = login.username.trim();
@@ -140,7 +118,7 @@ pub fn xtream_playlist_url(login: XtreamLogin) -> Result<String, CoreError> {
     {
         return Err(CoreError::InvalidUrl);
     }
-    // Eingefügte komplette Adressen (…/get.php, …/player_api.php) auf den Panel-Pfad kürzen.
+
     let path = server.path().trim_end_matches('/');
     let path = path.strip_suffix("/get.php").or_else(|| path.strip_suffix("/player_api.php")).unwrap_or(path);
     let mut url = server.clone();
@@ -155,15 +133,11 @@ pub fn xtream_playlist_url(login: XtreamLogin) -> Result<String, CoreError> {
     Ok(url)
 }
 
-/// Zerlegt eine gespeicherte `get.php`-URL wieder in die drei Felder (zum Bearbeiten).
 #[uniffi::export]
 pub fn xtream_login(url: String) -> Option<XtreamLogin> {
     Account::from_url(&url).map(|a| XtreamLogin { server: a.base, username: a.username, password: a.password })
 }
 
-/// Setzt die Zugangsdaten aus der (verschlüsselt gespeicherten) Playlist-URL
-/// wieder in eine gespeicherte Stream-URL ein. Prüft den Host nicht – für die
-/// Wiedergabe immer `player::prepare_stream` verwenden (nicht mehr an Kotlin exportiert).
 pub fn resolve_stream_url(stored_url: String, playlist_url: String) -> String {
     match Account::from_url(&playlist_url) {
         Some(acc) if stored_url.contains(CRED_PLACEHOLDER) => stored_url.replacen(CRED_PLACEHOLDER, &acc.cred_segments(), 1),
@@ -178,7 +152,6 @@ pub fn resolve_stream_url(stored_url: String, playlist_url: String) -> String {
     }
 }
 
-/// IDs kommen je nach Panel als Zahl oder als String.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Id {
@@ -189,7 +162,6 @@ pub(crate) enum Id {
 }
 
 impl Id {
-    /// Nur Ziffern: verhindert Pfad-Injektion in die gebaute Stream-URL.
     pub(crate) fn digits(&self) -> Option<String> {
         match self {
             Id::Num(n) => Some(n.to_string()),
@@ -212,18 +184,15 @@ struct LiveStream {
     stream_icon: Option<String>,
     epg_channel_id: Option<String>,
     category_id: Option<Id>,
-    /// 1 = Panel nimmt den Sender auf (Catch-up).
+
     tv_archive: Option<Id>,
-    /// Aufbewahrung in Tagen.
+
     tv_archive_duration: Option<Id>,
 }
 
-/// Längste Archivdauer, die wir annehmen (Tage).
 pub const MAX_ARCHIVE_DAYS: u32 = 30;
 
-/// Ergebnis eines Live-Imports über die API.
 pub struct LiveImport {
-    /// Kategorien in Panel-Reihenfolge.
     pub categories: Vec<String>,
     pub skipped: u32,
     pub truncated: bool,
@@ -232,9 +201,6 @@ pub struct LiveImport {
 const MAX_CATEGORIES: usize = 20_000;
 const MAX_API_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Lädt Kategorien und Live-Sender. `sink` erhält jeden gültigen Sender (mit
-/// maskierter URL) und dessen Archivtage (0 = kein Catch-up); gibt er `false`
-/// zurück, wird abgebrochen.
 pub fn load_live(
     agent: &ureq::Agent,
     acc: &Account,
@@ -257,9 +223,6 @@ pub fn load_live(
         names.insert(id, name);
     }
 
-    // serde_json hält einzelne Strings komplett im Speicher; ein präparierter
-    // Riesen-String könnte den Stick zum Absturz bringen. 64 MB reichen für weit
-    // über 100 000 Sender; ist die Antwort größer, greift der M3U-Rückfall.
     let stream_limits = FetchLimits { max_bytes: limits.max_bytes.min(MAX_API_BYTES), ..*limits };
     let limits = &stream_limits;
     let (reader, url) = net::open(agent, &acc.api_url("get_live_streams"), limits)?;
@@ -269,9 +232,6 @@ pub fn load_live(
     Ok(LiveImport { categories, skipped: state.skipped, truncated: state.stopped })
 }
 
-/// Zeitverschiebung des Panels gegenüber UTC in Sekunden (aus `server_info`:
-/// `time_now` ist Ortszeit des Servers, `timestamp_now` Unix-Zeit). Timeshift-URLs
-/// erwarten die Startzeit in Server-Ortszeit. `None`, wenn nicht ermittelbar.
 pub fn server_offset(agent: &ureq::Agent, acc: &Account, limits: &FetchLimits) -> Option<i64> {
     let small = FetchLimits { max_bytes: 1024 * 1024, ..*limits };
     let (reader, _) = net::open(agent, &acc.info_url(), &small).ok()?;
@@ -286,12 +246,11 @@ pub(crate) fn offset_from_server_info(si: &serde_json::Value) -> Option<i64> {
         _ => return None,
     };
     let local = parse_local_time(si.get("time_now")?.as_str()?)?;
-    // Auf Viertelstunden runden (Laufzeit der Anfrage), max. ±14 h.
+
     let off = ((local - ts) as f64 / 900.0).round() as i64 * 900;
     (off.abs() <= 14 * 3600).then_some(off)
 }
 
-/// „2026-12-11 18:05:00“ als Unix-Zeit (ohne Zeitzone gerechnet).
 fn parse_local_time(t: &str) -> Option<i64> {
     let t = t.trim();
     if t.len() < 16 || !t.is_ascii() {
@@ -306,9 +265,6 @@ fn parse_local_time(t: &str) -> Option<i64> {
     Some(crate::epg::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec)
 }
 
-/// Timeshift-URL für eine gespeicherte Live-URL `{base}/live/{U}/{P}/{id}.{ext}`:
-/// `{base}/timeshift/{U}/{P}/{minuten}/{YYYY-MM-DD:HH-MM}/{id}.{ts|m3u8}` (Startzeit in
-/// Server-Ortszeit). Der Platzhalter bleibt; `prepare_stream` setzt die Zugangsdaten ein.
 pub(crate) fn timeshift_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64, hls: bool) -> Option<String> {
     let (base, id, _) = live_parts(stored_live_url)?;
     let stamp = timeshift_stamp(start_unix + offset);
@@ -316,20 +272,17 @@ pub(crate) fn timeshift_url(stored_live_url: &str, start_unix: i64, minutes: i64
     Some(format!("{base}/timeshift{CRED_PLACEHOLDER}{minutes}/{stamp}/{id}.{ext}"))
 }
 
-/// Zweite verbreitete Form: `{base}/streaming/timeshift.php?username=…&password=…&stream={id}&start=…&duration=…`.
 pub(crate) fn timeshift_php_url(stored_live_url: &str, start_unix: i64, minutes: i64, offset: i64) -> Option<String> {
     let (base, id, _) = live_parts(stored_live_url)?;
     let stamp = timeshift_stamp(start_unix + offset);
     Some(format!("{base}/streaming/timeshift.php?{CRED_QUERY_PLACEHOLDER}&stream={id}&start={stamp}&duration={minutes}"))
 }
 
-/// `YYYY-MM-DD:HH-MM` (Ortszeit des Panels).
 fn timeshift_stamp(local_unix: i64) -> String {
-    let t = crate::epg::format_time_for_tests(local_unix); // „YYYYMMDDhhmmss +0000“
+    let t = crate::epg::format_time_for_tests(local_unix);
     format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12])
 }
 
-/// `(base, stream_id, ist_hls)` einer gespeicherten Live-URL `{base}/live/{U}/{P}/{id}.{ext}`.
 pub(crate) fn live_parts(stored_live_url: &str) -> Option<(&str, &str, bool)> {
     let marker = format!("/live{CRED_PLACEHOLDER}");
     let (base, rest) = stored_live_url.split_once(&marker)?;
@@ -340,7 +293,6 @@ pub(crate) fn live_parts(stored_live_url: &str) -> Option<(&str, &str, bool)> {
     Some((base, id, ext.eq_ignore_ascii_case("m3u8")))
 }
 
-/// `scheme://host[:port]` ohne Pfad und ohne Platzhalter.
 fn plain_base(base: &str) -> bool {
     base.split_once("://").is_some_and(|(scheme, rest)| {
         matches!(scheme, "http" | "https") && !rest.is_empty() && !rest.contains(['/', '{', '}', '?', '#', '@'])
@@ -352,13 +304,11 @@ pub(crate) fn json_error(e: serde_json::Error, url: &Url, limits: &FetchLimits) 
         return CoreError::Network { message: "Antwort des Servers enthält einen zu langen Text (abgelehnt)".into() };
     }
     if e.is_io() {
-        // Liefert den ursprünglichen I/O-Fehler (z. B. Byte-Limit, Timeout) zurück.
         return net::io_error(std::io::Error::from(e), url, limits);
     }
     CoreError::NotAPlaylist
 }
 
-/// Einzelner Listeneintrag; alles, was kein Objekt ist, wird übersprungen.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Item {
@@ -418,8 +368,6 @@ impl<'de> Visitor<'de> for &mut StreamState<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         while let Some(item) = seq.next_element::<Item>()? {
             if self.stopped {
-                // Rest überspringen ist teuer; Abbruch über einen Fehler wäre unsauber.
-                // Daher: weiterlesen, aber nichts mehr speichern (Limit ist großzügig).
                 continue;
             }
             match item {
@@ -429,7 +377,7 @@ impl<'de> Visitor<'de> for &mut StreamState<'_> {
         }
         Ok(())
     }
-    // Manche Panels liefern ein Objekt {"1": {...}, "2": {...}} statt einer Liste.
+
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some((_, item)) = map.next_entry::<IgnoredAny, Item>()? {
             if self.stopped {
@@ -444,9 +392,8 @@ impl<'de> Visitor<'de> for &mut StreamState<'_> {
     }
 }
 
-/// Höchstgröße der EPG-Antwort pro Sender (`get_simple_data_table`).
 const MAX_CHANNEL_EPG_BYTES: u64 = 4 * 1024 * 1024;
-/// Höchstzahl Sendungen pro Sender.
+
 const MAX_CHANNEL_EPG_ITEMS: usize = 3_000;
 
 #[derive(Deserialize)]
@@ -455,23 +402,20 @@ struct EpgTable {
     epg_listings: Vec<EpgItem>,
 }
 
-/// Ein Eintrag aus `get_simple_data_table` bzw. `get_short_epg`. Titel und
-/// Beschreibung sind meist Base64-kodiert; Zeitstempel kommen als Zahl oder String.
 #[derive(Deserialize)]
 struct EpgItem {
     title: Option<String>,
     description: Option<String>,
     start_timestamp: Option<Id>,
-    // Kein serde-alias: Stehen beide Schlüssel im Eintrag, würde serde ihn verwerfen.
+
     stop_timestamp: Option<Id>,
     end_timestamp: Option<Id>,
 }
 
-/// Base64-Text dekodieren; manche Panels liefern Klartext – der wird dann so übernommen.
 fn b64_text(v: Option<String>, max: usize) -> Option<String> {
     use base64::Engine;
     let raw = v?;
-    // Begrenzen, bevor dekodiert wird.
+
     let limited: String = raw.chars().take(max * 2).collect();
     let compact: String = limited.chars().filter(|c| !c.is_whitespace()).collect();
     let decoded = base64::engine::general_purpose::STANDARD
@@ -480,13 +424,12 @@ fn b64_text(v: Option<String>, max: usize) -> Option<String> {
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
         .filter(|t| !t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')));
-    // Klartext nur, wenn er kein gültiges Base64 war (z. B. Leerzeichen, Umlaute).
+
     let text = decoded.unwrap_or(limited);
     let text = clean_text(&text.replace(['\n', '\r', '\t'], " "), max);
     (!text.is_empty()).then_some(text)
 }
 
-/// Stream-ID aus einer gespeicherten Xtream-URL (`…/live/{U}/{P}/123.ts`).
 pub fn stream_id_of(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next()?;
     let last = path.rsplit('/').next()?;
@@ -494,28 +437,24 @@ pub fn stream_id_of(url: &str) -> Option<String> {
     (!id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
 }
 
-/// Weg, den Programmführer eines Senders über die API zu holen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpgAction {
-    /// `get_simple_data_table`: alle Sendungen.
     Full,
-    /// `get_short_epg&limit=…`: die nächsten Sendungen (bei manchen Panels der einzige Weg).
+
     Short,
 }
 
-/// Ergebnis für einen Sender, mit Zählern für die Fehlersuche.
 #[derive(Debug, Default)]
 pub struct ChannelEpg {
     pub programmes: Vec<crate::epg::Programme>,
-    /// Einträge in der Antwort.
+
     pub listings: usize,
-    /// Ohne (lesbaren) Zeitstempel.
+
     pub no_time: usize,
-    /// Außerhalb des Zeitfensters, rückwärts oder länger als 24 h.
+
     pub outside: usize,
 }
 
-/// Programmführer eines Senders über die API (Rückfall, wenn `xmltv.php` nicht geht).
 pub fn load_channel_epg(
     agent: &ureq::Agent,
     acc: &Account,
@@ -570,16 +509,15 @@ mod tests {
 
     #[test]
     fn xtream_login_round_trip_and_validation() {
-        // Sonderzeichen im Passwort werden kodiert und kommen unverändert zurück.
         let url = xtream_playlist_url(login(" panel.example:8080/ ", "max", "p&ss=1 x")).unwrap();
         assert!(url.starts_with("http://panel.example:8080/get.php?username=max&password=p%26ss%3D1+x&"), "{url}");
         assert_eq!(xtream_login(url.clone()), Some(login("http://panel.example:8080", "max", "p&ss=1 x")));
         let acc = Account::from_url(&url).unwrap();
         assert_eq!((acc.username.as_str(), acc.password.as_str(), acc.ext), ("max", "p&ss=1 x", "ts"));
-        // Komplette Adresse eingefügt / Unterpfad / https.
+
         let u = xtream_playlist_url(login("https://p.example/iptv/player_api.php", "a", "b")).unwrap();
         assert!(u.starts_with("https://p.example/iptv/get.php?username=a&password=b"), "{u}");
-        // Ungültig: anderes Schema, leere Felder, Steuerzeichen, Zugangsdaten/Query im Server.
+
         for (s, u, p) in [
             ("ftp://p.example", "a", "b"),
             ("file:///etc/passwd", "a", "b"),
@@ -609,9 +547,9 @@ mod tests {
         assert_eq!(b64_text(Some("Tatort: Der Fall".into()), 256).as_deref(), Some("Tatort: Der Fall"), "Klartext bleibt");
         assert_eq!(b64_text(Some("  ".into()), 256), None);
         assert_eq!(b64_text(Some(String::new()), 256), None);
-        // Steuerzeichen/ungültiges UTF-8 werden bereinigt.
+
         assert_eq!(b64_text(Some("QQBC/w==".into()), 256).as_deref(), Some("QQBC/w=="), "Binärmüll → Rohtext");
-        // Pentest: 3 MB Base64 → Ergebnis begrenzt, kein Speicherproblem.
+
         let huge = "QUFB".repeat(750_000);
         assert!(b64_text(Some(huge), 256).unwrap().chars().count() <= 256);
     }
@@ -631,7 +569,7 @@ mod tests {
     #[test]
     fn server_offset_and_timeshift_url() {
         let si = serde_json::json!({"timestamp_now": 1_797_000_000, "time_now": "2026-12-11 18:00:05"});
-        // 1797000000 = 2026-12-11 17:20:00 UTC → Ortszeit 18:00 = +40 min → gerundet +45 min
+
         let off = offset_from_server_info(&si).unwrap();
         assert_eq!(off % 900, 0);
         assert_eq!(offset_from_server_info(&serde_json::json!({"timestamp_now": "1797000000", "time_now": "kaputt"})), None);
@@ -667,7 +605,7 @@ mod tests {
         assert_eq!(masked, "http://h.example/live/{U}/{P}/42.ts");
         assert!(!masked.contains("chris"));
         assert_eq!(resolve_stream_url(masked, pl.into()), "http://h.example/live/chris/g%2Fh%20x/42.ts");
-        // Fremde URLs bleiben unverändert.
+
         assert_eq!(a.mask("http://cdn.example/a.ts"), "http://cdn.example/a.ts");
     }
 
@@ -703,7 +641,7 @@ mod tests {
         assert_eq!(ch[1].group, None);
         assert_eq!(ch[1].logo, None);
         assert_eq!(ch[2].name, "Sender 14");
-        assert_eq!(skipped, 4); // zwei ungültige IDs, null, 7
+        assert_eq!(skipped, 4);
     }
 
     #[test]

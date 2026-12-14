@@ -1,9 +1,3 @@
-//! Laden und Zwischenspeichern von Senderlogos (`tvg-logo`).
-//!
-//! Logos stammen aus der Playlist und sind damit nicht vertrauenswürdig:
-//! nur http/https, keine lokalen Ziele, max. 1 MB, nur PNG/JPEG/GIF/WebP mit
-//! höchstens 2048×2048 Pixeln (Schutz vor Dekompressionsbomben beim Dekodieren).
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +11,7 @@ use crate::net::{fetch_with, make_agent, FetchLimits};
 const MAX_LOGO_BYTES: u64 = 1024 * 1024;
 const MAX_DIM: usize = 2048;
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-/// Logos und Film-/Serienposter.
+
 const CACHE_MAX_BYTES: u64 = 128 * 1024 * 1024;
 const CACHE_TARGET_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -29,7 +23,6 @@ pub struct LogoCache {
     writes: AtomicU64,
 }
 
-/// Prüft Format und Abmessungen anhand des Headers, ohne zu dekodieren.
 pub fn is_acceptable_image(data: &[u8]) -> bool {
     use imagesize::ImageType;
     let Ok(kind) = imagesize::image_type(data) else { return false };
@@ -66,7 +59,6 @@ impl LogoCache {
         cache
     }
 
-    /// Liefert die Bilddaten (aus Cache oder Netz) oder `None`. Blockiert.
     pub fn load(&self, url: String) -> Option<Vec<u8>> {
         let path = self.dir.join(file_name(&url));
         let cached = fs::read(&path).ok().filter(|d| is_acceptable_image(d));
@@ -83,7 +75,7 @@ impl LogoCache {
                 self.store(&path, &data);
                 Some(data)
             }
-            _ => cached, // Bei Fehlern ggf. veraltete Kopie verwenden.
+            _ => cached,
         }
     }
 }
@@ -100,7 +92,6 @@ impl LogoCache {
         }
     }
 
-    /// Hält den Cache unter `CACHE_MAX_BYTES` (älteste Dateien zuerst löschen).
     fn evict(&self) {
         let Ok(rd) = fs::read_dir(&self.dir) else { return };
         let mut files: Vec<(SystemTime, u64, PathBuf)> = rd

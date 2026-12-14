@@ -1,5 +1,3 @@
-//! Import in die lokale Datenbank gegen einen lokalen Testserver.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -86,7 +84,7 @@ fn m3u_import_skips_vod_and_masks_credentials() {
     assert_eq!(resolve_stream_url(ch[0].url.clone(), url.clone()), "http://h.example/live/chris/geheim/1.ts");
     assert_eq!(store.channels(Some("'); DROP TABLE channel;--".into()), 0, 100).unwrap().len(), 1);
     drop(store);
-    // Passwort darf nicht in der Datenbankdatei stehen.
+
     let mut all = Vec::new();
     for suffix in ["", "-wal"] {
         if let Ok(b) = std::fs::read(format!("{path}{suffix}")) {
@@ -94,7 +92,7 @@ fn m3u_import_skips_vod_and_masks_credentials() {
         }
     }
     assert!(!all.windows(6).any(|w| w == b"geheim"), "Passwort im Klartext in der DB");
-    // Daten überleben einen Neustart.
+
     let store = PlaylistStore::new(path).unwrap();
     assert_eq!(store.summary().unwrap().unwrap().live_channels, 2);
 }
@@ -173,7 +171,6 @@ fn oversized_api_answer_falls_back_to_m3u() {
         if p.contains("get_live_categories") {
             ok("[]")
         } else if p.contains("get_live_streams") {
-            // Behauptet 200 MB → über dem API-Limit → Rückfall auf get.php
             b"HTTP/1.1 200 OK\r\nContent-Length: 209715200\r\nConnection: close\r\n\r\n[".to_vec()
         } else if p.starts_with("/get.php") {
             ok("#EXTM3U\n#EXTINF:-1,A\nhttp://h.example/live/u/p/1.ts\n")
@@ -199,7 +196,7 @@ fn deeply_nested_json_is_rejected_without_crash() {
     });
     let (_d, path) = tmp_db();
     let store = PlaylistStore::new(path).unwrap();
-    // API kaputt → Rückfall → get.php 404
+
     let r = store.import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p"), &limits());
     assert_eq!(r, Err(CoreError::Http { status: 404 }));
 }
@@ -208,8 +205,6 @@ const M3U_PLANTED: &str = "#EXTM3U\n\
 #EXTINF:-1 group-title=\"A\",Echt\nhttp://h.example/live/chris/geheim/1.ts\n\
 #EXTINF:-1 group-title=\"A\",Falle\nhttp://evil.example/live/{U}/{P}/2.ts\n";
 
-/// Pentest F-18: Ein Playlist-Eintrag mit dem Platzhalter darf beim Abspielen
-/// nicht die Zugangsdaten an einen fremden Server bekommen.
 #[test]
 fn planted_placeholder_is_rejected() {
     let port = server(|p| if p.starts_with("/get.php") { ok(M3U_PLANTED) } else { not_found() });
@@ -236,7 +231,7 @@ fn channel_prefs_favorites_and_settings() {
     let news = store.channels(Some("'); DROP TABLE channel;--".into()), 0, 10).unwrap()[0].url.clone();
 
     assert_eq!(store.channel_prefs(sport.clone()).unwrap(), ChannelPrefs::default());
-    // Werte werden begrenzt und bereinigt.
+
     store
         .set_channel_prefs(
             news.clone(),
@@ -249,27 +244,25 @@ fn channel_prefs_favorites_and_settings() {
     assert_eq!(p.subtitle_lang.unwrap().len(), 64);
     std::thread::sleep(Duration::from_millis(1100));
     store.set_channel_prefs(sport.clone(), ChannelPrefs { favorite: true, audio_delay_ms: -120, ..Default::default() }).unwrap();
-    // Änderung an anderen Werten behält die Favoriten-Reihenfolge.
+
     store.set_channel_prefs(news.clone(), ChannelPrefs { favorite: true, audio_delay_ms: 40, ..Default::default() }).unwrap();
     let favs: Vec<String> = store.favorites().unwrap().into_iter().map(|c| c.name).collect();
     assert_eq!(favs, ["News", "Sport 1"]);
 
-    // Sortieren (Favoriten-Verwaltung): unbekannte URLs/Injection wirkungslos.
     store.reorder_favorites(vec![sport.clone(), "x' OR 1=1 --".into(), news.clone()]).unwrap();
     let favs: Vec<String> = store.favorites().unwrap().into_iter().map(|c| c.name).collect();
     assert_eq!(favs, ["Sport 1", "News"]);
-    // Mehrere entfernen: Lip-Sync bleibt erhalten.
+
     assert_eq!(store.remove_favorites(vec![sport.clone(), news.clone(), "nix".into()]).unwrap(), 2);
     assert!(store.favorites().unwrap().is_empty());
     assert_eq!(store.channel_prefs(sport.clone()).unwrap().audio_delay_ms, -120);
     store.set_channel_prefs(news.clone(), ChannelPrefs { favorite: true, audio_delay_ms: 40, ..Default::default() }).unwrap();
     store.set_channel_prefs(sport.clone(), ChannelPrefs { favorite: true, audio_delay_ms: -120, ..Default::default() }).unwrap();
 
-    // Favoriten und Lip-Sync überleben einen Neuimport.
     store.import_with(&url, &limits()).unwrap();
     assert_eq!(store.channel_prefs(sport.clone()).unwrap().audio_delay_ms, -120);
     assert_eq!(store.favorites().unwrap().len(), 2);
-    // Standardwerte löschen den Eintrag.
+
     store.set_channel_prefs(sport.clone(), ChannelPrefs::default()).unwrap();
     assert_eq!(store.favorites().unwrap().len(), 1);
 
@@ -289,7 +282,6 @@ fn channel_prefs_favorites_and_settings() {
     assert!(store.player_settings().unwrap().reverse_zapping);
     assert_eq!(store.global_audio_delay().unwrap().ms, -60, "bleibt nach Neustart erhalten");
 
-    // Lip-Sync für alle Sender: Wert wird begrenzt.
     store.set_global_audio_delay(GlobalAudioDelay { enabled: true, ms: 99_999 }).unwrap();
     assert_eq!(store.global_audio_delay().unwrap(), GlobalAudioDelay { enabled: true, ms: 5000 });
     assert!(store.global_audio_delay().unwrap().enabled);
@@ -300,11 +292,10 @@ const M3U_EPG: &str = "#EXTM3U url-tvg=\"http://127.0.0.1:1/epg.xml\"\n\
 #EXTINF:-1 tvg-id=\"bbc.uk\" group-title=\"UK\",BBC\nhttp://h.example/2.ts\n";
 
 fn epg_xml() -> String {
-    // Sendungen relativ zu „jetzt“ (Server-Handler sind fn-Zeiger, daher hier berechnet).
     let fmt = |t: i64| {
         let d = t.div_euclid(86_400);
         let s = t.rem_euclid(86_400);
-        // civil_from_days (Hinnant)
+
         let z = d + 719_468;
         let era = z.div_euclid(146_097);
         let doe = z - era * 146_097;
@@ -347,10 +338,8 @@ fn epg_import_now_next_and_filters() {
     let epg = format!("http://127.0.0.1:{port}/epg.xml");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
 
-    // Playlist-EPG-URLs auf das Gerät selbst sind gesperrt.
     assert!(matches!(store.import_epg_from(&[(epg.clone(), true)], &["erste.de".into()].into(), &limits(), now), Err(CoreError::BlockedHost)));
 
-    // Gruppe „UK“ ausgeblendet: BBC wird nicht gespeichert.
     let wanted: std::collections::HashSet<String> = ["erste.de".to_string()].into();
     let s = store.import_epg_from(&[(epg.clone(), false)], &wanted, &limits(), now).unwrap();
     assert_eq!((s.programmes, s.channels), (2, 1), "alt/zu weit/BBC aussortiert");
@@ -362,13 +351,11 @@ fn epg_import_now_next_and_filters() {
     assert_eq!(store.programmes("erste.de".into(), now, now + 3600).unwrap().len(), 2);
     assert_eq!(store.epg_summary().unwrap().unwrap().programmes, 2);
 
-    // Fehlgeschlagener Import behält den alten Stand.
     let bad = format!("http://127.0.0.1:{port}/nix.xml");
     assert!(store.import_epg_from(&[(bad, false)], &wanted, &limits(), now).is_err());
     assert_eq!(store.now_next(vec!["erste.de".into()], now).unwrap()[0].current.as_ref().unwrap().title, "Jetzt");
 }
 
-/// Der minutenlange EPG-Import darf Favoriten/Lip-Sync nicht blockieren (eigene Datei).
 #[test]
 fn epg_write_lock_does_not_block_main_db() {
     let (_d, path) = tmp_db();
@@ -382,12 +369,11 @@ fn epg_write_lock_does_not_block_main_db() {
         .set_channel_prefs("http://a.example/1.ts".into(), iptv_core::store::ChannelPrefs { favorite: true, ..Default::default() })
         .unwrap();
     assert!(t.elapsed() < Duration::from_secs(1));
-    // Lesen des Programmführers geht während des Imports weiter (WAL).
+
     assert!(store.now_next(vec!["x".into()], 0).is_ok());
     lock.execute_batch("ROLLBACK").unwrap();
 }
 
-/// Leistung: 300 000 Sendungen (≈ 60 MB XMLTV), davon 1/3 gewünscht. `cargo test --release -- --ignored epg_perf`
 #[test]
 #[ignore]
 fn epg_perf() {
@@ -399,7 +385,6 @@ fn epg_perf() {
     writeln!(f, "<tv>").unwrap();
     for ch in 0..3000 {
         for i in 0..100 {
-            // Zeiten ohne Formatierungsaufwand: fester Tag, Testfenster unten weit gefasst.
             writeln!(f, "<programme start=\"2026121{}{:02}{:02}00 +0000\" stop=\"2026121{}{:02}{:02}59 +0000\" channel=\"ch{ch}.de\"><title>Sendung {i} mit etwas Text</title><desc>Beschreibung der Sendung {i} auf Kanal {ch}, ein paar Sätze lang, damit es realistisch wird.</desc></programme>",
                 i / 24 % 10, i % 24, (ch % 6) * 10, i / 24 % 10, i % 24, (ch % 6) * 10 + 9).unwrap();
         }
@@ -437,7 +422,6 @@ fn status(code: u16) -> Vec<u8> {
     format!("HTTP/1.1 {code} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
 }
 
-/// Xtream-Panel, dessen xmltv.php gesperrt ist (Chris' Fall): Rückfall auf die API pro Sender.
 fn xtream_panel(p: &str) -> Vec<u8> {
     use base64::Engine;
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
@@ -471,7 +455,6 @@ fn xtream_panel(p: &str) -> Vec<u8> {
     } else if p.contains("get_simple_data_table") && p.contains("stream_id=11") {
         status(500)
     } else if p.contains("get_simple_data_table") {
-        // BBC ist ausgeblendet und darf gar nicht abgefragt werden.
         assert!(!p.contains("stream_id=12"), "ausgeblendete Gruppe abgefragt");
         not_found()
     } else {
@@ -497,7 +480,7 @@ fn xtream_epg_falls_back_to_api_per_channel() {
     assert_eq!(nn[0].current.as_ref().unwrap().title, "Tagesschau");
     assert_eq!(nn[0].current.as_ref().unwrap().description.as_deref(), Some("Nachrichten mit Umbruch"));
     assert_eq!(nn[0].next.as_ref().unwrap().title, "Tatort");
-    // Zusammenfassung übersteht den Neustart samt Quelle und Hinweis.
+
     let again = store.epg_summary().unwrap().unwrap();
     assert_eq!((again.source.as_str(), again.note), ("Xtream-API", Some(note)));
 }
@@ -528,8 +511,6 @@ fn xtream_epg_error_has_reason_but_no_url() {
     assert!(!msg.contains("geheim") && !msg.contains("chris") && !msg.contains("127.0.0.1"), "{msg}");
 }
 
-/// Pentest: Server antwortet auf jede EPG-Anfrage mit Fehler → nach wenigen Versuchen aufgeben,
-/// nicht 3000 Sender × Timeout durchprobieren.
 #[test]
 fn api_epg_gives_up_when_everything_fails() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -559,7 +540,6 @@ fn api_epg_gives_up_when_everything_fails() {
     assert!(n <= 24, "{n} Anfragen trotz durchgehender Fehler");
 }
 
-/// Wie `server`, der Handler sieht aber die ganze Anfrage (Kopfzeilen).
 fn server_req(handler: fn(&str) -> Vec<u8>) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -591,7 +571,6 @@ fn panel_lists(p: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Panel sperrt xmltv.php für unbekannte Clients (503), liefert aber an „okhttp“.
 #[test]
 fn xmltv_retry_with_player_user_agent() {
     fn panel(req: &str) -> Vec<u8> {
@@ -623,7 +602,6 @@ fn xmltv_retry_with_player_user_agent() {
     assert!(s.note.unwrap().contains("zweiter Versuch"));
 }
 
-/// get_simple_data_table liefert leere Listen, get_short_epg die Sendungen.
 #[test]
 fn api_switches_to_short_epg() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -640,7 +618,7 @@ fn api_switches_to_short_epg() {
         if p.contains("get_short_epg") && p.contains("limit=") {
             let now = unix_now();
             let b = base64::engine::general_purpose::STANDARD.encode("Kurz-EPG");
-            // Zweiter Eintrag mit stop_ *und* end_timestamp: darf nicht verworfen werden.
+
             return ok(&format!(
                 r#"{{"epg_listings":[{{"title":"{b}","start_timestamp":"{}","end_timestamp":"{}"}},{{"title":"{b}","start_timestamp":"{}","stop_timestamp":"{}","end_timestamp":"{}"}}]}}"#,
                 now - 60, now + 600, now + 600, now + 1200, now + 1200
@@ -659,13 +637,11 @@ fn api_switches_to_short_epg() {
     assert!(FULL.load(Ordering::SeqCst) <= 2, "nach dem Wechsel kein get_simple_data_table mehr");
     let nn = store.now_next(vec!["~zdf".into()], unix_now()).unwrap();
     assert_eq!(nn[0].current.as_ref().unwrap().title, "Kurz-EPG");
-    // Der Sender ohne tvg-id bekommt den Schlüssel, unter dem die App fragt.
+
     let ch = store.channels(Some("DE".into()), 0, 10).unwrap();
     assert_eq!(ch[1].tvg_id.as_deref(), Some("~zdf"));
 }
 
-/// Chris' Fall: xmltv.php 503, API liefert Einträge ohne Zeitstempel → Diagnose in der Meldung,
-/// dann eigene Quelle mit fremden IDs, Zuordnung über den Namen.
 #[test]
 fn api_diagnostics_and_custom_source_by_name() {
     fn panel(p: &str) -> Vec<u8> {
@@ -703,7 +679,6 @@ fn api_diagnostics_and_custom_source_by_name() {
     assert!(msg.contains("xmltv.php: Server antwortete mit HTTP 503"), "{msg}");
     assert!(msg.contains("2 Einträge erhalten, davon 2 ohne Zeitstempel"), "{msg}");
 
-    // Eigene Quelle: nur http(s), Länge begrenzt.
     for bad in ["file:///etc/passwd", "javascript:alert(1)", "ftp://x.example/e.xml", &format!("https://x.example/{}", "a".repeat(3000))] {
         assert!(store.set_epg_source_url(Some(bad.to_string())).is_err(), "{bad}");
     }
@@ -721,8 +696,6 @@ fn api_diagnostics_and_custom_source_by_name() {
     assert_eq!(store.epg_source_url().unwrap(), None);
 }
 
-/// Echte öffentliche EPG-Datei gegen typische Panel-Namen ohne passende tvg-id.
-/// `EPG_FILE=/pfad/epg.xml.gz cargo test --test store -- --ignored real_public_epg`
 #[test]
 #[ignore]
 fn real_public_epg_matches_by_name() {
@@ -764,8 +737,6 @@ fn real_public_epg_matches_by_name() {
     eprintln!("{} Sendungen, {} von {} Sendern zugeordnet; ohne: {missing:?}", s.programmes, s.channels, keys.len());
 }
 
-/// Catch-up: Archivtage aus der API, Server-Zeitzone aus server_info, Timeshift-URL
-/// mit Platzhalter; außerhalb des Archivs / in der Zukunft / ohne Archiv: keine URL.
 #[test]
 fn catchup_from_xtream_archive() {
     fn panel(p: &str) -> Vec<u8> {
@@ -776,7 +747,6 @@ fn catchup_from_xtream_archive() {
                    {"name":"ZDF","stream_id":"11","category_id":"1","tv_archive":"0","tv_archive_duration":7},
                    {"name":"RTL","stream_id":12,"category_id":"1","tv_archive":1,"tv_archive_duration":"999"}]"#)
         } else if p.starts_with("/player_api.php") && !p.contains("action=") {
-            // Server läuft auf UTC+1 (Ortszeit = Unix + 3600).
             let now = unix_now();
             let t = iptv_core::epg::format_time_for_tests(now + 3600);
             let local = format!("{}-{}-{} {}:{}:{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12], &t[12..14]);
@@ -794,14 +764,14 @@ fn catchup_from_xtream_archive() {
     let urls: Vec<String> = ch.iter().map(|c| c.url.clone()).collect();
     assert_eq!(store.archive_days(urls.clone()).unwrap(), vec![3, 0, 30], "999 Tage auf 30 begrenzt");
     let now = unix_now();
-    // Sendung vor 2 h, 90 min lang → Startzeit in Server-Ortszeit (UTC+1), 90 Minuten.
+
     let start = (now - 7200) / 60 * 60;
     let u = store.catchup_urls(urls[0].clone(), start, start + 5400, 0).unwrap();
     let stamp = |off: i64| {
         let t = iptv_core::epg::format_time_for_tests(start + off);
         format!("{}-{}-{}:{}-{}", &t[0..4], &t[4..6], &t[6..8], &t[8..10], &t[10..12])
     };
-    // Server-Zeitzone zuerst (TS wie die Live-Sender, dann HLS, dann timeshift.php), danach Gerät/UTC.
+
     let base = format!("http://127.0.0.1:{port}/timeshift/{{U}}/{{P}}/90");
     let php = |off: i64| format!("http://127.0.0.1:{port}/streaming/timeshift.php?username={{U}}&password={{P}}&stream=10&start={}&duration=90", stamp(off));
     assert_eq!(u, vec![
@@ -815,7 +785,7 @@ fn catchup_from_xtream_archive() {
     assert!(u.iter().all(|x| !x.contains("/u/p/") && !x.contains("username=u&")), "Zugangsdaten erst beim Abspielen");
     assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 3600).unwrap().len(), 6, "gleiche Zone nur einmal");
     assert_eq!(store.catchup_urls(urls[0].clone(), start, start + 5400, 7200).unwrap().len(), 9, "Server, Gerät, UTC");
-    // Kein Archiv, zu alt, Zukunft, Unsinn.
+
     assert!(store.catchup_urls(urls[1].clone(), start, start + 5400, 0).unwrap().is_empty());
     assert!(store.catchup_urls(urls[0].clone(), now - 4 * 86_400, now - 4 * 86_400 + 600, 0).unwrap().is_empty());
     assert!(store.catchup_urls(urls[0].clone(), now + 600, now + 1200, 0).unwrap().is_empty());
@@ -839,14 +809,14 @@ fn reminders_limits_and_due() {
     let all = store.reminders().unwrap();
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].channel, "ARD", "Steuerzeichen entfernt");
-    // Fällig mit 5 Minuten Vorlauf: nur die erste, danach weg.
+
     let due = store.take_due_reminders(now, 300).unwrap();
     assert_eq!(due.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Tagesschau"]);
     assert!(store.take_due_reminders(now, 300).unwrap().is_empty());
-    // App war lange aus: alte Erinnerung wird gelöscht, aber nicht mehr gemeldet.
+
     assert!(store.take_due_reminders(now + 7200 + 3600, 0).unwrap().is_empty());
     assert!(store.reminders().unwrap().is_empty());
-    // Obergrenze
+
     for i in 0..MAX_REMINDERS + 5 {
         store.add_reminder(r(now + 1000 + i64::from(i), "n")).unwrap();
     }
@@ -898,17 +868,15 @@ fn recent_channels_newest_first_capped_and_clearable() {
     assert!(store.recent_channels().unwrap().is_empty());
     store.add_recent(sport.clone()).unwrap();
     store.add_recent(news.clone()).unwrap();
-    store.add_recent(sport.clone()).unwrap(); // erneut gesehen: nach vorn, nicht doppelt
+    store.add_recent(sport.clone()).unwrap();
     let names: Vec<String> = store.recent_channels().unwrap().into_iter().map(|c| c.name).collect();
     assert_eq!(names, ["Sport 1", "News"]);
 
-    // Ungültige Werte werden abgewiesen; Injection-Text ist nur ein unbekannter Schlüssel.
     assert!(store.add_recent(String::new()).is_err());
     assert!(store.add_recent("x".repeat(10_000)).is_err());
     store.add_recent("x' OR 1=1; DELETE FROM channel; --".into()).unwrap();
     assert_eq!(store.recent_channels().unwrap().len(), 2, "unbekannte URL erscheint nicht");
 
-    // Höchstens MAX_RECENT Einträge: 12 weitere drängen die beiden echten Sender hinaus.
     for i in 0..12 {
         store.add_recent(format!("http://gibt-es-nicht/{i}")).unwrap();
     }
@@ -916,7 +884,6 @@ fn recent_channels_newest_first_capped_and_clearable() {
     store.add_recent(news.clone()).unwrap();
     assert_eq!(store.recent_channels().unwrap().len(), 1);
 
-    // Bleibt über einen Neuimport erhalten, lässt sich leeren.
     store.import_with(&url, &limits()).unwrap();
     assert_eq!(store.recent_channels().unwrap().len(), 1);
     store.clear_recent().unwrap();
@@ -924,8 +891,6 @@ fn recent_channels_newest_first_capped_and_clearable() {
     assert_eq!(store.channels(Some("Sport".into()), 0, 10).unwrap().len(), 1, "Sender bleiben");
 }
 
-/// Aktualisieren im Hintergrund: Während ein (langsamer) Import läuft, kann die App
-/// den alten Stand lesen und Einstellungen speichern; danach gilt der neue Stand.
 #[test]
 fn background_import_does_not_block_readers_or_writers() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1000,12 +965,12 @@ fn m3u_file_import_via_descriptor() {
     assert_eq!((s.live_channels, s.vod_entries, s.skipped_entries, s.via_xtream_api), (1, 1, 1, false));
     assert_eq!(s.epg_urls, ["https://epg.example/de.xml"]);
     assert_eq!(store.channels(Some("DE".into()), 0, 10).unwrap()[0].name, "Das Erste");
-    // Keine M3U / ungültiger Deskriptor: alter Stand bleibt.
+
     std::fs::write(&file, "<html>nein</html>").unwrap();
     let fd = std::fs::File::open(&file).unwrap().into_raw_fd();
     assert!(matches!(store.import_playlist_fd(fd), Err(CoreError::NotAPlaylist)));
     assert!(store.import_playlist_fd(-1).is_err());
-    // Zu große Datei: klare Meldung, alter Stand bleibt.
+
     std::fs::write(&file, format!("#EXTM3U\n{}", "#EXTINF:-1,X\nhttp://s.example/x.ts\n".repeat(100))).unwrap();
     let big = store.import_file(std::fs::File::open(&file).unwrap(), 1024);
     assert!(matches!(big, Err(CoreError::TooLarge { limit_mb: 1 })), "{big:?}");
@@ -1019,13 +984,13 @@ fn watch_time_and_favourite() {
     let day = 20_000;
     store.add_watch_time(day, "ZDF".into(), 30).unwrap();
     store.add_watch_time(day, "ZDF".into(), 30).unwrap();
-    store.add_watch_time(day, "ARD".into(), 1_000_000).unwrap(); // auf 120 s begrenzt
-    store.add_watch_time(day, String::new(), 60).unwrap(); // Film zählt zur Sehdauer, nicht als Sender
+    store.add_watch_time(day, "ARD".into(), 1_000_000).unwrap();
+    store.add_watch_time(day, String::new(), 60).unwrap();
     store.add_watch_time(day - 1, "ARD".into(), 120).unwrap();
     let s = store.watch_stats(day).unwrap();
     assert_eq!(s.today_secs, 30 + 30 + 120 + 60);
     assert_eq!(s.favourite.as_deref(), Some("ARD"));
-    // Nach 30 Tagen sind alte Einträge weg.
+
     store.add_watch_time(day + 31, "ZDF".into(), 10).unwrap();
     let s = store.watch_stats(day + 31).unwrap();
     assert_eq!((s.today_secs, s.favourite.as_deref()), (10, Some("ZDF")));

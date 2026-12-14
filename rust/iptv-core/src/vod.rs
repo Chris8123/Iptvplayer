@@ -1,13 +1,3 @@
-//! Filme und Serien (Phase 4) über die Xtream-API.
-//!
-//! Listen (`get_vod_streams`, `get_series`) werden streamend in eine eigene
-//! Datenbankdatei (`playlist.db.vod`) geschrieben; Details (`get_vod_info`,
-//! `get_series_info`) werden bei Bedarf geladen. Stream-URLs enthalten wie bei
-//! Live-TV den Platzhalter `/{U}/{P}/` statt der Zugangsdaten.
-//!
-//! Merkliste und Wiedergabeposition liegen in der Hauptdatenbank (`vod_pref`),
-//! Schlüssel `m:<id>` (Film), `s:<id>` (Serie), `e:<id>` (Folge).
-
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufReader, Read};
@@ -37,13 +27,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS vitem_ext ON vitem (kind, ext_id);
 CREATE INDEX IF NOT EXISTS vitem_cat ON vitem (cat, id);
 ";
 
-/// Fehlertext des [`JsonGuard`] (wird in `json_error` erkannt).
 pub(crate) const JSON_GUARD_MSG: &str = "JSON-Text zu lang";
-/// Längster erlaubter JSON-Text (Schlüssel oder Wert) in Panel-Antworten.
+
 pub const MAX_JSON_STRING: usize = 256 * 1024;
-/// Höchstgröße einer Film-/Serienliste (streamend gelesen).
+
 const MAX_LIST_BYTES: u64 = 512 * 1024 * 1024;
-/// Höchstgröße einer Detail-Antwort (wird komplett gelesen).
+
 const MAX_DETAIL_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CATEGORIES: usize = 20_000;
 pub const MAX_MOVIES: usize = 500_000;
@@ -53,17 +42,14 @@ const MAX_EPISODES: usize = 5_000;
 const MAX_NAME: usize = 256;
 const MAX_PLOT: usize = 4_000;
 const MAX_SHORT: usize = 512;
-/// Seitengröße für Listen an die App.
+
 const MAX_PAGE: u32 = 5_000;
-/// Höchstzahl Merkliste-/Fortschrittseinträge.
+
 pub const MAX_VOD_PREFS: i64 = 20_000;
-/// Positionen über 48 Stunden sind unsinnig.
-/// Längste Suchanfrage (Zeichen nach Normalisierung).
+
 const MAX_QUERY_CHARS: usize = 64;
 const MAX_POSITION_MS: u64 = 48 * 3600 * 1000;
 
-/// Verhindert, dass ein einzelner Riesen-String (z. B. 500 MB „Beschreibung“)
-/// komplett im Speicher landet: serde_json puffert Strings vollständig.
 pub(crate) struct JsonGuard<R> {
     inner: R,
     in_string: bool,
@@ -125,38 +111,34 @@ impl VodKind {
     }
 }
 
-/// Film oder Serie in Listen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct VodItem {
     pub kind: VodKind,
-    /// Panel-ID (`stream_id` bzw. `series_id`, nur Ziffern).
+
     pub id: String,
     pub name: String,
     pub poster: Option<String>,
     pub year: Option<u32>,
-    /// Bewertung 0–10.
+
     pub rating: Option<f32>,
     pub category: Option<String>,
-    /// Kurzbeschreibung (bei Serien schon in der Liste).
+
     pub plot: Option<String>,
-    /// Abspiel-URL mit Platzhalter (nur Filme).
+
     pub url: Option<String>,
 }
 
-/// Sortierung der Film-/Serienlisten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum VodSort {
-    /// Zuletzt hinzugefügt zuerst (Reihenfolge des Panels, wenn es kein Datum liefert).
     Added,
     Name,
-    /// Neueste Jahre zuerst.
+
     Year,
-    /// Beste Bewertung zuerst.
+
     Rating,
 }
 
 impl VodSort {
-    /// Feste SQL-Teile (keine Nutzereingabe im SQL-Text).
     fn order_by(self) -> &'static str {
         match self {
             VodSort::Added => "i.added DESC NULLS LAST, i.id DESC",
@@ -191,7 +173,7 @@ pub struct VodSummary {
     pub skipped: u32,
     pub truncated: bool,
     pub imported_at_unix: u64,
-    /// Hinweis, wenn eine Art leer blieb (ohne URL), z. B. „Serien: 812 Einträge vom Panel, keiner lesbar“.
+
     pub note: Option<String>,
 }
 
@@ -212,7 +194,7 @@ pub struct VodDetails {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MovieDetails {
     pub info: VodDetails,
-    /// Abspiel-URL mit Platzhalter (Dateiendung aus den Details).
+
     pub url: String,
 }
 
@@ -248,19 +230,15 @@ pub struct VodPosition {
     pub duration_ms: u64,
 }
 
-/// Eintrag für „Weiterschauen“.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct VodResume {
     pub item: VodItem,
-    /// Bei Serien die angefangene Folge.
+
     pub episode: Option<Episode>,
     pub position_ms: u64,
     pub duration_ms: u64,
 }
 
-// ---------------------------------------------------------------- Listen
-
-/// Zahl oder Text (Panels liefern beides).
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Flex {
@@ -280,7 +258,6 @@ impl Flex {
         .filter(|v: &f64| v.is_finite())
     }
 
-    /// Text auch dann, wenn das Panel eine Zahl schickt (z. B. Titel „1917“).
     fn into_text(self) -> Option<String> {
         match self {
             Flex::Str(s) => Some(s),
@@ -301,10 +278,7 @@ struct RawCategory {
 }
 
 #[derive(Deserialize)]
-/// Alle Textfelder als `Flex` (Zahl oder Text) und keine `serde(alias)`: Stehen
-/// beide Schlüssel eines Alias im selben Eintrag (XUI-Panels schicken `releaseDate`
-/// *und* `release_date`), verwirft serde den ganzen Eintrag – so blieben bei Chris
-/// alle Serien leer.
+
 struct RawVod {
     name: Option<Flex>,
     title: Option<Flex>,
@@ -320,9 +294,9 @@ struct RawVod {
     category_id: Option<Id>,
     container_extension: Option<Flex>,
     plot: Option<Flex>,
-    /// Filme: Zeitpunkt der Aufnahme ins Panel (Unix-Sekunden).
+
     added: Option<Flex>,
-    /// Serien: letzte Änderung (Unix-Sekunden).
+
     last_modified: Option<Flex>,
 }
 
@@ -334,7 +308,6 @@ enum Entry<T> {
     Other(IgnoredAny),
 }
 
-/// Liest eine JSON-Liste (oder ein Objekt `{"1": {...}}`) Element für Element.
 struct ListSeed<'a, T> {
     f: &'a mut dyn FnMut(T) -> bool,
     skipped: u32,
@@ -384,7 +357,6 @@ impl<'de, T: DeserializeOwned> Visitor<'de> for &mut ListSeed<'_, T> {
     }
 }
 
-/// Lädt eine API-Liste streamend; `f` gibt `false` zurück → nichts mehr speichern.
 fn stream_list<T: DeserializeOwned>(
     agent: &ureq::Agent,
     url: &str,
@@ -398,7 +370,6 @@ fn stream_list<T: DeserializeOwned>(
     Ok((seed.skipped, seed.stopped))
 }
 
-/// Dateiendung aus der Panel-Antwort: nur kurze alphanumerische Werte.
 fn clean_ext(v: Option<&str>, default: &str) -> String {
     match v.map(str::trim) {
         Some(e) if !e.is_empty() && e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric()) => e.to_ascii_lowercase(),
@@ -414,7 +385,6 @@ fn year_of(year: Option<&Flex>, date: Option<&str>) -> Option<u32> {
     (1880..=2100).contains(&y).then_some(y as u32)
 }
 
-/// Unix-Zeit (Sekunden) für „zuletzt hinzugefügt“; Unsinn (negativ, > Jahr 2100) wird verworfen.
 fn added_of(a: Option<&Flex>, b: Option<&Flex>) -> Option<i64> {
     a.or(b).and_then(Flex::as_f64).map(|v| v as i64).filter(|t| (1..=4_102_444_800).contains(t))
 }
@@ -451,7 +421,6 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<VodItem> {
 
 const ITEM_COLUMNS: &str = "i.kind, i.ext_id, i.name, i.poster, i.year, i.rating, c.name, i.plot, i.ext";
 
-/// `ext` speichert bei Filmen die fertige URL (mit Platzhalter).
 fn fix_item(mut it: VodItem) -> VodItem {
     if it.kind == VodKind::Series {
         it.url = None;
@@ -459,13 +428,11 @@ fn fix_item(mut it: VodItem) -> VodItem {
     it
 }
 
-/// Prüft einen Merkliste-/Fortschrittsschlüssel: `m:`, `s:` oder `e:` + Ziffern.
 fn valid_key(key: &str) -> bool {
     let Some((p, id)) = key.split_once(':') else { return false };
     matches!(p, "m" | "s" | "e") && !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Gespeicherte Anzeige-Daten säubern (kommen aus der App zurück).
 fn sanitize_item(it: &VodItem) -> Option<VodItem> {
     if it.id.is_empty() || it.id.len() > 20 || !it.id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -501,14 +468,11 @@ fn sanitize_episode(e: &Episode) -> Option<Episode> {
 
 #[uniffi::export]
 impl PlaylistStore {
-    /// Lädt Filme und Serien des Xtream-Zugangs (Kategorien + Listen) und ersetzt
-    /// den gespeicherten Stand. Dauert bei großen Panels Minuten; im Hintergrund aufrufen.
     pub fn import_vod(&self, playlist_url: String) -> Result<VodSummary, CoreError> {
         let limits = FetchLimits { total_timeout: std::time::Duration::from_secs(1200), ..FetchLimits::default() };
         self.import_vod_with(&playlist_url, &limits)
     }
 
-    /// Stand des letzten Imports (`None` = noch keiner).
     pub fn vod_summary(&self) -> Result<Option<VodSummary>, CoreError> {
         let json: Option<String> = self
             .lock_vod()
@@ -531,7 +495,6 @@ impl PlaylistStore {
         }))
     }
 
-    /// Kategorien in Panel-Reihenfolge mit Anzahl (leere fehlen).
     pub fn vod_categories(&self, kind: VodKind) -> Result<Vec<VodCategory>, CoreError> {
         let db = self.lock_vod();
         let mut st = db
@@ -546,7 +509,6 @@ impl PlaylistStore {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
-    /// Titel einer Kategorie (`None` = alle sichtbaren außer `hidden`), seitenweise.
     pub fn vod_items(
         &self,
         kind: VodKind,
@@ -563,8 +525,7 @@ impl PlaylistStore {
             Some(cat) => {
                 let mut st = db
                     .prepare_cached(&format!(
-                        // CROSS JOIN: erst die Kategorie, dann ihre Titel über `vitem_cat`
-                        // (sonst werden alle Titel durchsucht, ~50× langsamer).
+
                         "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
                          WHERE i.kind = ?1 AND c.name = ?2 ORDER BY {order} LIMIT ?3 OFFSET ?4"
                     ))
@@ -603,7 +564,6 @@ impl PlaylistStore {
         Ok(items.into_iter().map(fix_item).collect())
     }
 
-    /// Gespeicherte Sortierung für Filme bzw. Serien (Standard: zuletzt hinzugefügt).
     pub fn vod_sort(&self, kind: VodKind) -> VodSort {
         let key = if kind == VodKind::Movie { "vod_sort_m" } else { "vod_sort_s" };
         let v: Option<String> = self
@@ -623,8 +583,6 @@ impl PlaylistStore {
         self.set_setting(key, sort.code())
     }
 
-    /// Suche im Titel (Groß-/Kleinschreibung, Umlaute und Satzzeichen egal). Mit `category`
-    /// nur in dieser Kategorie, sonst in allen außer den ausgeblendeten. Höchstens `limit` (≤ 500) Treffer.
     pub fn vod_search(
         &self,
         kind: VodKind,
@@ -633,16 +591,14 @@ impl PlaylistStore {
         hidden: Vec<String>,
         limit: u32,
     ) -> Result<Vec<VodItem>, CoreError> {
-        // Lange Eingaben kürzen: Jeder Treffer-Vergleich läuft über alle Titel (Pentest F-50).
         let key: String = search_key(&query).chars().take(MAX_QUERY_CHARS).collect();
         if key.is_empty() {
             return Ok(Vec::new());
         }
         let limit = limit.min(500) as usize;
         let db = self.lock_vod();
-        // `key` besteht nur aus Buchstaben/Ziffern: keine LIKE-Platzhalter möglich.
+
         if let Some(cat) = category {
-            // CROSS JOIN wie in vod_items: nur die Titel dieser Kategorie prüfen.
             let mut st = db
                 .prepare_cached(&format!(
                     "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
@@ -675,7 +631,6 @@ impl PlaylistStore {
         Ok(out)
     }
 
-    /// Merkliste: Titel merken oder entfernen.
     pub fn vod_set_favorite(&self, item: VodItem, favorite: bool) -> Result<(), CoreError> {
         let item = sanitize_item(&item).ok_or(CoreError::InvalidUrl)?;
         let key = format!("{}:{}", if item.kind == VodKind::Movie { "m" } else { "s" }, item.id);
@@ -696,7 +651,6 @@ impl PlaylistStore {
         Ok(())
     }
 
-    /// Merkliste einer Art, zuletzt gemerkte zuerst.
     pub fn vod_favorites(&self, kind: VodKind) -> Result<Vec<VodItem>, CoreError> {
         let db = self.lock();
         let mut st = db
@@ -721,8 +675,6 @@ impl PlaylistStore {
             .map_err(db_err)
     }
 
-    /// Wiedergabeposition speichern (Film oder Folge). Fast am Ende (≥ 95 %) gilt als gesehen;
-    /// ist dann `next` (nächste Folge) bekannt, steht sie ab jetzt in „Weiterschauen“.
     pub fn vod_save_progress(
         &self,
         item: VodItem,
@@ -757,7 +709,6 @@ impl PlaylistStore {
         .map_err(db_err)?;
         let finished = dur > 0 && pos >= dur * 95 / 100;
         if let (true, Some(n)) = (finished, next.filter(|n| episode.as_ref().is_some_and(|e| e.id != n.id))) {
-            // „Als Nächstes“: Position 0/0; eine angefangene Position bleibt, eine fertige beginnt neu.
             let n_json = serde_json::to_string(&n).map_err(|e| CoreError::Vod { message: e.to_string() })?;
             db.execute(
                 "INSERT INTO vod_pref (key, kind, item, episode, position_ms, duration_ms, watched_at) VALUES (?1, ?2, ?3, ?4, 0, 0, ?5)
@@ -771,7 +722,6 @@ impl PlaylistStore {
         trim_prefs(&db)
     }
 
-    /// Positionen zu Schlüsseln (`m:<id>`, `e:<id>`); unbekannte fehlen.
     pub fn vod_positions(&self, keys: Vec<String>) -> Result<Vec<VodPosition>, CoreError> {
         let db = self.lock();
         let mut st = db
@@ -786,9 +736,6 @@ impl PlaylistStore {
         Ok(out)
     }
 
-    /// „Weiterschauen“: angefangene Filme/Folgen (≥ 30 s, < 95 %) und bei Serien die
-    /// nächste Folge nach einer fertig gesehenen (Position 0), neueste zuerst, pro Serie
-    /// nur die zuletzt gesehene Folge.
     pub fn vod_continue(&self, limit: u32) -> Result<Vec<VodResume>, CoreError> {
         let db = self.lock();
         let mut st = db
@@ -820,7 +767,6 @@ impl PlaylistStore {
         Ok(out)
     }
 
-    /// Eintrag aus „Weiterschauen“ entfernen (Film oder alle Folgen einer Serie).
     pub fn vod_forget_progress(&self, kind: VodKind, id: String) -> Result<(), CoreError> {
         let db = self.lock();
         let rows: Vec<(String, String)> = {
@@ -838,7 +784,6 @@ impl PlaylistStore {
     }
 }
 
-/// Hält `vod_pref` klein: älteste Einträge über [`MAX_VOD_PREFS`] fliegen raus.
 fn trim_prefs(db: &Connection) -> Result<(), CoreError> {
     db.execute(
         "DELETE FROM vod_pref WHERE key IN (SELECT key FROM vod_pref
@@ -872,7 +817,7 @@ impl PlaylistStore {
                 VodKind::Movie => ("get_vod_categories", "get_vod_streams", MAX_MOVIES),
                 VodKind::Series => ("get_series_categories", "get_series", MAX_SERIES),
             };
-            // Kategorien: Panel-ID → Datenbank-ID.
+
             let mut cats: HashMap<String, i64> = HashMap::new();
             let mut db_err_slot = None;
             stream_list::<RawCategory>(&agent, &acc.api_url(cat_action), &cat_limits, &mut |c| {
@@ -933,7 +878,7 @@ impl PlaylistStore {
                     let date = flex_text(v.release_date).or(flex_text(v.release_date_camel));
                     let year = year_of(v.year.as_ref(), date.as_deref());
                     let rating = rating_of(v.rating.as_ref());
-                    // Filme: fertige URL mit Platzhalter; Serien: nichts (URL pro Folge).
+
                     let url = (kind == VodKind::Movie).then(|| movie_url(&acc, &id, &clean_ext(flex_text(v.container_extension).as_deref(), "mp4")));
                     let plot = if kind == VodKind::Series { text(flex_text(v.plot), MAX_PLOT) } else { None };
                     let added = added_of(v.added.as_ref(), v.last_modified.as_ref());
@@ -957,7 +902,7 @@ impl PlaylistStore {
                 return Err(db_err(e));
             }
             summary.skipped = summary.skipped.saturating_add(skipped);
-            // Leer geblieben: sichtbar machen, ob das Panel nichts schickt oder ob wir nichts lesen konnten.
+
             if count == 0 {
                 let what = if kind == VodKind::Movie { "Filme" } else { "Serien" };
                 let msg = if skipped == 0 {
@@ -993,8 +938,6 @@ impl PlaylistStore {
     }
 }
 
-// ---------------------------------------------------------------- Details
-
 fn detail_limits() -> FetchLimits {
     FetchLimits { max_bytes: MAX_DETAIL_BYTES, total_timeout: std::time::Duration::from_secs(30), ..FetchLimits::default() }
 }
@@ -1029,10 +972,6 @@ fn v_img(v: &Value, keys: &[&str]) -> Option<String> {
     v_str(v, keys, 2048).and_then(|u| validate_logo_url(&u))
 }
 
-/// Dauer in Sekunden. Panels liefern sie uneinheitlich: `duration` als „01:52:00“,
-/// „1:52“ (Stunden:Minuten) oder Zahl, `duration_secs` manchmal in Minuten,
-/// `episode_run_time`/`runtime` in Minuten. Reihenfolge: Uhrzeit-Format zuerst
-/// (eindeutig), Zahlen unter 300 gelten als Minuten (Film/Folge < 5 min ist selten).
 fn v_duration(v: &Value) -> Option<u32> {
     let ok = |s: i64| (1..=48 * 3600).contains(&s).then_some(s as u32);
     let mins_or_secs = |n: i64| if n < 300 { n.saturating_mul(60) } else { n };
@@ -1074,7 +1013,6 @@ fn digits_param(id: &str) -> Result<&str, CoreError> {
     }
 }
 
-/// Details eines Films (Beschreibung, Besetzung, Laufzeit …). Blockiert.
 #[uniffi::export]
 pub fn vod_movie_details(playlist_url: String, movie_id: String) -> Result<MovieDetails, CoreError> {
     movie_details_with(&playlist_url, &movie_id, &detail_limits())
@@ -1095,7 +1033,6 @@ pub fn movie_details_with(playlist_url: &str, movie_id: &str, limits: &FetchLimi
     Ok(MovieDetails { info: details_from(info, &name), url: movie_url(&acc, id, &ext) })
 }
 
-/// Details einer Serie mit Staffeln und Folgen. Blockiert.
 #[uniffi::export]
 pub fn vod_series_details(playlist_url: String, series_id: String) -> Result<SeriesDetails, CoreError> {
     series_details_with(&playlist_url, &series_id, &detail_limits())
@@ -1107,7 +1044,7 @@ pub fn series_details_with(playlist_url: &str, series_id: &str, limits: &FetchLi
     let v = fetch_json(&acc, "get_series_info", ("series_id", id), limits)?;
     let empty = Value::Null;
     let info = v.get("info").filter(|i| i.is_object()).unwrap_or(&empty);
-    // Staffelnamen (optional).
+
     let mut names: HashMap<u32, String> = HashMap::new();
     if let Some(Value::Array(seasons)) = v.get("seasons") {
         for s in seasons.iter().take(MAX_SEASONS) {
@@ -1116,7 +1053,7 @@ pub fn series_details_with(playlist_url: &str, series_id: &str, limits: &FetchLi
             }
         }
     }
-    // Folgen: {"1": [...], "2": [...]} oder [[...], [...]].
+
     let groups: Vec<(Option<u32>, &Vec<Value>)> = match v.get("episodes") {
         Some(Value::Object(m)) => m.iter().filter_map(|(k, e)| Some((k.parse().ok(), e.as_array()?))).collect(),
         Some(Value::Array(a)) => a.iter().filter_map(|e| Some((None, e.as_array()?))).collect(),
@@ -1171,15 +1108,14 @@ mod tests {
 
     #[test]
     fn json_guard_limits_strings_only() {
-        // Große Antwort mit vielen kurzen Strings: in Ordnung.
         let many = format!("[{}]", vec![r#"{"name":"Film","plot":"kurz \"zitiert\""}"#; 50_000].join(","));
         assert!(guard_read(many.as_bytes()).is_ok());
-        // Ein langer String: abgelehnt – auch mit lauter maskierten Anführungszeichen.
+
         let long = format!("[\"{}\"]", "a".repeat(MAX_JSON_STRING + 10));
         assert!(guard_read(long.as_bytes()).is_err());
         let escaped = format!("[\"{}\"]", "\\\"".repeat(MAX_JSON_STRING));
         assert!(guard_read(escaped.as_bytes()).is_err());
-        // Viel Leerraum/Zahlen außerhalb von Strings ist kein Problem für den Guard.
+
         let numbers = format!("[{}]", vec!["1"; 300_000].join(","));
         assert!(guard_read(numbers.as_bytes()).is_ok());
     }
@@ -1200,7 +1136,7 @@ mod tests {
         assert_eq!(v_duration(&v), Some(6750));
         assert_eq!(v_duration(&serde_json::json!({"duration": "99999:00:00"})), None);
         assert_eq!(v_duration(&serde_json::json!({"duration_secs": "5400"})), Some(5400));
-        // Bei Chris: „1 Min.“ für einen 75-min-Film (Minuten bzw. Stunden:Minuten).
+
         assert_eq!(v_duration(&serde_json::json!({"duration": "01:15"})), Some(4500));
         assert_eq!(v_duration(&serde_json::json!({"duration_secs": 75, "duration": ""})), Some(4500));
         assert_eq!(v_duration(&serde_json::json!({"duration_secs": "75", "duration": "01:15:00"})), Some(4500));

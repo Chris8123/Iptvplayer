@@ -1,17 +1,3 @@
-//! App-Update über GitHub Releases.
-//!
-//! Ablauf: `check_for_update` fragt `releases/latest` des festen Repos ab und liefert
-//! eine neuere Version mit APK-Link und SHA-256 (aus dem Asset `<apk>.sha256`).
-//! `download_update` lädt die APK, prüft Größe und SHA-256 und legt sie erst danach
-//! am Ziel ab. Signatur-Zertifikat, Paketname und versionCode prüft danach die App
-//! (Android `PackageManager`), bevor der Installer geöffnet wird.
-//!
-//! Sicherheit:
-//! - Repo, API-Adresse und erlaubte Download-Hosts sind fest eingebaut (nicht von
-//!   außen änderbar); nur HTTPS, jede Weiterleitung wird gegen die Host-Liste geprüft.
-//! - Größen- und Zeitgrenzen für API-Antwort, Prüfsummen-Datei und APK.
-//! - Texte aus dem Release (Versionshinweise) werden bereinigt und gekürzt.
-
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -26,13 +12,12 @@ use crate::net::{make_agent, FetchLimits};
 use crate::sanitize::clean_text;
 use crate::CoreError;
 
-/// Woher Updates kommen. In der App immer [`Source::github`]; Tests nutzen einen lokalen Server.
 #[derive(Debug, Clone)]
 pub struct Source {
     pub api_url: String,
-    /// Jede APK-/Prüfsummen-URL muss mit diesem Präfix beginnen (eigenes Repo).
+
     pub asset_prefix: String,
-    /// Hosts, auf die beim Download weitergeleitet werden darf.
+
     pub allowed_hosts: Vec<String>,
     pub require_https: bool,
 }
@@ -62,17 +47,15 @@ const MAX_REDIRECTS: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UpdateInfo {
-    /// z. B. "0.8.0"
     pub version: String,
-    /// Bereinigte Versionshinweise (max. 30 Zeilen).
+
     pub notes: String,
     pub apk_url: String,
     pub apk_size: u64,
-    /// SHA-256 der APK, 64 Kleinbuchstaben-Hex.
+
     pub sha256: String,
 }
 
-/// Fortschritt beim Download (in Kotlin implementiert). `false` bricht ab.
 #[uniffi::export(with_foreign)]
 pub trait UpdateProgress: Send + Sync {
     fn on_progress(&self, done: u64, total: u64) -> bool;
@@ -102,7 +85,6 @@ fn err(msg: impl Into<String>) -> CoreError {
     CoreError::Update { message: msg.into() }
 }
 
-/// Zerlegt "0.7.1" bzw. "v0.7.1" in Zahlen. Nur Ziffern und Punkte, 1–4 Teile.
 pub fn parse_version(s: &str) -> Option<Vec<u32>> {
     let s = s.trim();
     let s = s.strip_prefix('v').unwrap_or(s);
@@ -115,7 +97,6 @@ pub fn parse_version(s: &str) -> Option<Vec<u32>> {
     parts.filter(|p| (1..=4).contains(&p.len()))
 }
 
-/// `true`, wenn `candidate` echt neuer ist als `current` (fehlende Teile = 0).
 pub fn is_newer(candidate: &[u32], current: &[u32]) -> bool {
     let n = candidate.len().max(current.len());
     let get = |v: &[u32], i: usize| v.get(i).copied().unwrap_or(0);
@@ -170,7 +151,6 @@ fn check_url(src: &Source, url: &Url) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// GET mit manuell geprüften Weiterleitungen (jeder Schritt gegen `allowed_hosts`).
 fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) -> Result<(ureq::BodyReader<'static>, Option<u64>), CoreError> {
     let mut url = Url::parse(start).map_err(|_| err("Update: ungültige Adresse"))?;
     for _ in 0..=MAX_REDIRECTS {
@@ -207,7 +187,7 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
         if len.is_some_and(|l| l > max_bytes) {
             return Err(err("Update: Datei zu groß"));
         }
-        // +1: so erkennt der Aufrufer „mehr als erlaubt“ statt still abzuschneiden.
+
         let reader = resp.into_body().into_with_config().limit(max_bytes + 1).reader();
         return Ok((reader, len));
     }
@@ -233,7 +213,6 @@ fn read_limited(mut r: impl Read, max: u64) -> Result<Vec<u8>, CoreError> {
     Ok(data)
 }
 
-/// URL liegt (nach Normalisierung, also ohne `..`-Tricks) im eigenen Repo.
 fn in_own_repo(src: &Source, raw: &str) -> bool {
     Url::parse(raw).is_ok_and(|u| {
         u.as_str() == raw && u.query().is_none() && u.fragment().is_none() && raw.starts_with(&src.asset_prefix)
@@ -241,7 +220,6 @@ fn in_own_repo(src: &Source, raw: &str) -> bool {
 }
 
 fn asset_ok(src: &Source, tag: &str, a: &Asset) -> bool {
-    // Nur Downloads aus genau diesem Release des eigenen Repos.
     let name_ok = !a.name.is_empty() && a.name.len() <= 100 && a.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
     let expected = format!("{}{}/{}", src.asset_prefix, tag, a.name);
     name_ok && a.browser_download_url == expected && in_own_repo(src, &expected)
@@ -249,7 +227,7 @@ fn asset_ok(src: &Source, tag: &str, a: &Asset) -> bool {
 
 fn parse_sha256_file(data: &[u8], apk_name: &str) -> Option<String> {
     let text = std::str::from_utf8(data).ok()?;
-    // Format von `sha256sum`: "<hex>  <name>" (oder nur "<hex>").
+
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
     let mut it = line.split_whitespace();
     let hex = it.next()?.to_ascii_lowercase();
@@ -276,7 +254,7 @@ pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateIn
     if !is_newer(&version, &current) {
         return Ok(None);
     }
-    // Tag als Teil der URL: nur harmlose Zeichen (wurde oben schon als Version geprüft).
+
     let tag = rel.tag_name.trim().to_string();
     let apk = rel
         .assets
@@ -306,7 +284,6 @@ pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateIn
 }
 
 pub fn download_with(src: &Source, info: &UpdateInfo, dest: &Path, progress: &dyn UpdateProgress) -> Result<(), CoreError> {
-    // Werte kommen von Kotlin zurück: erneut prüfen.
     if !in_own_repo(src, &info.apk_url) || !info.apk_url.ends_with(".apk") {
         return Err(err("Update: APK-Adresse nicht erlaubt"));
     }
@@ -361,13 +338,11 @@ pub fn download_with(src: &Source, info: &UpdateInfo, dest: &Path, progress: &dy
     result
 }
 
-/// Fragt das neueste Release auf GitHub ab. `None` = aktuell. Blockiert (Hintergrund-Thread).
 #[uniffi::export]
 pub fn check_for_update(current_version: String) -> Result<Option<UpdateInfo>, CoreError> {
     check_with(&Source::github(), &current_version)
 }
 
-/// Lädt die APK nach `dest_path` und prüft Größe + SHA-256. Bei Fehler wird nichts abgelegt.
 #[uniffi::export]
 pub fn download_update(info: UpdateInfo, dest_path: String, progress: Arc<dyn UpdateProgress>) -> Result<(), CoreError> {
     download_with(&Source::github(), &info, Path::new(&dest_path), progress.as_ref())

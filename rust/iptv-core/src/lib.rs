@@ -1,5 +1,3 @@
-//! Rust-Kern des IPTV-Players. Wird über UniFFI an die Android-App angebunden.
-
 pub mod antenna;
 pub mod display;
 pub mod epg;
@@ -23,7 +21,7 @@ pub use m3u::{Channel, Group, Playlist};
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error, PartialEq, Eq)]
-#[uniffi(flat_error)] // Kotlin erhält die deutsche Fehlermeldung als `message`
+#[uniffi(flat_error)]
 pub enum CoreError {
     #[error("Ungültige URL (nur http:// und https:// erlaubt)")]
     InvalidUrl,
@@ -62,11 +60,10 @@ impl From<m3u::ParseError> for CoreError {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct UrlCheck {
     pub valid: bool,
-    /// `true` bei http:// – Zugangsdaten gehen unverschlüsselt über das Netz.
+
     pub insecure: bool,
 }
 
-/// Prüft eine eingegebene Playlist-URL, ohne sie abzurufen.
 #[uniffi::export]
 pub fn check_playlist_url(url: String) -> UrlCheck {
     match net::parse_playlist_url(&url) {
@@ -74,4 +71,3 @@ pub fn check_playlist_url(url: String) -> UrlCheck {
         Err(_) => UrlCheck { valid: false, insecure: false },
     }
 }
-

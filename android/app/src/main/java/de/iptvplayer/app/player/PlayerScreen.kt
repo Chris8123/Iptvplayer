@@ -132,7 +132,6 @@ fun PlayerScreen(vm: PlayerViewModel) {
         }
     }
 
-    // Info-Leiste und Meldungen blenden sich selbst aus (Film: nicht, solange pausiert).
     val playing by produceIsPlaying(engine)
     LaunchedEffect(ui.overlay, ui.index, ui.groupIndex, playing) {
         when (ui.overlay) {
@@ -142,14 +141,14 @@ fun PlayerScreen(vm: PlayerViewModel) {
         }
     }
     LaunchedEffect(ui.message) { if (ui.message != null) { delay(3_000); vm.clearMessage() } }
-    // Senderliste, Kacheln und Menüs schließen sich nach einer Weile ohne Tastendruck.
+
     var lastInput by remember { mutableLongStateOf(0L) }
     LaunchedEffect(ui.overlay, lastInput) {
         val timeout = OVERLAY_TIMEOUT_MS[ui.overlay] ?: return@LaunchedEffect
         delay(timeout)
         vm.hideOverlay()
     }
-    // Ohne offenes Menü bekommt die Wiedergabefläche die Tasten.
+
     LaunchedEffect(ui.overlay) {
         if (ui.overlay in BAR_OVERLAYS) {
             withFrameNanos { }
@@ -163,8 +162,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { lastInput = System.currentTimeMillis(); false }
-            // onKeyEvent muss VOR focusable stehen, sonst kommen die Tasten nicht an.
-            // Ist ein Menü/die Senderliste offen, gehen Tasten dorthin (nicht zappen).
+
             .onKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 if (current.overlay !in BAR_OVERLAYS) return@onKeyEvent false
@@ -191,7 +189,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     keepScreenOn = true
                     isFocusable = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    // Beim Neuverbinden/Umschalten letztes Bild stehen lassen statt 1–2 s Schwarz.
+
                     setKeepContentOnPlayerReset(true)
                 }
             },
@@ -261,9 +259,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     }
 }
 
-/** Tastenbelegung der Fernbedienung, wenn kein Menü offen ist. */
 private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel): Boolean {
-    // Timeshift: ◀ ▶ spulen im Puffer, OK = Pause/Weiter (Zappen beendet Timeshift).
     if (ui.timeshift != null) {
         val step = if (repeat > 5) 30_000L else 10_000L
         when (code) {
@@ -275,10 +271,10 @@ private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel)
     }
     when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> vm.zap(+1)
-        // ▼ in der großen Info-Leiste (nach OK): in die Kacheln EPG/Verlauf/letzte Sender.
+
         KeyEvent.KEYCODE_DPAD_DOWN -> if (ui.overlay == Overlay.INFO_FULL) vm.showOverlay(Overlay.BANNER) else vm.zap(-1)
         KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> vm.zap(-1)
-        // OK: kompakte Info-Leiste → zweites OK: mit Beschreibung → drittes OK: Senderliste.
+
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> when {
             ui.digits.isNotEmpty() -> vm.commitDigits()
             ui.engine.status == EngineStatus.FAILED -> vm.retry()
@@ -286,16 +282,16 @@ private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel)
             ui.overlay == Overlay.INFO_FULL -> vm.showOverlay(Overlay.LIST)
             else -> vm.showOverlay(Overlay.INFO)
         }
-        // ◀ öffnet die Senderliste am linken Rand (wie TiviMate).
+
         KeyEvent.KEYCODE_DPAD_LEFT -> vm.showOverlay(Overlay.LIST)
-        // ▶ springt zum letzten Sender (◀ ist jetzt die Senderliste).
+
         KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_LAST_CHANNEL -> vm.lastChannel()
         KeyEvent.KEYCODE_INFO -> vm.showOverlay(if (ui.overlay == Overlay.INFO) Overlay.INFO_FULL else Overlay.INFO)
         KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_DATA_SERVICE -> vm.showOverlay(Overlay.GUIDE)
         KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_TV_INPUT -> vm.showOverlay(Overlay.MENU)
         KeyEvent.KEYCODE_CAPTIONS -> vm.showOverlay(Overlay.SUBTITLES)
         KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> vm.showOverlay(Overlay.AUDIO)
-        // Pause im Live-TV startet Timeshift (Aufnahme auf dem Gerät, danach zeitversetzt weiter).
+
         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE -> vm.pauseLive()
         in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> vm.digit(code - KeyEvent.KEYCODE_0)
         in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> vm.digit(code - KeyEvent.KEYCODE_NUMPAD_0)
@@ -304,10 +300,6 @@ private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel)
     return true
 }
 
-/**
- * Langes OK auf der Fernbedienung (Taste gehalten): löst `action` einmal aus und
- * schluckt das anschließende Loslassen, damit nicht zusätzlich „OK“ ausgelöst wird.
- */
 @Composable
 fun Modifier.longOkKey(action: () -> Unit): Modifier {
     var fired by remember { mutableStateOf(false) }
@@ -325,10 +317,6 @@ fun Modifier.longOkKey(action: () -> Unit): Modifier {
     }
 }
 
-/**
- * Zurück schließt ein Overlay mit EINEM Druck. Ohne das verschiebt Compose beim ersten
- * Druck nur den Fokus aus der Liste (Markierung weg) und erst der zweite schließt.
- */
 private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
     if (ev.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
     if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) onBack()
@@ -337,7 +325,6 @@ private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
 
 private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
 
-/** Nach so langer Zeit ohne Taste schließen sich Listen und Menüs von selbst. */
 private val OVERLAY_TIMEOUT_MS = mapOf(
     Overlay.LIST to 15_000L,
     Overlay.BANNER to 15_000L,
@@ -346,9 +333,7 @@ private val OVERLAY_TIMEOUT_MS = mapOf(
     Overlay.SUBTITLES to 20_000L,
 )
 
-/** Tasten bei Filmen/Folgen: ◀ ▶ spulen (gedrückt halten = schneller), OK = Pause/Leiste. */
 private fun handleVodKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel): Boolean {
-    // „Nächste Folge in … s“: OK startet sie sofort.
     if (ui.nextUpSecs != null && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
         vm.nextEpisode()
         return true
@@ -377,7 +362,6 @@ private fun handleVodKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewMod
     return true
 }
 
-/** `true`, solange der Player abspielt (für das Ausblenden der Leiste). */
 @Composable
 private fun produceIsPlaying(engine: PlayerEngine?): androidx.compose.runtime.State<Boolean> {
     val state = remember(engine) { mutableStateOf(engine?.player?.playWhenReady ?: true) }
@@ -397,7 +381,6 @@ private fun clock(ms: Long): String {
     return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
 }
 
-/** Leiste für Filme/Folgen: Titel, Fortschritt, Zeit; Knöpfe auf dem Handy. */
 @OptIn(UnstableApi::class)
 @Composable
 private fun VodBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: PlayerViewModel, modifier: Modifier) {
@@ -519,10 +502,6 @@ private fun resolutionLabel(f: Format?): String? {
     }
 }
 
-/**
- * Info-Leiste Live-TV: kompakt (Sender, laufende Sendung, Fortschritt, Danach) mit
- * leichtem Verlauf. Mit `full` (zweites OK) zusätzlich Beschreibung, Kennzeichen und Tastenhilfe.
- */
 @OptIn(UnstableApi::class)
 @Composable
 private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: PlayerViewModel, nowNext: Map<String, NowNext>, full: Boolean, modifier: Modifier) {
@@ -586,10 +565,9 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                     color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
-        // Kachelreihe wie bei großen IPTV-Apps: EPG, Verlauf, zuletzt gesehene Sender.
+
         if (full || !isTv) BannerTiles(ui, vm, nowNext, now, focused = ui.overlay == Overlay.BANNER, Modifier.padding(top = 10.dp))
         if (!isTv) {
-            // Dezente runde Symbol-Knöpfe (Handy): klein, halbtransparent, ohne Rahmen.
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                 SubtleIcon(Icons.Filled.KeyboardArrowDown, "Sender runter") { vm.zap(-1) }
                 SubtleIcon(Icons.Filled.KeyboardArrowUp, "Sender hoch") { vm.zap(+1) }
@@ -610,11 +588,6 @@ private fun audioLabel(channels: Int?): String? = when (channels) {
     else -> "$channels CH"
 }
 
-/**
- * Kacheln unter der Info-Leiste: EPG, Verlauf und die zuletzt gesehenen Sender
- * (Logo, laufende Sendung, Fortschritt). Mit Fernbedienung: ▼ aus der großen Leiste
- * hinein, ◀▶ wählen, OK öffnet/schaltet um, ▲ zurück. Ohne Taste 15 s → ausblenden.
- */
 @Composable
 private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, NowNext>, now: Long, focused: Boolean, modifier: Modifier) {
     val recent by vm.recent.collectAsStateWithLifecycle()
@@ -692,7 +665,6 @@ private fun Badge(text: String) {
         modifier = Modifier.background(Color(0x40FFFFFF), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
 }
 
-/** Zeile mit sichtbarem Fokus (Fernbedienung). */
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OverlayRow(
@@ -736,7 +708,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
     Column(
         modifier.fillMaxHeight().width(420.dp).background(Scrim).padding(12.dp)
             .backCloses(vm::hideOverlay)
-            // ◀ ▶ wechseln die Gruppe.
+
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.nativeKeyEvent.keyCode) {
@@ -799,7 +771,6 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
             }
             item { MenuRow("Untertitel", selectedTrackName(tracks, C.TRACK_TYPE_TEXT) ?: "Aus") { vm.showOverlay(Overlay.SUBTITLES) } }
             item {
-                // Lip-Sync: − und + per ◀ ▶ erreichbar, gemerkt pro Sender.
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text("Audio-Versatz (Lip-Sync)", color = Color.White)

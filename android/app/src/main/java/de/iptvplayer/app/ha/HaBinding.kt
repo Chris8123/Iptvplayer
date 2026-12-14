@@ -33,21 +33,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Erinnerung so viele Sekunden vor Beginn auslösen. */
 private const val REMINDER_LEAD_SECS = 120u
 
-/**
- * Verbindet Home Assistant mit der laufenden App: Befehle ausführen (nur im Vordergrund),
- * Zustand melden, fällige Erinnerungen auslösen.
- */
 @OptIn(FlowPreview::class)
 fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewModel) {
     val app = application as IptvApp
     val ha = app.homeAssistant
     val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    // Lautstärke und Fortschritt haben keinen eigenen Flow: nach Befehlen und alle 30 s neu einlesen.
+
     val volumeTick = MutableStateFlow(0)
-    // Verbindung zum Anbieter: letzter bekannter Stand (spielt = ok, Fehler = getrennt).
+
     val providerOk = MutableStateFlow<Boolean?>(null)
     val watch = MutableStateFlow<WatchStats?>(null)
 
@@ -56,7 +51,6 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
             var noticeJob: kotlinx.coroutines.Job? = null
             ha.commands.collect {
                 if (it is HaCommand.Notify) {
-                    // Bild laden darf andere Befehle nicht aufhalten; ein neuer Hinweis ersetzt den alten.
                     noticeJob?.cancel()
                     noticeJob = launch { showNotice(it, app) }
                     return@collect
@@ -90,10 +84,10 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
             }
             for (r in due) {
                 ha.publishReminder(r.title, r.channel, r.start)
-                // Pop-up mit „Jetzt umschalten“ (auch ohne Home Assistant).
+
                 player.showReminder(r)
             }
-            // Sehdauer: nur wenn wirklich etwas läuft (nicht pausiert, nicht im Fehler).
+
             val ui = player.ui.value
             val day = localEpochDay()
             val name = when {
@@ -115,7 +109,6 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
 
 private const val WATCH_TICK_SECS = 30u
 
-/** Lokaler Kalendertag (Tage seit 1970) für die Sehdauer pro Tag. */
 private fun localEpochDay(): Long {
     val now = System.currentTimeMillis()
     return (now + java.util.TimeZone.getDefault().getOffset(now)) / 86_400_000L
@@ -160,7 +153,6 @@ private fun stateOf(
     )
 }
 
-/** Senderliste wie in der Übersicht (Favoriten + sichtbare Gruppen). */
 private fun lineupOf(vm: MainViewModel, player: PlayerViewModel): List<LineupGroup>? {
     val ui = player.ui.value
     if (ui.active && ui.vod == null && ui.lineup.isNotEmpty()) return ui.lineup
@@ -208,7 +200,6 @@ private suspend fun showNotice(cmd: HaCommand.Notify, app: IptvApp) {
     app.homeAssistant.showNotice(HaNotice(cmd.title, cmd.message, image, cmd.seconds.toInt(), System.nanoTime()))
 }
 
-/** Bild verkleinert dekodieren (höchstens ~1280 px), damit große Kamerabilder keinen Speicher fressen. */
 private fun decodeNoticeImage(bytes: ByteArray): android.graphics.Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

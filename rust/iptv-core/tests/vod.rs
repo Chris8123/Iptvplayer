@@ -1,5 +1,3 @@
-//! Filme und Serien gegen einen lokalen Xtream-Testserver.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
@@ -110,7 +108,7 @@ fn vod_import_lists_and_search() {
     assert_eq!(action[0].url.as_deref(), Some(format!("{}/movie/{{U}}/{{P}}/101.mkv", &url[..url.find("/get.php").unwrap()]).as_str()));
     assert_eq!((action[0].year, action[0].rating), (Some(1972), Some(9.2)));
     assert_eq!(action[1].poster, None, "javascript:-Bild verworfen");
-    // Sortierung: zuletzt hinzugefügt / Bewertung / Jahr; Wahl wird pro Art gespeichert.
+
     let ids = |sort| store.vod_items(VodKind::Movie, Some("DE | Action".into()), vec![], sort, 0, 100).unwrap().into_iter().map(|i| i.id).collect::<Vec<_>>();
     assert_eq!(ids(VodSort::Added), ["104", "101"]);
     assert_eq!(ids(VodSort::Rating), ["101", "104"]);
@@ -121,18 +119,18 @@ fn vod_import_lists_and_search() {
     let all = store.vod_items(VodKind::Movie, None, vec!["DE | Action".into()], VodSort::Name, 0, 100).unwrap();
     assert_eq!(all.len(), 2);
     assert!(all.iter().any(|i| i.url.as_deref().unwrap().ends_with("/102.mp4")), "Pfad in der Endung verworfen");
-    // Suche: Umlaute, Groß/klein, Satzzeichen egal; SQL-Platzhalter wirkungslos.
+
     assert_eq!(store.vod_search(VodKind::Movie, "aerzte".into(), None, vec![], 50).unwrap().len(), 1);
     assert_eq!(store.vod_search(VodKind::Movie, "DER PATE".into(), None, vec![], 50).unwrap().len(), 1);
     assert!(store.vod_search(VodKind::Movie, "%".into(), None, vec![], 50).unwrap().is_empty());
-    // Nur in der gewählten Kategorie suchen (Chris' Wunsch 0.9.6).
+
     let pate = |cat: &str| store.vod_search(VodKind::Movie, "pate".into(), Some(cat.into()), vec![], 50).unwrap();
     assert_eq!(pate("DE | Action").len(), 1);
     assert!(pate("DE | Komödie").is_empty() && pate("gibt es nicht").is_empty());
-    // Zahl als Titel + beide Datumsschlüssel (XUI): Eintrag bleibt erhalten.
+
     let n = store.vod_search(VodKind::Movie, "1917".into(), None, vec![], 50).unwrap();
     assert_eq!((n.len(), n[0].year), (1, Some(2019)));
-    // Riesige Eingabe: wird gekürzt statt alle Titel mit 1 MB zu vergleichen.
+
     let t = std::time::Instant::now();
     assert!(store.vod_search(VodKind::Movie, "x".repeat(1_000_000), None, vec![], 50).unwrap().is_empty());
     assert!(t.elapsed() < std::time::Duration::from_secs(2));
@@ -140,7 +138,7 @@ fn vod_import_lists_and_search() {
     let series = store.vod_items(VodKind::Series, None, vec![], VodSort::Name, 0, 10).unwrap();
     assert_eq!((series[0].plot.as_deref(), series[0].year, series[0].url.as_deref()), (Some("Zeitreise in Winden"), Some(2017), None));
     assert_eq!(store.vod_summary().unwrap().unwrap().movies, 4);
-    // Zugangsdaten stehen nicht in der VOD-Datenbank.
+
     drop(store);
     let mut all = Vec::new();
     for suffix in [".vod", ".vod-wal"] {
@@ -160,7 +158,7 @@ fn vod_details_and_playback_urls() {
     assert_eq!(m.info.backdrop.as_deref(), Some("https://img.example/b.jpg"));
     let resolved = iptv_core::xtream::resolve_stream_url(m.url.clone(), url.clone());
     assert!(resolved.ends_with("/movie/chris/geheim/101.mkv"), "{resolved}");
-    // Der Testserver liegt auf 127.0.0.1: Wiedergabe dorthin bleibt gesperrt.
+
     assert!(matches!(prepare_stream(m.url.clone(), url.clone(), None, None), Err(CoreError::BlockedHost)));
     assert!(matches!(movie_details_with(&url, "999", &limits()), Err(CoreError::Vod { .. })));
     assert!(matches!(movie_details_with(&url, "1&action=x", &limits()), Err(CoreError::InvalidUrl)));
@@ -198,28 +196,28 @@ fn vod_favorites_and_progress() {
     assert_eq!(c[0].episode.as_ref().unwrap().id, "3001");
     let pos = store.vod_positions(vec!["m:101".into(), "e:3000".into(), "m:1 OR 1=1".into(), "x".into()]).unwrap();
     assert_eq!(pos.len(), 2);
-    // Folge 2 fertig gesehen → Folge 3 steht als Nächstes in „Weiterschauen“ (Position 0).
+
     store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_500_000, 3_600_000, Some(ep("3002", 3))).unwrap();
     let c = store.vod_continue(10).unwrap();
     let next = c.iter().find(|r| r.item.kind == VodKind::Series).expect("Serie bleibt");
     assert_eq!((next.episode.as_ref().unwrap().id.as_str(), next.position_ms), ("3002", 0));
-    // Nicht fertig, Folge auf sich selbst oder unsinnige Folge: kein neuer Eintrag.
+
     store.vod_save_progress(serie.clone(), Some(ep("3000", 1)), 200_000, 3_600_000, Some(ep("3009", 9))).unwrap();
     assert!(store.vod_positions(vec!["e:3009".into()]).unwrap().is_empty());
     let mut bad_next = ep("3010", 10);
     bad_next.id = "1 OR 1=1".into();
     assert!(store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_600_000, 3_600_000, Some(bad_next)).is_err());
     store.vod_save_progress(serie.clone(), Some(ep("3001", 2)), 3_600_000, 3_600_000, Some(ep("3001", 2))).unwrap();
-    // Filme haben keine nächste Folge.
+
     store.vod_save_progress(movie.clone(), None, 600_000, 10_500_000, Some(ep("3011", 11))).unwrap();
     assert!(store.vod_positions(vec!["e:3011".into()]).unwrap().is_empty());
-    // Fast fertig = gesehen, nicht mehr in „Weiterschauen“.
+
     store.vod_save_progress(movie.clone(), None, 10_400_000, 10_500_000, None).unwrap();
     assert_eq!(store.vod_continue(10).unwrap().len(), 1);
     store.vod_forget_progress(VodKind::Series, "201".into()).unwrap();
     assert!(store.vod_continue(10).unwrap().is_empty());
     assert!(store.vod_is_favorite(VodKind::Series, "201".into()).unwrap(), "Merkliste bleibt");
-    // Unsinnige Werte aus der App werden abgelehnt oder begrenzt.
+
     let mut bad = movie.clone();
     bad.id = "1/../2".into();
     assert!(store.vod_save_progress(bad, None, 1, 1, None).is_err());
@@ -231,7 +229,7 @@ fn vod_favorites_and_progress() {
     assert_eq!((f[0].poster.as_deref(), f[0].url.as_deref()), (None, None));
     store.vod_save_progress(movie, None, u64::MAX, u64::MAX, None).unwrap();
     assert_eq!(store.vod_positions(vec!["m:101".into()]).unwrap()[0].position_ms, 48 * 3600 * 1000);
-    // Neuimport behält Merkliste und Positionen (andere Datei).
+
     store.import_vod_with(&url, &limits()).unwrap();
     assert_eq!(store.vod_favorites(VodKind::Movie).unwrap().len(), 1);
 }
@@ -247,7 +245,6 @@ fn vod_only_for_xtream_and_failed_import_keeps_data() {
     assert_eq!(store.vod_categories(VodKind::Movie).unwrap().len(), 2);
 }
 
-/// Pentest: Riesen-String in der Filmliste wird abgelehnt, ohne ihn komplett zu puffern.
 #[test]
 fn vod_huge_string_is_rejected() {
     fn p(path: &str) -> Vec<u8> {
@@ -271,7 +268,6 @@ fn vod_huge_string_is_rejected() {
     assert!(err.contains("zu langen Text"), "{err}");
 }
 
-/// Leistung: 300 000 Filme. `cargo test --release --test vod -- --ignored vod_perf --nocapture`
 #[test]
 #[ignore]
 fn vod_perf() {

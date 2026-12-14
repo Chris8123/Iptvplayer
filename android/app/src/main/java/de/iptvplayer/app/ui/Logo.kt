@@ -31,16 +31,12 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 private object LogoMemory {
-    // Nach Bytes begrenzt (Poster sind viel größer als Logos): höchstens 48 MB Bilder im RAM.
     val bitmaps = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
-    // URLs ohne gültiges Bild nicht bei jedem Scrollen neu anfragen.
+
     val failed = LruCache<String, Boolean>(2000)
-    // Wenige Threads mit Hintergrund-Priorität: Nach dem Umschalten tauchen Banner und
-    // Liste mit vielen Logos gleichzeitig auf. Aus dem Gerätespeicher geladen, wurden sie
-    // alle auf einmal dekodiert und nahmen auf schwachen Geräten (Fire TV Stick) dem
-    // Player Rechenzeit: kurze Ruckler. Mit leerem Cache kamen sie verteilt aus dem Netz.
+
     val io = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -49,10 +45,6 @@ private object LogoMemory {
     }.asCoroutineDispatcher()
 }
 
-/**
- * Zeigt das Senderlogo aus `tvg-logo`. Laden/Prüfen/Cachen übernimmt der
- * Rust-Kern; hier wird nur auf Zielgröße heruntergerechnet dekodiert.
- */
 @Composable
 fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modifier) {
     val bitmap = rememberCachedImage(url, size)
@@ -61,18 +53,12 @@ fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modif
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = m, contentScale = ContentScale.Fit)
     } else {
-        // Platzhalter: Anfangsbuchstabe des Senders
         Box(m.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
         }
     }
 }
 
-/**
- * Bild aus dem Rust-Cache (Logos, Poster, Vorschaubilder), auf `size` heruntergerechnet.
- * key(url): eigener Zustand je URL. Ohne key behielt produceState beim Wechsel den alten
- * Wert (Bug: Romance TV zeigte das RTL-Logo des vorherigen Senders).
- */
 @Composable
 private fun rememberCachedImage(url: String?, size: Dp): ImageBitmap? {
     val app = LocalContext.current.applicationContext as IptvApp
@@ -96,7 +82,6 @@ private fun decodeScaled(data: ByteArray, targetPx: Int): ImageBitmap? {
     return BitmapFactory.decodeByteArray(data, 0, data.size, opts)?.asImageBitmap()
 }
 
-/** Film-/Serienposter (Hochformat 2:3), gleicher Cache wie die Senderlogos. */
 @Composable
 fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modifier) {
     val bitmap = rememberCachedImage(url, width)
@@ -110,7 +95,6 @@ fun PosterImage(url: String?, name: String, width: Dp, modifier: Modifier = Modi
     }
 }
 
-/** Vorschaubild einer Folge (16:9), gleicher Cache; ohne Bild bleibt die Fläche leer. */
 @Composable
 fun ThumbImage(url: String, width: Dp, modifier: Modifier = Modifier) {
     val bitmap = rememberCachedImage(url, width)

@@ -1,16 +1,9 @@
-//! Validierung von URLs und Bereinigung von Texten aus nicht vertrauenswürdigen Quellen.
-
 use url::Url;
 
 pub const MAX_URL_LEN: usize = 8 * 1024;
 
-/// Schemes, die als Stream-Quelle erlaubt sind. Alles andere (file:, content:,
-/// javascript:, data:, intent:, …) wird verworfen, damit eine Playlist den
-/// Player nicht auf lokale Dateien oder fremde Content-Provider lenken kann.
 const STREAM_SCHEMES: &[&str] = &["http", "https", "rtsp", "rtmp", "rtmps", "udp", "rtp"];
 
-/// Entfernt Steuerzeichen (C0/C1, DEL) und Unicode-Bidi-Steuerzeichen, die
-/// zum Verschleiern von Namen genutzt werden können, und kürzt auf `max_chars`.
 pub fn clean_text(s: &str, max_chars: usize) -> String {
     s.chars()
         .filter(|&c| !is_forbidden_char(c))
@@ -23,9 +16,9 @@ pub fn clean_text(s: &str, max_chars: usize) -> String {
 fn is_forbidden_char(c: char) -> bool {
     c.is_control()
         || matches!(c,
-            '\u{200E}' | '\u{200F}'              // LRM/RLM
-            | '\u{202A}'..='\u{202E}'            // Embedding/Override
-            | '\u{2066}'..='\u{2069}'            // Isolates
+            '\u{200E}' | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}')
 }
 
@@ -38,10 +31,9 @@ fn validate_with(raw: &str, schemes: &[&str]) -> Option<String> {
     if !schemes.contains(&url.scheme()) {
         return None;
     }
-    // Ohne Host ist keine der erlaubten Quellen sinnvoll.
+
     url.host_str().filter(|h| !h.is_empty())?;
-    // Original-String zurückgeben (nicht normalisiert), damit z. B. Token-Signaturen
-    // in der Query exakt erhalten bleiben.
+
     Some(raw.to_string())
 }
 
@@ -49,14 +41,10 @@ pub fn validate_stream_url(raw: &str) -> Option<String> {
     validate_with(raw, STREAM_SCHEMES)
 }
 
-/// Für Logos, EPG und Playlist-Downloads: nur HTTP(S).
 pub fn validate_logo_url(raw: &str) -> Option<String> {
     validate_with(raw, &["http", "https"])
 }
 
-/// Ersetzt Zugangsdaten in einer URL (Userinfo und typische Query-Parameter
-/// wie `username`/`password`) durch `***`, damit sie nicht in Logs oder
-/// Fehlermeldungen landen.
 pub fn redact_url(raw: &str) -> String {
     let Ok(mut url) = Url::parse(raw.trim()) else {
         return "<ungültige URL>".to_string();

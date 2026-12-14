@@ -1,12 +1,3 @@
-//! Bild zu einem Hinweis aus Home Assistant (z. B. Kamerabild der Türklingel).
-//!
-//! Absicherung: nur http(s) ohne Zugangsdaten in der URL, Ziel muss im Heimnetz
-//! liegen **und derselbe Rechner wie der MQTT-Broker sein** (in der Regel Home
-//! Assistant selbst; so kann ein Hinweis die App nicht als Sprungbrett zu anderen
-//! Geräten im Heimnetz nutzen). Alle DNS-Antworten werden geprüft, verbunden wird mit
-//! der geprüften Adresse (kein DNS-Rebinding). Keine Weiterleitungen, höchstens 2 MiB in 10 s, nur
-//! PNG/JPEG/GIF/WebP bis 4096 × 4096 Pixel.
-
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -17,20 +8,18 @@ use url::Url;
 use crate::ha::{is_home_network, resolve_home};
 use crate::CoreError;
 
-/// Größte Bilddatei.
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_DIM: usize = 4096;
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-/// Längste erlaubte Bild-URL (Kamera-Proxy-URLs tragen ein Token).
+
 pub const MAX_IMAGE_URL: usize = 1000;
 
 fn img_err(m: &str) -> CoreError {
     CoreError::Network { message: format!("Bild: {m}") }
 }
 
-/// Prüft die Form der Bild-URL (ohne Netz). `None` = nicht erlaubt.
 pub fn check_image_url(raw: &str) -> Option<Url> {
     if raw.len() > MAX_IMAGE_URL {
         return None;
@@ -40,7 +29,6 @@ pub fn check_image_url(raw: &str) -> Option<Url> {
     ok.then_some(url)
 }
 
-/// Lädt ein Bild vom Rechner des MQTT-Brokers `broker_host` (siehe Modulbeschreibung).
 #[uniffi::export]
 pub fn ha_fetch_image(url: String, broker_host: String) -> Result<Vec<u8>, CoreError> {
     let url = check_image_url(&url).ok_or_else(|| img_err("nur http(s)-Adressen ohne Zugangsdaten"))?;
@@ -56,7 +44,6 @@ pub fn ha_fetch_image(url: String, broker_host: String) -> Result<Vec<u8>, CoreE
     fetch_from(&addrs, &url)
 }
 
-/// Verbindet mit einer der (bereits geprüften) Adressen und lädt das Bild.
 pub(crate) fn fetch_from(addrs: &[SocketAddr], url: &Url) -> Result<Vec<u8>, CoreError> {
     let deadline = Instant::now() + TOTAL_TIMEOUT;
     let tcp = addrs
@@ -98,7 +85,7 @@ pub(crate) fn fetch_from(addrs: &[SocketAddr], url: &Url) -> Result<Vec<u8>, Cor
 
 fn exchange(mut s: impl Read + Write, request: &str, deadline: Instant) -> Result<Vec<u8>, CoreError> {
     s.write_all(request.as_bytes()).map_err(|_| img_err("Senden fehlgeschlagen"))?;
-    let limit = MAX_HEADER_BYTES + MAX_IMAGE_BYTES + 64 * 1024; // + Chunk-Kopfzeilen
+    let limit = MAX_HEADER_BYTES + MAX_IMAGE_BYTES + 64 * 1024;
     let mut out = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     loop {
@@ -114,14 +101,13 @@ fn exchange(mut s: impl Read + Write, request: &str, deadline: Instant) -> Resul
                 out.extend_from_slice(&buf[..n]);
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {}
-            // TLS-Server, die ohne close_notify schließen: Antwort trotzdem auswerten.
+
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(out),
             Err(_) => return Err(img_err("Verbindung abgebrochen")),
         }
     }
 }
 
-/// Wertet die HTTP-Antwort aus: nur Status 200, keine Weiterleitungen.
 pub(crate) fn parse_response(raw: &[u8]) -> Result<Vec<u8>, CoreError> {
     let end = raw
         .windows(4)
@@ -193,7 +179,6 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    // 1×1-PNG
     const PNG: &[u8] = &[
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F,
         0x15, 0xC4, 0x89, 0, 0, 0, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4, 0, 0, 0, 0, 0x49,
@@ -215,7 +200,7 @@ mod tests {
         let e = ha_fetch_image("http://8.8.8.8/x.png".into(), "8.8.8.8".into()).unwrap_err();
         assert!(format!("{e:?}").contains("Heimnetz"));
         assert!(ha_fetch_image("http://127.0.0.1:1/x.png".into(), "127.0.0.1".into()).is_err());
-        // Anderes Gerät im Heimnetz als der Broker: gesperrt (kein Sprungbrett, ohne Verbindungsversuch).
+
         let e = ha_fetch_image("http://192.168.1.1/x.png".into(), "192.168.1.5".into()).unwrap_err();
         assert!(format!("{e:?}").contains("Broker"), "{e:?}");
     }
@@ -230,7 +215,7 @@ mod tests {
         assert!(parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nabc").is_err());
         assert!(parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n").is_err());
         assert!(parse_response(b"garbage").is_err());
-        // Chunk-Größe über dem Limit
+
         assert!(parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFF\r\nab").is_err());
     }
 

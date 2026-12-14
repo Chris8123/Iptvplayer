@@ -19,13 +19,8 @@ import de.iptvplayer.app.player.PlayerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Wie lange das Pop-up ohne Eingabe stehen bleibt. */
 private const val REMINDER_SHOW_MS = 3 * 60_000L
 
-/**
- * Pop-up für eine fällige 🔔-Erinnerung aus dem TV-Guide: „Jetzt umschalten“ (Fokus
- * liegt darauf, also reicht OK) oder „Später“. Verschwindet nach 3 Minuten von selbst.
- */
 @Composable
 internal fun ReminderDialog(vm: MainViewModel, player: PlayerViewModel) {
     val r by player.reminder.collectAsStateWithLifecycle()
