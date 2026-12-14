@@ -1,23 +1,63 @@
+<div align="center">
+
 # IPTV Player
 
-IPTV-Client für Android-Handy und Amazon Fire TV, bedienbar mit der Fernbedienung.
-Rust-Kern (Playlist, Xtream-API, EPG, VOD, Update, Home Assistant) über UniFFI, Oberfläche in
-Kotlin/Jetpack Compose, Wiedergabe mit Media3/ExoPlayer. Neueste Version: siehe [Releases](../../releases/latest).
+**Live-TV, Programmführer, Filme und Serien für Android und Fire TV, bedienbar mit der Fernbedienung.**
+
+[![Release](https://img.shields.io/github/v/release/Chris8123/Iptvplayer?style=flat-square&color=ff6a3d)](../../releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Chris8123/Iptvplayer/ci.yml?branch=main&style=flat-square&label=CI)](../../actions/workflows/ci.yml)
+![Plattform](https://img.shields.io/badge/Android%206%2B%20%C2%B7%20Fire%20TV-3ddc84?style=flat-square)
+![Rust](https://img.shields.io/badge/Kern-Rust-dea584?style=flat-square)
+![Kotlin](https://img.shields.io/badge/UI-Kotlin%20%2B%20Compose-7f52ff?style=flat-square)
+![Lizenz](https://img.shields.io/badge/Lizenz-Alle%20Rechte%20vorbehalten-555?style=flat-square)
+
+[Download](../../releases/latest) · [Funktionen](#funktionen) · [Designs](#designs) · [Home Assistant](docs/HOME-ASSISTANT-ANLEITUNG.md) · [Sicherheit](docs/PENTEST.md)
+
+</div>
 
 > **Hinweis:** Die App ist ein reiner Player. Sie enthält und vermittelt **keine** Sender, Filme oder
 > Playlists. Nutze sie nur mit Playlists und Diensten, für die du die nötigen Rechte hast.
 
+## Designs
+
+Vier umschaltbare Designs unter *Einstellungen → App → Design*: **Klassisch dunkel** (Standard), **Cinema**, **Hell** und **Pro**.
+Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmfotos.
+
+| Cinema | Hell | Pro |
+|---|---|---|
+| [![Cinema](docs/images/design-cinema.jpg)](docs/images/design-cinema.jpg) | [![Hell](docs/images/design-hell.jpg)](docs/images/design-hell.jpg) | [![Pro](docs/images/design-pro.jpg)](docs/images/design-pro.jpg) |
+| OLED-Schwarz, oranger Akzent | Helles Apple-Design, blauer Akzent | Dicht und kompakt, Teal-Akzent |
+
 ## Funktionen
 
-- **Einrichtung** per M3U-Link oder Xtream-Zugang; Zugangsdaten verschlüsselt (Android Keystore)
-- **Live-TV**: Gruppen ein-/ausblenden, Senderlogos, Favoriten, „Zuletzt gesehen“ (letzte 10 Sender), Kanalnummern, letzter Sender
-- **Player**: Audiospur, Untertitel, **Lip-Sync** pro Sender oder für alle Sender, Bildformat, Sleep-Timer,
-  Puffer-Profile, automatisches Wiederverbinden, adaptive Bitrate (HLS)
-- **EPG / TV-Guide**: Jetzt/Danach, Raster, Catch-up (Archiv) bei unterstützten Anbietern
-- **Filme & Serien** mit Fortsetzen und nächster Folge
-- **Home Assistant** über MQTT: Steuerung, Status-Sensor, Sendungs-Erinnerungen
-  ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
-- **Selbst-Update** über GitHub Releases (siehe unten)
+**Einrichtung**
+- Quelle wählen: M3U-Link, M3U-Datei (Speicher/USB) oder Xtream-Zugang, mehrere Playlists verwalten und wechseln
+- Zugangsdaten verschlüsselt (Android Keystore), Senderliste, EPG und Filme laden beim Start im Hintergrund nach
+
+**Live-TV**
+- Gruppen ein-/ausblenden und **in eigener Reihenfolge** sortieren, Senderlogos, Favoriten (verschiebbar), „Zuletzt gesehen“, Kanalnummern, Start mit letztem Sender
+- Info-Leiste im Player mit Jetzt/Danach, Fortschritt und den zuletzt gesehenen Sendern
+- Suche, Menüs und Listen schließen sich nach kurzer Zeit von selbst
+
+**Player**
+- Audiospur, Untertitel, **Lip-Sync** (pro Sender oder global), Bildformat, Sleep-Timer, Puffer-Profile
+- **Timeshift**: Pause und Zurückspulen bei Live-Sendern
+- Automatisches Wiederverbinden, adaptive Bitrate (HLS), Surround-Durchleitung
+
+**EPG und Archiv**
+- TV-Guide als Raster, Jetzt/Danach, eigene EPG-Quelle, Catch-up bei unterstützten Anbietern
+- Sendungs-Erinnerung mit Pop-up und „Jetzt umschalten“
+
+**Filme und Serien**
+- Poster-Raster, Suche in der Kategorie, Weiterschauen, automatisch nächste Folge
+
+**Home Assistant (MQTT)**
+- Steuerung, Status-, Fortschritts- und Anbieter-Sensoren, Sehdauer pro Tag, Lieblingssender
+- Hinweise als Pop-up im Bild (auch mit Bild), Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
+
+**Sonstiges**
+- Selbst-Update über GitHub Releases mit Prüfsumme und Signaturvergleich
+- Keine Werbung, kein Tracking, kein Konto
 
 ### Tasten im Player (Fire TV)
 
@@ -27,9 +67,17 @@ Kotlin/Jetpack Compose, Wiedergabe mit Media3/ExoPlayer. Neueste Version: siehe 
 | ◀ | Senderliste (dort ◀ ▶ = Gruppe) |
 | ▶ | letzter Sender |
 | OK | Info-Leiste, zweites OK = Senderliste |
+| Play/Pause | Timeshift starten bzw. fortsetzen |
 | ☰ Menü | Ton, Untertitel, Lip-Sync, Favorit, Bildformat, TV-Guide, Sleep-Timer, Einstellungen |
 | 0–9 | Kanalnummer |
 | Zurück | Overlay schließen bzw. Player verlassen |
+
+## Installation
+
+1. Die neueste `iptv-player-<version>.apk` aus den [Releases](../../releases/latest) laden (die Datei `.sha256` daneben enthält die Prüfsumme).
+2. Auf dem Gerät öffnen und die Installation bestätigen. Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“.
+   Fire TV: *Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft*.
+3. Die App fragt nach deiner Quelle (M3U, Datei oder Xtream). Spätere Versionen aktualisiert die App selbst, siehe [App-Update](#app-update).
 
 ## Aufbau
 
@@ -40,7 +88,7 @@ rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQL
 rust/uniffi-bindgen/       Generator für die Kotlin-Bindings
 rust/kotlin-bindings-test/ JVM-Test Kotlin ↔ Rust
 android/                   Android-App (Kotlin, Compose, minSdk 25 = Fire OS 6+, nur ARM)
-docs/                      Sicherheitsbericht (PENTEST.md), Home-Assistant-Anleitung
+docs/                      Sicherheitsbericht (PENTEST.md), Home-Assistant-Anleitung, Design-Vorschauen (images/)
 .github/workflows/         CI (Tests) und Release (signierte APK)
 ```
 
@@ -77,7 +125,6 @@ Entwickleroptionen → Apps unbekannter Herkunft → IPTV Player*.
 
 1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.9.1`), per PR nach `main`.
 2. Auf GitHub *Releases → Draft a new release*, neuen Tag `v0.9.1` (Ziel `main`) anlegen, *Publish release*.
-   (Alternativ den Tag per git pushen.)
 3. Der Workflow **Release** baut und signiert die APK, prüft den Signatur-Fingerabdruck und hängt
    `iptv-player-0.9.1.apk` + `.sha256` an das Release. Danach melden sich die installierten Apps.
 
