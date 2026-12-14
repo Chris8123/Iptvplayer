@@ -23,13 +23,11 @@ class MainActivity : ComponentActivity() {
     private val vodViewModel: VodViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Ab Android 15 ist Edge-to-Edge Pflicht; überall gleich behandeln und
-        // die Ränder in Compose per safeDrawingPadding freihalten (Statusleisten-Bug).
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         bindHomeAssistant(viewModel, playerViewModel)
         if (savedInstanceState == null) (application as IptvApp).updater.checkOnStart()
-        // Andere Playlist aktiv: Oberfläche mit frischen ViewModels neu aufbauen.
+
         lifecycleScope.launch {
             viewModel.restart.first { it }
             startActivity(Intent(this@MainActivity, MainActivity::class.java))

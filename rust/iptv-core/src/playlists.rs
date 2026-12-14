@@ -1,9 +1,3 @@
-//! Liste der eingerichteten Playlists (Name, Art, aktive Playlist).
-//!
-//! Gespeichert als kleine JSON-Datei, atomar geschrieben (temporäre Datei + rename).
-//! Zugangsdaten stehen hier NICHT: Die Quelle (URL bzw. Datei) legt die App
-//! verschlüsselt im Android Keystore ab, Schlüssel ist die `id`.
-
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -14,18 +8,16 @@ use serde::{Deserialize, Serialize};
 use crate::groups::StoreError;
 use crate::sanitize::clean_text;
 
-/// Höchstzahl Playlists (jede hat eigene Datenbanken).
 pub const MAX_PLAYLISTS: usize = 20;
 const MAX_NAME: usize = 60;
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum PlaylistKind {
-    /// M3U von einer http(s)-Adresse.
     Url,
-    /// M3U-Datei aus dem Speicher/USB.
+
     File,
-    /// Xtream Codes (Server, Benutzer, Passwort).
+
     Xtream,
 }
 
@@ -58,7 +50,6 @@ fn clean_name(name: &str) -> String {
 
 #[uniffi::export]
 impl PlaylistRegistry {
-    /// Lädt die Liste aus `path`. Fehlt die Datei oder ist sie defekt, ist die Liste leer.
     #[uniffi::constructor]
     pub fn new(path: String) -> Self {
         let path = PathBuf::from(path);
@@ -68,7 +59,6 @@ impl PlaylistRegistry {
             .and_then(|_| fs::read(&path).ok())
             .and_then(|b| serde_json::from_slice::<State>(&b).ok())
             .map(|mut s| {
-                // Manipulierte Datei: Namen bereinigen, doppelte IDs und Überzahl verwerfen.
                 let mut seen = std::collections::HashSet::new();
                 s.list.retain(|e| e.id > 0 && seen.insert(e.id));
                 s.list.truncate(MAX_PLAYLISTS);
@@ -88,13 +78,11 @@ impl PlaylistRegistry {
         self.lock().list.clone()
     }
 
-    /// Aktive Playlist (`None` = noch keine eingerichtet).
     pub fn active(&self) -> Option<PlaylistEntry> {
         let s = self.lock();
         s.active.and_then(|a| s.list.iter().find(|e| e.id == a).cloned())
     }
 
-    /// Legt eine Playlist an (noch nicht aktiv). Leerer Name → „Playlist N“.
     pub fn add(&self, name: String, kind: PlaylistKind) -> Result<PlaylistEntry, StoreError> {
         let mut s = self.lock();
         if s.list.len() >= MAX_PLAYLISTS {
@@ -109,7 +97,6 @@ impl PlaylistRegistry {
         Ok(entry)
     }
 
-    /// Name und Art ändern (z. B. nach „Quelle ändern“). Unbekannte `id` → nichts.
     pub fn update(&self, id: u32, name: String, kind: PlaylistKind) -> Result<(), StoreError> {
         let mut s = self.lock();
         let name = clean_name(&name);
@@ -130,7 +117,6 @@ impl PlaylistRegistry {
         self.save(&s)
     }
 
-    /// Entfernt die Playlist. War sie aktiv, wird die erste verbleibende aktiv.
     pub fn remove(&self, id: u32) -> Result<(), StoreError> {
         let mut s = self.lock();
         s.list.retain(|e| e.id != id);
@@ -179,14 +165,14 @@ mod tests {
         r.set_active(99).unwrap();
         assert_eq!(r.active().map(|e| e.id), Some(2));
         r.update(2, "Datei".into(), PlaylistKind::Url).unwrap();
-        // Neu laden: alles bleibt erhalten.
+
         let r = PlaylistRegistry::new(p.clone());
         assert_eq!(r.active(), Some(PlaylistEntry { id: 2, name: "Datei".into(), kind: PlaylistKind::Url }));
         r.remove(2).unwrap();
         assert_eq!(r.active().map(|e| e.id), Some(1), "nächste wird aktiv");
         r.remove(1).unwrap();
         assert_eq!((r.active(), r.list().len()), (None, 0));
-        // IDs werden nach dem Löschen der höchsten neu vergeben, aber nie doppelt.
+
         assert_eq!(r.add("x".into(), PlaylistKind::Url).unwrap().id, 1);
     }
 

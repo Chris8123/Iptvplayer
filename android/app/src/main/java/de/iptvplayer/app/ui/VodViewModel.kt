@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Bereich der Übersicht. */
 enum class Section(val title: String) { LIVE("Live-TV"), MOVIES("Filme"), SERIES("Serien") }
 
 fun Section.kind(): VodKind? = when (this) {
@@ -37,12 +36,10 @@ fun Section.kind(): VodKind? = when (this) {
     Section.LIVE -> null
 }
 
-/** Besondere Einträge in der Kategorienliste (keine gültigen Namen: Steuerzeichen werden beim Import entfernt). */
 const val VOD_CONTINUE = "\u0000continue"
 const val VOD_FAVORITES = "\u0000fav"
 const val VOD_ALL = "\u0000all"
 
-/** Filme/Serien neu laden, wenn der letzte Import älter ist. */
 private const val VOD_MAX_AGE_HOURS = 24
 private const val PAGE = 3_000u
 
@@ -68,7 +65,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     private val _lists = MutableStateFlow(mapOf(VodKind.MOVIE to VodListState(), VodKind.SERIES to VodListState()))
     val lists: StateFlow<Map<VodKind, VodListState>> = _lists.asStateFlow()
 
-    /** Bereich und offene Detailseite überleben den Player (AppRoot verlässt dabei die Komposition). */
     private val _section = MutableStateFlow(Section.LIVE)
     val section: StateFlow<Section> = _section.asStateFlow()
     private val _detail = MutableStateFlow<VodItem?>(null)
@@ -84,7 +80,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     private fun update(kind: VodKind, change: (VodListState) -> VodListState) =
         _lists.update { it + (kind to change(it.getValue(kind))) }
 
-    /** Beim ersten Öffnen: gespeicherten Stand zeigen, bei Bedarf im Hintergrund neu laden. */
     fun open(kind: VodKind) {
         viewModelScope.launch {
             refreshIfStale()
@@ -92,7 +87,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Beim App-Start und beim ersten Öffnen: neu laden, wenn der letzte Import älter als 24 h ist. */
     fun checkOnStart() {
         viewModelScope.launch { refreshIfStale() }
     }
@@ -103,11 +97,10 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         val s = withContext(Dispatchers.IO) { runCatching { store.vodSummary() }.getOrNull() }
         _import.update { it.copy(summary = s) }
         val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
-        // Leer gebliebene Art (z. B. Serien vor 0.5.3): beim Start erneut versuchen.
+
         if (s == null || ageH == null || ageH >= VOD_MAX_AGE_HOURS || s.movies == 0u || s.series == 0u) refresh()
     }
 
-    /** Filme und Serien vom Server neu laden (dauert bei großen Panels einige Minuten). */
     fun refresh() {
         if (importJob?.isActive == true) return
         importJob = viewModelScope.launch {
@@ -133,20 +126,17 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         select(kind, _lists.value.getValue(kind).selected)
     }
 
-    /** Kategorie (oder Weiterschauen/Merkliste/Alle) wählen und Titel laden. */
     fun select(kind: VodKind, key: String) {
         update(kind) { it.copy(selected = key, query = "", loadingItems = true) }
         loadItems(kind)
     }
 
-    /** Sortierung wählen (wird pro Art gespeichert). */
     fun setSort(kind: VodKind, sort: VodSort) {
         update(kind) { it.copy(sort = sort, loadingItems = true) }
         viewModelScope.launch(Dispatchers.IO) { runCatching { store.setVodSort(kind, sort) } }
         loadItems(kind)
     }
 
-    /** Suche in der aktuellen Kategorie (leer = zurück zur ganzen Kategorie). */
     fun search(kind: VodKind, query: String) {
         update(kind) { it.copy(query = query, loadingItems = true) }
         loadItems(kind, debounce = true)
@@ -160,7 +150,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
             val hidden = st.hidden.toList()
             val (items, resume) = withContext(Dispatchers.IO) {
                 runCatching {
-                    // Suche nur in der gewählten Kategorie (Weiterschauen/Merkliste: in dieser Liste).
                     val q = st.query
                     when {
                         st.selected == VOD_CONTINUE -> emptyList<VodItem>() to
@@ -176,7 +165,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Kategorien ein-/ausblenden (wie Live-Gruppen: einzeln, alle, Filtertreffer). */
     fun setHidden(kind: VodKind, names: List<String?>, hidden: Boolean) {
         if (names.isEmpty()) return
         val keys = names.map(::groupKey).toSet()
@@ -189,8 +177,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    // --- Details, Merkliste, Fortschritt ---
 
     suspend fun movieDetails(id: String): Result<MovieDetails> = withContext(Dispatchers.IO) {
         runCatching { vodMovieDetails(iptv.playlistUrl().orEmpty(), id) }
@@ -210,7 +196,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Positionen (ms) zu Schlüsseln `m:<id>` / `e:<id>`. */
     suspend fun positions(keys: List<String>): Map<String, Pair<Long, Long>> = withContext(Dispatchers.IO) {
         runCatching { store.vodPositions(keys) }.getOrDefault(emptyList())
             .associate { it.key to (it.positionMs.toLong() to it.durationMs.toLong()) }
@@ -223,7 +208,6 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Nach dem Player: „Weiterschauen“ aktualisieren. */
     fun afterPlayback() {
         VodKind.entries.forEach { k -> if (_lists.value.getValue(k).selected == VOD_CONTINUE) loadItems(k) }
     }

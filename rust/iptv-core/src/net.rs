@@ -1,8 +1,3 @@
-//! Download von Playlists über HTTP(S) mit festen Grenzen.
-//!
-//! Redirects werden manuell verfolgt, damit jedes Ziel geprüft werden kann
-//! (nur http/https, kein Downgrade von HTTPS auf HTTP).
-
 use std::time::Duration;
 
 use ureq::Agent;
@@ -18,23 +13,19 @@ pub struct FetchLimits {
     pub max_redirects: u8,
     pub connect_timeout: Duration,
     pub total_timeout: Duration,
-    /// Loopback-, Link-Local- und Multicast-Ziele blockieren (für URLs aus der
-    /// Playlist, z. B. Logos; nicht für die vom Nutzer eingegebene Playlist-URL).
+
     pub block_local: bool,
-    /// Abweichender User-Agent (`None` = eigener).
+
     pub user_agent: Option<&'static str>,
 }
 
 impl Default for FetchLimits {
     fn default() -> Self {
         Self {
-            // Xtream-Listen mit VOD erreichen 50–200 MB und mehr. Die Playlist wird
-            // streamend geparst, das Limit begrenzt also nur Downloadzeit/Datenvolumen,
-            // nicht den Speicher (der ist über `m3u::Limits::max_channels` begrenzt).
             max_bytes: 1024 * 1024 * 1024,
             max_redirects: 5,
             connect_timeout: Duration::from_secs(15),
-            // Große Listen über langsame Leitungen brauchen mehrere Minuten.
+
             total_timeout: Duration::from_secs(600),
             block_local: false,
             user_agent: None,
@@ -42,13 +33,10 @@ impl Default for FetchLimits {
     }
 }
 
-/// Verbreiteter User-Agent von Android-Playern (HTTP-Bibliothek OkHttp). Manche
-/// Panels liefern Programmführer nur an „bekannte“ Clients aus.
 pub const ALT_USER_AGENT: &str = "okhttp/4.12.0";
 
 const USER_AGENT: &str = concat!("IPTVPlayer/", env!("CARGO_PKG_VERSION"));
 
-/// Prüft eine vom Nutzer eingegebene Playlist-URL.
 pub fn parse_playlist_url(raw: &str) -> Result<Url, CoreError> {
     let checked = validate_logo_url(raw).ok_or(CoreError::InvalidUrl)?;
     Url::parse(&checked).map_err(|_| CoreError::InvalidUrl)
@@ -76,7 +64,6 @@ pub fn fetch_with(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result<
     Ok(data)
 }
 
-/// Lädt und parst eine Playlist streamend: Es liegt nie die ganze Datei im Speicher.
 pub fn load_playlist_with(
     agent: &Agent,
     raw_url: &str,
@@ -94,7 +81,6 @@ fn too_large(limits: &FetchLimits) -> CoreError {
     CoreError::TooLarge { limit_mb: limits.max_bytes.div_ceil(1024 * 1024) }
 }
 
-/// Lesefehler des Body-Readers zurück in eine Fehlermeldung ohne Zugangsdaten.
 pub(crate) fn io_error(e: std::io::Error, url: &Url, limits: &FetchLimits) -> CoreError {
     match ureq::Error::from(e) {
         ureq::Error::BodyExceedsLimit(_) => too_large(limits),
@@ -102,8 +88,6 @@ pub(crate) fn io_error(e: std::io::Error, url: &Url, limits: &FetchLimits) -> Co
     }
 }
 
-/// Folgt Redirects (geprüft) und liefert einen Reader auf den Body. Das Byte-Limit
-/// gilt für die dekomprimierten Daten (Schutz vor gzip-Bomben).
 pub(crate) fn open(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result<(ureq::BodyReader<'static>, Url), CoreError> {
     let mut url = parse_playlist_url(raw_url)?;
     for _ in 0..=limits.max_redirects {
@@ -143,8 +127,6 @@ pub(crate) fn open(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result
     Err(CoreError::TooManyRedirects)
 }
 
-/// Erkennt Ziele auf dem Gerät selbst bzw. Link-Local (u. a. 169.254.169.254).
-/// Nur IP-Literale und `localhost`; DNS-Rebinding wird damit nicht abgedeckt.
 pub fn is_local_target(url: &Url) -> bool {
     use std::net::IpAddr;
     match url.host() {
@@ -175,7 +157,6 @@ fn is_tls_error(io: &std::io::Error) -> bool {
     io.get_ref().is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some())
 }
 
-/// Prüft ein Redirect-Ziel: nur http/https, kein Downgrade von HTTPS auf HTTP.
 pub fn redirect_target(current: &Url, location: &str) -> Result<Url, CoreError> {
     let next = current.join(location).map_err(|_| CoreError::InvalidUrl)?;
     let ok_scheme = next.scheme() == "http" || next.scheme() == "https";
@@ -186,8 +167,6 @@ pub fn redirect_target(current: &Url, location: &str) -> Result<Url, CoreError> 
     Ok(next)
 }
 
-/// Fehlermeldung ohne Zugangsdaten. ureq-Fehler können die vollständige URL
-/// enthalten, daher wird nur die Fehlerart übernommen.
 fn net_error(e: &ureq::Error, url: &Url) -> CoreError {
     let kind = match e {
         ureq::Error::Timeout(_) => "Zeitüberschreitung",

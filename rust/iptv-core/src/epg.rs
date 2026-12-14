@@ -1,14 +1,3 @@
-//! XMLTV-Programmführer (EPG): Streaming-Parser mit festen Grenzen.
-//!
-//! EPG-Dateien von Xtream-Panels sind oft mehrere hundert MB groß. Gelesen wird
-//! deshalb streamend; jede Sendung geht direkt an einen Callback und landet in
-//! der Datenbank. Nur Sendungen der gewünschten Sender und im Zeitfenster werden
-//! behalten.
-//!
-//! Sicherheit: quick-xml löst keine eigenen Entities aus der DTD auf (keine
-//! „Billion Laughs“, kein XXE). Riesige Text- oder Tag-Blöcke ohne `<`/`>`
-//! werden vom [`GuardReader`] abgebrochen, bevor sie den Speicher füllen.
-
 use std::io::{self, BufRead, BufReader, Read};
 
 use quick_xml::events::{BytesStart, Event};
@@ -19,23 +8,21 @@ use crate::sanitize::clean_text;
 pub const MAX_TITLE: usize = 256;
 pub const MAX_DESC: usize = 2_000;
 pub const MAX_CHANNEL_ID: usize = 256;
-/// Längster erlaubter Block ohne `<` oder `>` (Text, Tag mit Attributen).
+
 pub const MAX_RUN: usize = 1024 * 1024;
-/// Höchstmenge entpackter Daten pro Quelle (gzip-Bombe).
+
 pub const MAX_UNPACKED: u64 = 3 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Programme {
-    /// XMLTV-Kanal-ID, klein geschrieben (Zuordnung über `tvg-id`).
     pub channel_id: String,
-    /// Unix-Zeit in Sekunden (UTC).
+
     pub start: i64,
     pub stop: i64,
     pub title: String,
     pub description: Option<String>,
 }
 
-/// XMLTV-Zeitangabe (UTC) zu Unix-Zeit, für Tests.
 #[doc(hidden)]
 pub fn format_time_for_tests(t: i64) -> String {
     let (d, s) = (t.div_euclid(86_400), t.rem_euclid(86_400));
@@ -51,7 +38,6 @@ pub fn format_time_for_tests(t: i64) -> String {
     format!("{y:04}{m:02}{day:02}{:02}{:02}{:02} +0000", s / 3600, s % 3600 / 60, s % 60)
 }
 
-/// Vorschlag für eine öffentliche EPG-Quelle (Auswahl in der App).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct EpgPreset {
     pub name: String,
@@ -59,8 +45,6 @@ pub struct EpgPreset {
     pub info: String,
 }
 
-/// Öffentliche XMLTV-Quellen für deutsche Sender (Stand 12/2026 erreichbar).
-/// Keine der Quellen nennt eine Lizenz: nur privat nutzen, nicht weitergeben.
 #[uniffi::export]
 pub fn epg_presets() -> Vec<EpgPreset> {
     let p = |name: &str, url: &str, info: &str| EpgPreset { name: name.into(), url: url.into(), info: info.into() };
@@ -77,7 +61,7 @@ pub fn epg_presets() -> Vec<EpgPreset> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ParseStats {
     pub programmes: u64,
-    /// Ungültige Sendungen (Zeit kaputt, kein Titel, Ende vor Beginn …).
+
     pub invalid: u64,
 }
 
@@ -91,7 +75,6 @@ pub enum EpgError {
     Io(#[from] io::Error),
 }
 
-/// Parst eine XMLTV-Zeit: `YYYYMMDDhhmm[ss] [±hhmm]`. Ohne Zone = UTC.
 pub fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
     let (dt, zone) = match s.find([' ', '+', '-']) {
@@ -137,7 +120,6 @@ fn days_in_month(y: i64, m: i64) -> i64 {
     }
 }
 
-/// Tage seit 1970-01-01 (Algorithmus von Howard Hinnant).
 pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -147,7 +129,6 @@ pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Bricht ab, wenn zwischen zwei `<`/`>` mehr als [`MAX_RUN`] Bytes liegen.
 pub struct GuardReader<R> {
     inner: R,
     run: usize,
@@ -176,7 +157,6 @@ impl<R: Read> Read for GuardReader<R> {
     }
 }
 
-/// Zählt gelesene Bytes und bricht über `limit` ab (statt still abzuschneiden).
 pub struct LimitReader<R> {
     inner: R,
     left: u64,
@@ -196,8 +176,6 @@ impl<R: Read> Read for LimitReader<R> {
     }
 }
 
-/// Ersetzt ungültige UTF-8-Folgen durch U+FFFD, damit ein einzelnes kaputtes
-/// Zeichen nicht den ganzen Programmführer unlesbar macht.
 pub struct LossyUtf8<R> {
     inner: R,
     pending: Vec<u8>,
@@ -237,7 +215,7 @@ impl<R: Read> LossyUtf8<R> {
                             self.out.extend_from_slice("\u{FFFD}".as_bytes());
                             rest = &bad[len..];
                         }
-                        // Unvollständige Folge am Ende: auf den nächsten Block warten.
+
                         None if !self.eof => {
                             self.pending = bad.to_vec();
                             break;
@@ -269,7 +247,6 @@ impl<R: Read> Read for LossyUtf8<R> {
     }
 }
 
-/// Entpackt gzip automatisch (`.xml.gz`), erkannt an den ersten zwei Bytes.
 pub fn maybe_gunzip<R: Read + 'static>(r: R) -> io::Result<Box<dyn BufRead>> {
     let mut br = BufReader::with_capacity(64 * 1024, r);
     let head = br.fill_buf()?;
@@ -290,7 +267,6 @@ enum Field {
     DisplayName,
 }
 
-/// Höchstzahl Anzeigenamen pro `<channel>`, die gemeldet werden.
 const MAX_DISPLAY_NAMES: u32 = 8;
 
 struct Current {
@@ -314,11 +290,6 @@ fn is_german(e: &BytesStart) -> bool {
     attr(e, "lang").is_some_and(|l| l.eq_ignore_ascii_case("de") || l.to_ascii_lowercase().starts_with("de-"))
 }
 
-/// Liest XMLTV streamend. `wanted` entscheidet über die (klein geschriebene)
-/// Kanal-ID; nur Sendungen, die `[from, to)` überlappen, gehen an `sink`.
-/// Gibt `sink` `false` zurück, wird abgebrochen. `on_channel` erhält für jedes
-/// `<channel>` die (klein geschriebene) ID und jeden Anzeigenamen (für die
-/// Zuordnung über den Sendernamen; XMLTV nennt Kanäle vor den Sendungen).
 pub fn parse_stream<R: BufRead>(
     input: R,
     wanted: &dyn Fn(&str) -> bool,
@@ -397,7 +368,6 @@ pub fn parse_stream<R: BufRead>(
                 }
             }
             Event::GeneralRef(r) if field != Field::None => {
-                // Nur vordefinierte und Zeichen-Referenzen; eigene Entities werden ignoriert.
                 let name: &str = &r;
                 let c = match name {
                     "amp" => Some('&'),
@@ -418,7 +388,7 @@ pub fn parse_stream<R: BufRead>(
                         _ => (MAX_DESC, &mut c.desc, &mut c.desc_is_de),
                     };
                     let v = clean_text(&text.replace(['\n', '\r', '\t'], " "), limit);
-                    // Erste Angabe nehmen, eine deutsche ersetzt eine fremdsprachige.
+
                     if !v.is_empty() && (slot.is_none() || (field_is_de && !*de)) {
                         *slot = Some(v);
                         *de = field_is_de;
@@ -504,7 +474,7 @@ mod tests {
         let mut seen = Vec::new();
         parse_stream(io::Cursor::new(xml.as_bytes()), &|_| true, &mut |id, n| seen.push((id.to_string(), n.to_string())), 0, i64::MAX, &mut |_| true).unwrap();
         assert_eq!(seen, [("das.erste.de".to_string(), "Das Erste".to_string()), ("das.erste.de".into(), "ARD".into())]);
-        // Viele Anzeigenamen pro Kanal: höchstens MAX_DISPLAY_NAMES.
+
         let many = format!("<tv><channel id=\"a\">{}</channel></tv>", "<display-name>N</display-name>".repeat(10_000));
         let mut n = 0;
         parse_stream(io::Cursor::new(many.into_bytes()), &|_| true, &mut |_, _| n += 1, 0, 1, &mut |_| true).unwrap();
@@ -526,7 +496,7 @@ mod tests {
         let (p, _) = r.expect("ein kaputtes Zeichen darf nicht den ganzen Import kippen");
         assert_eq!(p.last().unwrap().title, "Gut");
         assert_eq!(p[0].title, "A\u{FFFD}\u{FFFD}B");
-        // Mehrbyte-Zeichen über Blockgrenzen bleiben heil.
+
         let mut big = b"<tv><programme start=\"20261211200000\" stop=\"20261211210000\" channel=\"x\"><title>".to_vec();
         while big.len() < 64 * 1024 + 7 {
             big.extend_from_slice("ä".as_bytes());
@@ -536,7 +506,6 @@ mod tests {
         assert!(!p[0].title.contains('\u{FFFD}'));
     }
 
-    /// RUSTSEC-2026-0194: viele Attribute in einem Tag dürfen nicht quadratisch Zeit kosten.
     #[test]
     fn many_attributes_are_fast() {
         let mut xml = String::from("<tv><programme ");
@@ -587,7 +556,7 @@ mod tests {
         assert!(matches!(collect(&big, &["x"], 0, i64::MAX), Err(EpgError::BlockTooLarge)));
         assert!(matches!(collect(b"#EXTM3U\nhttp://x", &["x"], 0, i64::MAX), Err(EpgError::NotXmltv)));
         assert!(collect(b"<tv><programme", &["x"], 0, i64::MAX).is_err());
-        // Lange Beschreibungen werden gekürzt.
+
         let long = format!(
             "<tv><programme start=\"20261211200000\" stop=\"20261211210000\" channel=\"x\"><title>{}</title><desc>{}</desc></programme></tv>",
             "t".repeat(5000),
@@ -606,7 +575,7 @@ mod tests {
         enc.write_all(XML.as_bytes()).unwrap();
         let (p, _) = collect(&enc.finish().unwrap(), &["daserste.de"], 0, i64::MAX).unwrap();
         assert_eq!(p.len(), 2);
-        // 50 MB Nullbytes ohne Tags: Guard bricht nach 1 MB entpackt ab.
+
         let mut enc = GzEncoder::new(Vec::new(), Compression::best());
         enc.write_all(b"<tv>").unwrap();
         enc.write_all(&vec![0u8; 50 * 1024 * 1024]).unwrap();

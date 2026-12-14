@@ -1,6 +1,3 @@
-//! Messwerte für große Listen (kein Funktionstest). Start:
-//! `cargo test --release -p iptv-core --test bench -- --ignored --nocapture`
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, OnceLock};
@@ -19,7 +16,6 @@ fn serve(body: Arc<Vec<u8>>) -> u16 {
     serve_with(move |_| body.clone())
 }
 
-/// Antwort je nach Anfrage (erste Zeile, z. B. `GET /player_api.php?…`).
 fn serve_with(f: impl Fn(&str) -> Arc<Vec<u8>> + Send + Sync + 'static) -> u16 {
     let f = Arc::new(f);
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -66,7 +62,6 @@ fn xmltv(now: i64) -> Arc<Vec<u8>> {
         for p in 0..PROGRAMMES {
             let start = base + p as i64 * 1800;
             let fmt = |t: i64| {
-                // Einfaches UTC-Format JJJJMMTThhmmss über Tage seit 1970.
                 let (d, r) = (t.div_euclid(86_400), t.rem_euclid(86_400));
                 let (y, m, dd) = civil(d);
                 format!("{y:04}{m:02}{dd:02}{:02}{:02}{:02} +0000", r / 3600, r % 3600 / 60, r % 60)
@@ -81,7 +76,6 @@ fn xmltv(now: i64) -> Arc<Vec<u8>> {
     Arc::new(s.into_bytes())
 }
 
-/// Tage seit 1970-01-01 → (Jahr, Monat, Tag) (Algorithmus von H. Hinnant).
 fn civil(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -148,7 +142,6 @@ fn bench_large_playlist_and_epg() {
 
 const MOVIES: usize = 100_000;
 
-/// Filme/Serien (Xtream) und Suche: alle Titel vs. eine Kategorie; M3U aus Datei vs. Download.
 #[test]
 #[ignore]
 fn bench_vod_search_and_file_import() {
@@ -184,7 +177,6 @@ fn bench_vod_search_and_file_import() {
     });
     println!("  → Treffer {n} (alle) / {m} (Kategorie)");
 
-    // Gleiche 300 000-Sender-Liste einmal aus einer Datei (Speicher/USB) importieren.
     let file = dir.join("liste.m3u");
     std::fs::write(&file, m3u().as_slice()).unwrap();
     let fd = { use std::os::fd::IntoRawFd; std::fs::File::open(&file).unwrap().into_raw_fd() };

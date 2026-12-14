@@ -37,14 +37,10 @@ import de.iptvplayer.app.ha.HaNotice
 import de.iptvplayer.app.ha.HomeAssistant
 import kotlinx.coroutines.delay
 
-/**
- * Hinweis aus Home Assistant oben rechts über allem (auch über dem Player).
- * Nimmt keinen Fokus: Fernbedienung bedient weiter die App. Verschwindet von selbst.
- */
 @Composable
 fun NoticeOverlay(ha: HomeAssistant) {
     val current by ha.notice.collectAsStateWithLifecycle()
-    // Letzten Hinweis für die Ausblend-Animation behalten.
+
     var shown by remember { mutableStateOf<HaNotice?>(null) }
     current?.let { shown = it }
     LaunchedEffect(current?.id) {

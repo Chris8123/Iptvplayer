@@ -23,10 +23,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.security.MessageDigest
 
-/**
- * App-Update über GitHub Releases. Abfrage, Download und SHA-256-Prüfung im Rust-Kern
- * (`update.rs`); hier: Signatur-/Paketprüfung über den PackageManager und der Android-Installer.
- */
 class AppUpdater(private val context: Context) {
     sealed interface State {
         data object Idle : State
@@ -34,9 +30,9 @@ class AppUpdater(private val context: Context) {
         data class UpToDate(val version: String) : State
         data class Available(val info: UpdateInfo) : State
         data class Downloading(val info: UpdateInfo, val progress: Float) : State
-        /** „Unbekannte Apps installieren“ fehlt noch; danach erneut „Installieren“. */
+
         data class NeedsPermission(val info: UpdateInfo, val manual: Boolean) : State
-        /** Geprüft; die Oberfläche öffnet jetzt den Installer (aus der Activity, siehe [openInstaller]). */
+
         data class Verified(val info: UpdateInfo) : State
         data class Ready(val info: UpdateInfo) : State
         data class Failed(val message: String, val info: UpdateInfo?) : State
@@ -52,12 +48,10 @@ class AppUpdater(private val context: Context) {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    /** Dialog sichtbar (beim Start nur, wenn ein neues Update gefunden wurde). */
     val dialog = MutableStateFlow(false)
 
     val currentVersion: String = packageInfo(context.packageName)?.versionName ?: "0"
 
-    /** Beim App-Start: höchstens alle 6 h nachsehen (GitHub erlaubt 60 Abfragen/h ohne Login). */
     fun checkOnStart() {
         cleanupInstalled()
         val last = prefs.getLong("last_check", 0)
@@ -78,7 +72,6 @@ class AppUpdater(private val context: Context) {
             }
             val s = _state.value
             when {
-                // Beim Start nur melden, wenn es etwas Neues gibt und nicht „Später“ für genau diese Version gewählt wurde.
                 fromStart -> if (s is State.Available && prefs.getString("dismissed", null) != s.info.version) dialog.value = true
                 s !is State.UpToDate -> dialog.value = true
             }
@@ -96,7 +89,6 @@ class AppUpdater(private val context: Context) {
         dialog.value = false
     }
 
-    /** Lädt (falls nötig), prüft und öffnet den Installer. */
     fun install(info: UpdateInfo) {
         if (job?.isActive == true) return
         cancelled = false
@@ -126,14 +118,9 @@ class AppUpdater(private val context: Context) {
         }
     }
 
-    /** Liegt die geprüfte APK schon bereit? Wird vor jeder Installation neu geprüft. */
     private fun verified(info: UpdateInfo): Boolean =
         apk.isFile && apk.length() == info.apkSize.toLong() && sha256(apk) == info.sha256 && verifyPackage(info) == null
 
-    /**
-     * Paketname, Version und Signatur-Zertifikat der heruntergeladenen APK gegen die
-     * installierte App. `null` = in Ordnung, sonst Fehlermeldung.
-     */
     private fun verifyPackage(info: UpdateInfo): String? {
         val pm = context.packageManager
         @Suppress("DEPRECATION")
@@ -150,11 +137,6 @@ class AppUpdater(private val context: Context) {
         return null
     }
 
-    /**
-     * Öffnet den Installer. Muss mit dem Activity-Kontext im Vordergrund aufgerufen werden:
-     * Ein Start aus dem Hintergrund-Thread mit dem App-Kontext blockieren manche Systeme
-     * (z. B. MIUI/HyperOS) nach dem langen Download stillschweigend. Prüft die Datei vorher erneut.
-     */
     fun openInstaller(activity: Context, info: UpdateInfo) {
         if (_state.value != State.Verified(info)) return
         _state.value = State.Ready(info)
@@ -190,7 +172,6 @@ class AppUpdater(private val context: Context) {
         }
     }
 
-    /** Nach erfolgreichem Update liegt die alte APK noch im Cache: entfernen. */
     private fun cleanupInstalled() {
         if (!apk.exists()) return
         @Suppress("DEPRECATION")
@@ -211,7 +192,6 @@ class AppUpdater(private val context: Context) {
         @Suppress("DEPRECATION")
         private fun versionCode(p: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
 
-        /** SHA-256 aller Signatur-Zertifikate (aktueller Schlüssel). */
         @Suppress("DEPRECATION")
         private fun signers(p: PackageInfo): Set<String> {
             val certs = if (Build.VERSION.SDK_INT >= 28 && p.signingInfo != null) {

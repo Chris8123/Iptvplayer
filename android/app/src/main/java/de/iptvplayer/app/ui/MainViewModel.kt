@@ -30,23 +30,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface UiState {
-    /** Quelle einrichten/ändern. `editing == null` = neue Playlist anlegen. */
     data class Setup(
         val editing: PlaylistEntry? = null,
-        /** Gespeicherte Quelle zum Vorbelegen (URL bzw. Datei). */
+
         val source: String = "",
         val error: String? = null,
         val busy: Boolean = false,
-        /** Zurück zur Senderliste möglich (aus den Einstellungen geöffnet). */
+
         val canCancel: Boolean = false,
-        /** Andere Playlists zum Wechseln, wenn die aktive nicht lädt. */
+
         val others: List<PlaylistEntry> = emptyList(),
     ) : UiState
     data object Loading : UiState
     data class Ready(
         val summary: ImportSummary,
         val groups: List<Group>,
-        /** Ausgeblendete Gruppen; `""` steht für „Ohne Gruppe“. */
+
         val hidden: Set<String>,
         val warnings: List<String>,
         val favoritesCount: Int = 0,
@@ -54,19 +53,16 @@ sealed interface UiState {
     ) : UiState
 }
 
-/** Auswahl-Schlüssel der Favoriten (kein gültiger Gruppenname, Steuerzeichen werden beim Import entfernt). */
 const val FAVORITES_KEY = "\u0000fav"
-/** Auswahl-Schlüssel von „Zuletzt gesehen“. */
+
 const val RECENT_KEY = "\u0000recent"
 
-/** Schlüssel für die Gruppen-Sichtbarkeit (`null` = ohne Gruppe). */
 fun groupKey(name: String?) = name ?: ""
 
-/** Sender einer Gruppe werden seitenweise aus der Datenbank geholt; das ist die Obergrenze pro Gruppe. */
 private const val MAX_CHANNELS_PER_GROUP = 20_000u
-/** Programmführer automatisch neu laden, wenn älter. */
+
 private const val EPG_MAX_AGE_HOURS = 24
-/** Senderliste beim Start im Hintergrund neu laden, wenn der letzte Import älter ist. */
+
 private const val LIVE_MAX_AGE_HOURS = 24
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,30 +74,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
     private var channelJob: Job? = null
 
-    /** Ausgewählte Gruppe in der Übersicht (überlebt das Öffnen des Players). */
     val selectedGroupKey = MutableStateFlow<String?>(null)
-    /** Handy: Senderliste statt Gruppenliste zeigen. */
+
     val phoneShowsChannels = MutableStateFlow(false)
-    /** Einstellungen (Playlist, Gruppen, Favoriten, EPG, Filme/Serien) geöffnet. */
+
     val settingsOpen = MutableStateFlow(false)
-    /** Zuletzt im Player gelaufener Sender (wird in der Übersicht markiert und fokussiert). */
+
     val playingUrl = MutableStateFlow<String?>(null)
 
-    /** Nach dem Schließen des Players: Gruppe und Sender in der Übersicht merken. */
     fun rememberPlaying(groupKey: String, url: String) {
         selectedGroupKey.value = groupKey
         playingUrl.value = url
         phoneShowsChannels.value = true
     }
 
-    /** Erfüllt, sobald die Start-Aktualisierung (Senderliste, EPG) fertig ist; danach Filme/Serien. */
     val startupRefreshDone = kotlinx.coroutines.CompletableDeferred<Unit>()
 
-    /** Beim Start fortzusetzender Sender (Einstellung „Beim Start letzten Sender“). */
     private val _resume = MutableStateFlow<LastPlayed?>(null)
     val resume: StateFlow<LastPlayed?> = _resume.asStateFlow()
 
-    /** Einstellung „Beim Start letzten Sender abspielen“ (gespeichert in den Player-Einstellungen). */
     val resumeLastChannel = MutableStateFlow(false)
 
     fun toggleResumeLastChannel() {
@@ -125,10 +116,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     iptv.playlistUrl() to iptv.playlistStore.summary()
                 }
                 when {
-                    // Gespeicherte Liste sofort anzeigen, kein Download beim Start.
                     saved != null && summary != null -> {
                         showReady(saved, summary, checkEpg = false)
-                        // Beim Start nacheinander im Hintergrund: Senderliste, dann EPG (je nur, wenn älter als 24 h).
+
                         viewModelScope.launch {
                             if (ageHours(summary.importedAtUnix) >= LIVE_MAX_AGE_HOURS) refreshLiveInBackground(saved)
                             refreshEpgIfStaleAndWait(saved)
@@ -149,7 +139,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Quelle der aktiven Playlist laden (Start ohne gespeicherte Daten, Aktualisieren). */
     fun load(source: String) {
         _state.value = UiState.Loading
         viewModelScope.launch {
@@ -164,12 +153,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Import aus einer URL (M3U/Xtream) oder einer gewählten Datei (`content://`). Blockiert. */
     private fun importSource(store: PlaylistStore, source: String): ImportSummary {
         if (!source.startsWith("content://")) return store.importPlaylist(source)
         val pfd = runCatching { iptv.contentResolver.openFileDescriptor(source.toUri(), "r") }.getOrNull()
             ?: throw CoreException.Network("Datei nicht lesbar – bitte erneut auswählen (Speicher/USB eingesteckt?)")
-        // Der Rust-Kern übernimmt den Deskriptor und schließt ihn.
+
         return store.importPlaylistFd(pfd.detachFd())
     }
 
@@ -178,13 +166,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return UiState.Setup(editing = active, source = source, error = error, others = iptv.playlists.list().filter { it.id != active?.id })
     }
 
-    // --- Mehrere Playlists ---
-
-    /** Alle Playlists und die aktive (für Einstellungen → Playlist). */
     val playlists = MutableStateFlow<List<PlaylistEntry>>(emptyList())
     val activePlaylistId = MutableStateFlow<UInt?>(null)
 
-    /** Oberfläche neu starten (nach Wechsel/Anlegen/Löschen einer Playlist). */
     val restart = MutableStateFlow(false)
 
     private var readyBeforeForm: UiState.Ready? = null
@@ -194,7 +178,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         activePlaylistId.value = iptv.playlists.active()?.id
     }
 
-    /** Formular „Playlist hinzufügen“ bzw. „Quelle ändern“ (`entry`) öffnen. */
     fun openSourceForm(entry: PlaylistEntry?) {
         readyBeforeForm = _state.value as? UiState.Ready
         viewModelScope.launch {
@@ -208,10 +191,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         readyBeforeForm = null
     }
 
-    /**
-     * Quelle prüfen und laden. Erst nach erfolgreichem Import wird gespeichert und die
-     * Playlist aktiv; bei einem Fehler bleibt alles wie vorher (neue Playlist wird verworfen).
-     */
     fun submitSource(name: String, kind: PlaylistKind, source: String) {
         val form = _state.value as? UiState.Setup ?: return
         if (form.busy) return
@@ -222,18 +201,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val entry = form.editing ?: try { reg.add(name, kind) } catch (e: StoreException) { return@withContext e.message }
                 try {
                     if (reg.active()?.id == entry.id) importSource(iptv.playlistStore, source)
-                    // Nicht aktive Playlist: eigene Verbindungen, danach sofort schließen.
+
                     else PlaylistStore(File(iptv.dataDir(entry.id), "playlist.db").path).use { importSource(it, source) }
                     val old = form.editing?.let { iptv.secureStore.loadPlaylistSource(it.id) }
                     iptv.secureStore.savePlaylistSource(entry.id, source)
-                    // Andere Datei gewählt: Lesezugriff auf die alte freigeben.
+
                     if (old != null && old != source) iptv.releaseFileIfUnused(old)
                     reg.update(entry.id, name, kind)
                     iptv.activate(entry.id)
                     null
                 } catch (e: Exception) {
                     if (form.editing == null) iptv.deletePlaylist(entry.id)
-                    // Neu gewählte Datei, die keine Playlist nutzt: Zugriff wieder abgeben.
+
                     iptv.releaseFileIfUnused(source)
                     when (e) {
                         is CoreException, is StoreException -> e.message
@@ -255,7 +234,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Löscht die Playlist samt Daten. War sie aktiv, startet die Oberfläche mit der nächsten neu. */
     fun deletePlaylist(id: UInt) {
         viewModelScope.launch(Dispatchers.IO) {
             val wasActive = iptv.playlists.active()?.id == id
@@ -271,22 +249,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Playlist neu vom Anbieter laden. */
     fun refresh() {
         val saved = iptv.playlistUrl() ?: return changePlaylist()
         load(saved)
-        // Nach dem Neuladen auch den Programmführer erneuern.
+
         viewModelScope.launch {
             _state.first { it is UiState.Ready || it is UiState.Setup }
             if (_state.value is UiState.Ready) loadEpg(saved)
         }
     }
 
-    /**
-     * Senderliste im Hintergrund neu laden: Die Übersicht bleibt bedienbar (der Rust-Kern
-     * importiert in eine Zwischen-Datenbank), danach werden Gruppen und die gewählte Gruppe
-     * still ersetzt. Fehler (z. B. offline) lassen den alten Stand stehen.
-     */
     private suspend fun refreshLiveInBackground(url: String) {
         val summary = withContext(Dispatchers.IO) { runCatching { importSource(iptv.playlistStore, url) }.getOrNull() }
         if (summary == null || _state.value !is UiState.Ready) return
@@ -298,7 +270,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> selectGroup(key.ifEmpty { null })
         }
     }
-
 
     private fun ageHours(unix: ULong): Long = (System.currentTimeMillis() / 1000 - unix.toLong()) / 3600
 
@@ -319,14 +290,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (checkEpg) refreshEpgIfStale(url)
     }
 
-    // --- Programmführer (EPG) ---
-
-    /** EPG-Status für die Kopfzeile: lädt gerade / Fehlermeldung. */
     data class EpgUi(val loading: Boolean = false, val error: String? = null, val summary: EpgSummary? = null)
     private val _epg = MutableStateFlow(EpgUi())
     val epg: StateFlow<EpgUi> = _epg.asStateFlow()
 
-    /** Jetzt/Danach je tvg-id (klein geschrieben) für die angezeigte Senderliste. */
     private val _nowNext = MutableStateFlow<Map<String, NowNext>>(emptyMap())
     val nowNext: StateFlow<Map<String, NowNext>> = _nowNext.asStateFlow()
     private var epgJob: Job? = null
@@ -344,7 +311,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Programmführer im Hintergrund neu laden (die Liste bleibt bedienbar). */
     fun loadEpg(url: String? = null) {
         if (epgJob?.isActive == true) return
         epgJob = viewModelScope.launch {
@@ -365,7 +331,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun epgSourceUrl(): String? =
         withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSourceUrl() }.getOrNull() }
 
-    /** Speichert die EPG-Quelle (`null` = nur Anbieter); `done(null)` bei Erfolg, sonst Fehlertext. */
     fun setEpgSource(url: String?, done: (String?) -> Unit) {
         viewModelScope.launch {
             val err = withContext(Dispatchers.IO) {
@@ -383,7 +348,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _nowNext.value = list.associateBy { it.tvgId.lowercase() }
     }
 
-    /** Jetzt/Danach regelmäßig aktualisieren (vom Bildschirm einmal pro Minute aufgerufen). */
     fun tickNowNext() {
         viewModelScope.launch { updateNowNext(_channels.value) }
     }
@@ -395,7 +359,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _resume.value = null
     }
 
-    /** Nach dem Schließen des Players: Favoriten und „Zuletzt gesehen“ können sich geändert haben. */
     fun refreshFavorites() {
         viewModelScope.launch {
             val (n, r) = withContext(Dispatchers.IO) {
@@ -407,7 +370,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Leert „Zuletzt gesehen“ (die Gruppe verschwindet dann aus der Übersicht). */
     fun clearRecent() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.clearRecent() } }
@@ -415,9 +377,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // --- Favoriten-Verwaltung ---
-
-    /** Favorit umschalten (langes OK / langes Tippen in der Senderliste). Gibt den neuen Zustand zurück. */
     fun toggleFavorite(ch: Channel, done: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             val now = withContext(Dispatchers.IO) {
@@ -436,7 +395,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun favoritesList(): List<Channel> =
         withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites() }.getOrDefault(emptyList()) }
 
-    /** Speichert Reihenfolge und entfernt die abgewählten Favoriten. */
     fun saveFavorites(order: List<Channel>, removed: Set<String>) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -450,7 +408,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Lädt die Sender einer Gruppe (oder die Favoriten) aus der Datenbank. */
     fun selectGroup(group: String?, favorites: Boolean = false, recent: Boolean = false) {
         channelJob?.cancel()
         channelJob = viewModelScope.launch {
@@ -478,7 +435,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Mehrere Gruppen auf einmal ein-/ausblenden (Alle, Filtertreffer). */
     fun setGroupsHidden(groups: List<String?>, hidden: Boolean) {
         if (groups.isEmpty()) return
         val keys = groups.map(::groupKey).toSet()
@@ -487,7 +443,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 iptv.groupVisibility.setHiddenMany(groups, hidden)
             } catch (e: StoreException) {
-                // Speichern fehlgeschlagen: UI-Zustand zurücksetzen.
                 _state.update { s -> if (s is UiState.Ready) s.copy(hidden = iptv.groupVisibility.hiddenGroups().toSet()) else s }
             }
         }
