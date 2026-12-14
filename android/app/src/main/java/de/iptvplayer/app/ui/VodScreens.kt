@@ -100,9 +100,8 @@ import de.iptvplayer.core.vodDisplayName
 fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
     Row(
         Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(themeShape(22))
             .background(AppColors.surface)
-            .glassBorder(RoundedCornerShape(22.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -120,9 +119,9 @@ fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
             )
             val fg = if (active) AppColors.onAccent else if (focused) AppColors.text else AppColors.textDim
             Row(
-                Modifier.clip(RoundedCornerShape(18.dp))
+                Modifier.clip(themeShape(18))
                     .background(bg)
-                    .then(if (focused) Modifier.border(1.5.dp, AppColors.text.copy(alpha = 0.8f), RoundedCornerShape(18.dp)) else Modifier)
+                    .then(if (focused) Modifier.border(1.5.dp, AppColors.text.copy(alpha = 0.8f), themeShape(18)) else Modifier)
                     .combinedClickableCompat(interaction) { onSelect(s) }
                     .semantics(mergeDescendants = true) { contentDescription = s.title }
                     .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -245,10 +244,10 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
                     if (!searching) {
-                        CategoryList(cats, st.selected, Modifier.width(catWidth).fillMaxHeight().glassPanel()) { vm.select(kind, it) }
+                        CategoryList(cats, st.selected, Modifier.width(catWidth).fillMaxHeight()) { vm.select(kind, it) }
                         Spacer(Modifier.width(16.dp))
                     }
-                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.weight(1f).fillMaxHeight().glassPanel())
+                    ItemsPane(st, if (low) 92.dp else if (wide) 112.dp else 104.dp, vm, player, openDetail, gridState, restoreKey, { restoreKey = null }, Modifier.weight(1f).fillMaxHeight())
                 }
             } else if (showItems) {
                 if (phoneShowsItems) BackHandler { phoneShowsItems = false }
@@ -278,7 +277,7 @@ private fun SortPicker(sort: VodSort, onSelect: (VodSort) -> Unit) {
             style = MaterialTheme.typography.labelLarge,
             color = AppColors.text,
             maxLines = 1,
-            modifier = Modifier.clip(RoundedCornerShape(16.dp))
+            modifier = Modifier.clip(themeShape(16))
                 .background(if (focused) AppColors.accent.copy(alpha = 0.35f) else AppColors.surface)
                 .combinedClickableCompat(interaction) { open = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -372,7 +371,7 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val dn = remember(item.name) { vodDisplayName(item.name) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = themeShape(12)
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "posterScale")
     val elevation by animateDpAsState(if (focused) 14.dp else 0.dp, label = "posterShadow")
     Column(
@@ -573,9 +572,9 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                                     val focused by interaction.collectIsFocusedAsState()
                                     Text(
                                         se.name, color = if (i == season) AppColors.onAccent else AppColors.text,
-                                        modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                                        modifier = Modifier.clip(themeShape(16))
                                             .background(if (i == season) AppColors.accent else AppColors.surface)
-                                            .then(if (focused) Modifier.border(2.dp, AppColors.text, RoundedCornerShape(16.dp)) else Modifier)
+                                            .then(if (focused) Modifier.border(2.dp, AppColors.text, themeShape(16)) else Modifier)
                                             .combinedClickableCompat(interaction) { season = i }
                                             .padding(horizontal = 14.dp, vertical = 6.dp),
                                     )

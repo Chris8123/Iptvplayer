@@ -56,7 +56,7 @@ internal fun LicensesPage(onDone: () -> Unit) {
             itemsIndexed(chunks) { _, text ->
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
-                val shape = RoundedCornerShape(6.dp)
+                val shape = themeShape(6)
                 Text(
                     text,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),

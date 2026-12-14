@@ -2,7 +2,12 @@ package de.iptvplayer.app.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import android.app.Activity
 import android.content.res.Configuration
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
@@ -10,30 +15,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class ThemeVariant(
     val id: String,
     val label: String,
     val note: String,
-    val glass: Boolean,
+    val dark: Boolean,
+    val radius: Float,
     val background: Color,
-    val backdropTop: Color,
-    val glowA: Color,
-    val glowB: Color,
     val surface: Color,
     val surfaceHigh: Color,
     val solid: Color,
@@ -45,30 +40,34 @@ enum class ThemeVariant(
     val textDim: Color,
     val warning: Color,
     val border: Color,
+    val guideBlock: Color,
+    val guideLive: Color,
+    val guideRowSelected: Color,
+    val guideNow: Color,
 ) {
     CLASSIC(
-        "classic", "Klassisch dunkel", "Ruhige Grautöne ohne Effekte", false,
-        Color(0xFF0E0E10), Color(0xFF1A1A1E), Color.Transparent, Color.Transparent,
-        Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color(0xFF3A3A3C),
+        "classic", "Klassisch dunkel", "Ruhige Grautöne, abgerundete Flächen", true, 1f,
+        Color(0xFF0E0E10), Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color(0xFF3A3A3C),
         Color(0xFF409CFF), Color(0xFF0E0E10), Color(0xFFF2F2F7), Color(0xFFAEAEB2), Color(0xFFFF9F0A), Color.Transparent,
+        Color(0xFF232326), Color(0xFF1E2F47), Color(0xFF2A3A52), Color(0xFFFF453A),
     ),
-    GLASS_NIGHT(
-        "glass_night", "Glas Nacht", "Blau-violetter Verlauf mit durchscheinenden Flächen", true,
-        Color(0xFF0A0E1F), Color(0xFF161C42), Color(0x294A6CF7), Color(0x249B5CF6),
-        Color(0x0FFFFFFF), Color(0x1CFFFFFF), Color(0xFF141A36), Color(0xFF1E2650), Color(0x26FFFFFF),
-        Color(0xFF8CC4FF), Color(0xFF0A0E1F), Color(0xFFF5F7FF), Color(0xFFC5CBE3), Color(0xFFFFB454), Color(0x2EFFFFFF),
+    CINEMA(
+        "cinema", "Cinema", "OLED-Schwarz, oranger Akzent, runde Pillen", true, 2.2f,
+        Color(0xFF000000), Color(0xFF141414), Color(0xFF242424), Color(0xFF141414), Color(0xFF242424), Color(0xFF2E2E2E),
+        Color(0xFFFF6A3D), Color(0xFF150600), Color(0xFFF5F5F7), Color(0xFFA0A0A6), Color(0xFFFFB454), Color(0xFF2A2A2A),
+        Color(0xFF181818), Color(0xFF2B1D17), Color(0xFF3A241A), Color(0xFFFF6A3D),
     ),
-    GLASS_AURORA(
-        "glass_aurora", "Glas Aurora", "Türkis und Magenta mit durchscheinenden Flächen", true,
-        Color(0xFF071A1C), Color(0xFF0C3033), Color(0x2422D3B0), Color(0x1FD946EF),
-        Color(0x0FFFFFFF), Color(0x1CFFFFFF), Color(0xFF0F2A2D), Color(0xFF183F43), Color(0x26FFFFFF),
-        Color(0xFF6FF0DA), Color(0xFF071A1C), Color(0xFFF2FBFA), Color(0xFFBCD6D3), Color(0xFFFFB454), Color(0x2EFFFFFF),
+    LIGHT(
+        "light", "Hell", "Helles Apple-Design mit weißen Karten, blauer Akzent", false, 1.2f,
+        Color(0xFFF2F2F7), Color(0xFFFFFFFF), Color(0xFFE5E5EA), Color(0xFFFFFFFF), Color(0xFFE5E5EA), Color(0xFFD1D1D6),
+        Color(0xFF0A5FD6), Color(0xFFFFFFFF), Color(0xFF111114), Color(0xFF63636B), Color(0xFFB25E00), Color(0xFFD8D8DE),
+        Color(0xFFFFFFFF), Color(0xFFDCE8FF), Color(0xFFCFE0FF), Color(0xFFD70015),
     ),
-    GLASS_GRAPHITE(
-        "glass_graphite", "Glas Graphit", "Neutrales Grau mit blauem Schimmer", true,
-        Color(0xFF0F0F12), Color(0xFF1E1E23), Color(0x12FFFFFF), Color(0x24409CFF),
-        Color(0x0FFFFFFF), Color(0x1CFFFFFF), Color(0xFF1E1E23), Color(0xFF2C2C31), Color(0x26FFFFFF),
-        Color(0xFF78B8FF), Color(0xFF0F0F12), Color(0xFFF5F5F7), Color(0xFFC2C2CA), Color(0xFFFF9F0A), Color(0x2EFFFFFF),
+    PRO(
+        "pro", "Pro", "Dicht und kompakt, Schieferblau mit Teal-Akzent", true, 0.5f,
+        Color(0xFF11151B), Color(0xFF1A2029), Color(0xFF242C38), Color(0xFF1A2029), Color(0xFF242C38), Color(0xFF2E3846),
+        Color(0xFF19C3A6), Color(0xFF04201B), Color(0xFFE6EBF2), Color(0xFF8A96A8), Color(0xFFFFB454), Color(0xFF2B3441),
+        Color(0xFF1D2430), Color(0xFF14323A), Color(0xFF1B4A50), Color(0xFFFF5A5F),
     );
 
     companion object {
@@ -93,23 +92,9 @@ object AppColors {
     val border: Color get() = variant.border
 }
 
-fun Modifier.themeBackdrop(): Modifier = drawBehind {
-    val v = AppColors.variant
-    drawRect(Brush.verticalGradient(listOf(v.backdropTop, v.background)))
-    if (v.glass) {
-        val r = maxOf(size.width, size.height) * 0.65f
-        drawRect(Brush.radialGradient(listOf(v.glowA, Color.Transparent), center = Offset(size.width * 0.10f, size.height * 0.05f), radius = r))
-        drawRect(Brush.radialGradient(listOf(v.glowB, Color.Transparent), center = Offset(size.width * 0.92f, size.height * 0.98f), radius = r))
-    }
-}
+fun themeShape(dp: Int): RoundedCornerShape = RoundedCornerShape((dp * AppColors.variant.radius).dp)
 
-fun Modifier.glassPanel(radius: Dp = 20.dp, padding: Dp = 8.dp): Modifier {
-    if (!AppColors.variant.glass) return this
-    val shape = RoundedCornerShape(radius)
-    return this.clip(shape).background(AppColors.surface).border(1.dp, AppColors.border, shape).padding(padding)
-}
-
-fun Modifier.glassBorder(shape: Shape): Modifier = if (AppColors.variant.glass) border(1.dp, AppColors.border, shape) else this
+fun Modifier.themeBackdrop(): Modifier = background(AppColors.background)
 
 const val PHONE_SCALE = 0.72f
 
@@ -126,17 +111,26 @@ fun AppTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun Themed(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = AppColors.accent,
-            onPrimary = AppColors.onAccent,
-            background = AppColors.background,
-            onBackground = AppColors.text,
-            surface = AppColors.solid,
-            onSurface = AppColors.text,
-            surfaceVariant = AppColors.solidHigh,
-            onSurfaceVariant = AppColors.textDim,
-        ),
-        content = content,
-    )
+    val dark = AppColors.variant.dark
+    val scheme = if (dark) {
+        darkColorScheme(
+            primary = AppColors.accent, onPrimary = AppColors.onAccent, background = AppColors.background, onBackground = AppColors.text,
+            surface = AppColors.solid, onSurface = AppColors.text, surfaceVariant = AppColors.solidHigh, onSurfaceVariant = AppColors.textDim,
+        )
+    } else {
+        lightColorScheme(
+            primary = AppColors.accent, onPrimary = AppColors.onAccent, background = AppColors.background, onBackground = AppColors.text,
+            surface = AppColors.solid, onSurface = AppColors.text, surfaceVariant = AppColors.solidHigh, onSurfaceVariant = AppColors.textDim,
+        )
+    }
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            val c = WindowCompat.getInsetsController(window, view)
+            c.isAppearanceLightStatusBars = !dark
+            c.isAppearanceLightNavigationBars = !dark
+        }
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }

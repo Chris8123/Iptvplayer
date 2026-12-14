@@ -93,7 +93,7 @@ fun rememberNow(): Long {
 fun ProgrammeProgress(p: Programme, now: Long, modifier: Modifier = Modifier, color: Color = AppColors.accent) {
     val total = (p.stop - p.start).coerceAtLeast(1)
     val frac = ((now - p.start).toFloat() / total).coerceIn(0f, 1f)
-    Box(modifier.height(3.dp).background(Color(0x33FFFFFF), RoundedCornerShape(2.dp))) {
+    Box(modifier.height(3.dp).background(AppColors.surfaceHigh, RoundedCornerShape(2.dp))) {
         Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(color, RoundedCornerShape(2.dp)))
     }
 }
@@ -374,7 +374,7 @@ private fun GuideRow(
                 val w = slotW * ((e - s).toFloat() / SLOT_SECS)
                 val selected = selectedTime != null && selectedTime >= p.start && selectedTime < p.stop
                 val live = now >= p.start && now < p.stop
-                val shape = RoundedCornerShape(4.dp)
+                val shape = themeShape(4)
                 Box(
                     Modifier.offset(x = x).width(w).fillMaxHeight().padding(1.dp)
                         .clip(shape)
@@ -389,7 +389,7 @@ private fun GuideRow(
                     Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                         Text((if (reminded(p)) "🔔 " else "") + p.title,
                             style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium,
-                            color = if (selected) Color.Black else Color.White,
+                            color = if (selected) AppColors.onAccent else AppColors.text,
                             fontWeight = if (live || selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
 
@@ -407,12 +407,12 @@ private fun GuideRow(
 private fun guideRowHeight(isTv: Boolean): Dp = if (isTv) 60.dp else 52.dp
 
 private object GuideColors {
-    val block = Color(0xFF232326)
-    val live = Color(0xFF1E2F47)
+    val block: Color get() = AppColors.variant.guideBlock
+    val live: Color get() = AppColors.variant.guideLive
     val progress: Color get() = AppColors.accent.copy(alpha = 0.25f)
     val selected: Color get() = AppColors.accent
-    val rowSelected = Color(0xFF2A3A52)
-    val time = Color(0xFFD1D1D6)
-    val description = Color(0xFFD1D1D6)
-    val now = Color(0xFFFF453A)
+    val rowSelected: Color get() = AppColors.variant.guideRowSelected
+    val time: Color get() = AppColors.textDim
+    val description: Color get() = AppColors.textDim
+    val now: Color get() = AppColors.variant.guideNow
 }
