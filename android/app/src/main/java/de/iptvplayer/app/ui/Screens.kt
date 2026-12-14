@@ -265,11 +265,11 @@ private fun ChannelsScreen(
             }
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
-                    GroupList(lineup, selectedGroup, Modifier.width(300.dp).fillMaxHeight().glassPanel()) {
+                    GroupList(lineup, selectedGroup, Modifier.width(300.dp).fillMaxHeight()) {
                         vm.selectedGroupKey.value = it.key()
                     }
                     Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f).fillMaxHeight().glassPanel()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
                         if (selectedGroup?.recent == true) ClearRecentRow(vm::clearRecent)
                         ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
                     }
@@ -289,7 +289,7 @@ private fun ChannelsScreen(
         }
         toast?.let {
             Text(it, color = AppColors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
-                .background(AppColors.surfaceHigh, RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 10.dp))
+                .background(AppColors.surfaceHigh, themeShape(8)).padding(horizontal = 16.dp, vertical = 10.dp))
         }
     }
 }
@@ -412,7 +412,7 @@ internal fun FocusRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = themeShape(12)
     val bg by animateColorAsState(
         when {
             focused -> AppColors.surfaceHigh
@@ -449,7 +449,7 @@ private fun displayGroup(g: LineupGroup): DisplayName =
 internal fun Chip(text: String, color: Color = AppColors.textDim) {
     Text(
         text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1,
-        modifier = Modifier.padding(start = 6.dp).border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+        modifier = Modifier.padding(start = 6.dp).border(1.dp, color.copy(alpha = 0.5f), themeShape(4))
             .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
@@ -541,7 +541,7 @@ private fun ChannelList(
 @Composable
 private fun LogoTile(url: String?, name: String) {
     Box(
-        Modifier.size(width = 64.dp, height = 40.dp).clip(RoundedCornerShape(8.dp)).background(AppColors.logoTile).padding(4.dp),
+        Modifier.size(width = 64.dp, height = 40.dp).clip(themeShape(8)).background(AppColors.logoTile).padding(4.dp),
         contentAlignment = Alignment.Center,
     ) {
         ChannelLogo(url, name, 32.dp, Modifier.fillMaxSize())
@@ -623,7 +623,7 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
     val headInteraction = remember { MutableInteractionSource() }
     val headFocused by headInteraction.collectIsFocusedAsState()
     val firstAction = remember { FocusRequester() }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = themeShape(8)
     Column(
         Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(shape)
             .background(if (open) AppColors.surface else Color.Transparent),
@@ -655,7 +655,7 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
 private fun SmallAction(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(6.dp)
+    val shape = themeShape(6)
     Text(text, style = MaterialTheme.typography.labelMedium, color = if (focused) AppColors.text else AppColors.accent, fontWeight = FontWeight.SemiBold,
         modifier = modifier.clip(shape)
             .background(if (focused) AppColors.accent.copy(alpha = 0.35f) else Color.Transparent)
@@ -702,7 +702,7 @@ private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Uni
 private fun SourceOption(title: String, info: String, selected: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(8.dp)
+    val shape = themeShape(8)
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (focused) AppColors.surfaceHigh else if (selected) AppColors.accent.copy(alpha = 0.18f) else Color.Transparent)
@@ -791,7 +791,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
             )
         }
-        Column(Modifier.fillMaxSize().glassPanel().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             when (page) {
                 "" -> {
                     fun open(p: String) { lastMain = p; page = p }
@@ -847,7 +847,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 ) { vodVm.refresh() }
                 "app" -> {
                     SettingsEntry("App-Update", updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
-                    SettingsEntry("Design", "${AppColors.variant.label} · ${ThemeVariant.entries.size} Varianten, Glas-Optik") { page = "design" }
+                    SettingsEntry("Design", "${AppColors.variant.label} · ${ThemeVariant.entries.size} Designs") { page = "design" }
                     SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
 
                     var aboutTaps by remember { mutableIntStateOf(0) }

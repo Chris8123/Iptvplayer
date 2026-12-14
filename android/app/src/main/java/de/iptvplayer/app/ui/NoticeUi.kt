@@ -61,7 +61,7 @@ fun NoticeOverlay(ha: HomeAssistant) {
 
 @Composable
 private fun NoticeCard(n: HaNotice) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = themeShape(16)
     Column(
         Modifier.width(if (n.image != null) 400.dp else 340.dp)
             .clip(shape)
@@ -73,7 +73,7 @@ private fun NoticeCard(n: HaNotice) {
             Image(
                 img, contentDescription = n.title ?: "Bild",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(10.dp)).padding(bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(themeShape(10)).padding(bottom = 10.dp),
             )
         }
         n.title?.let {
