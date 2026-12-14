@@ -106,7 +106,7 @@ import java.util.Date
 import java.util.Locale
 
 private val Scrim = Color(0xD00E0E10)
-private val Accent = de.iptvplayer.app.ui.AppColors.accent
+private val Accent: Color get() = de.iptvplayer.app.ui.AppColors.accent
 
 @OptIn(UnstableApi::class)
 @Composable
