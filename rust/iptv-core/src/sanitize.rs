@@ -1,3 +1,4 @@
+use crate::lang::t;
 use url::Url;
 
 pub const MAX_URL_LEN: usize = 8 * 1024;
@@ -47,7 +48,7 @@ pub fn validate_logo_url(raw: &str) -> Option<String> {
 
 pub fn redact_url(raw: &str) -> String {
     let Ok(mut url) = Url::parse(raw.trim()) else {
-        return "<ungültige URL>".to_string();
+        return format!("<{}>", t("ungültige URL", "invalid URL"));
     };
     if !url.username().is_empty() {
         let _ = url.set_username("***");

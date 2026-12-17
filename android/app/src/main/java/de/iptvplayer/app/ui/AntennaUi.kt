@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -122,7 +124,7 @@ internal fun AntennaPage(onDone: () -> Unit) {
             }
         }
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Antenne ausrichten · Sender ${v.round}", color = Color.White, fontWeight = FontWeight.Bold,
+            Text(str(R.string.align_the_antenna_channel, v.round), color = Color.White, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 4.dp))
         }
@@ -132,7 +134,7 @@ internal fun AntennaPage(onDone: () -> Unit) {
                 color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 6.dp),
             )
-            Text("◀ ▶ drehen (halten = schneller) · Zurück = Ende", color = Color.White.copy(alpha = 0.7f),
+            Text(str(R.string.turn_hold_faster_back_quit), color = Color.White.copy(alpha = 0.7f),
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }
     }

@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -366,7 +367,7 @@ impl Timeshift {
     pub fn start(stored_url: String, playlist_url: String, dir: String, max_secs: u32, max_bytes: u64) -> Result<Arc<Self>, CoreError> {
         let src = crate::player::prepare_stream(stored_url, playlist_url, None, None)?;
         if src.is_hls {
-            return Err(CoreError::Vod { message: "Timeshift gibt es nur für TS-Sender".into() });
+            return Err(CoreError::Vod { message: t("Timeshift gibt es nur für TS-Sender", "Timeshift is only available for TS channels") });
         }
 
         let base = PathBuf::from(dir);
@@ -463,11 +464,11 @@ fn record(url: &str, dir: &Path, shared: &Shared) {
                     let mut w = shared.window.lock().unwrap_or_else(|e| e.into_inner());
                     for s in done {
                         if let Err(e) = w.push(s) {
-                            break 'outer Err(format!("Speichern fehlgeschlagen: {e}"));
+                            break 'outer Err(format!("{}: {e}", t("Speichern fehlgeschlagen", "Saving failed")));
                         }
                     }
                 }
-                Err(e) => break 'outer Err(format!("Speichern fehlgeschlagen: {e}")),
+                Err(e) => break 'outer Err(format!("{}: {e}", t("Speichern fehlgeschlagen", "Saving failed"))),
             }
         }
 
@@ -478,7 +479,7 @@ fn record(url: &str, dir: &Path, shared: &Shared) {
         if !got_data {
             failures += 1;
             if failures > MAX_RECONNECTS {
-                break Err("Sender liefert keine Daten".into());
+                break Err(t("Sender liefert keine Daten", "channel delivers no data"));
             }
             std::thread::sleep(Duration::from_secs(u64::from(failures.min(5))));
         }

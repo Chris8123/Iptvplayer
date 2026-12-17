@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.shadow
@@ -150,7 +152,7 @@ private fun episodeKey(e: Episode) = "e:${e.id}"
 private fun durationText(secs: UInt?): String? = secs?.toInt()?.takeIf { it > 0 }?.let {
     val h = it / 3600
     val m = it / 60 % 60
-    if (h > 0) "$h Std. $m Min." else "$m Min."
+    if (h > 0) str(R.string.h_min, h, m) else str(R.string.min, m)
 }
 
 private fun clockText(ms: Long): String {
@@ -177,7 +179,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
         VodDetailScreen(detail, vm, player, onClose = { onDetail(null) })
         return
     }
-    val noun = if (kind == VodKind.MOVIE) "Filme" else "Serien"
+    val noun = str(if (kind == VodKind.MOVIE) R.string.noun_movies else R.string.noun_series)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val catWidth = if (maxWidth < 900.dp) 240.dp else 280.dp
@@ -188,11 +190,11 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 12.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).then(header), verticalAlignment = Alignment.CenterVertically) {
                 if (!wide && showItems && !editCats) {
-                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { phoneShowsItems = false; searching = false; vm.search(kind, "") }
+                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back)) { phoneShowsItems = false; searching = false; vm.search(kind, "") }
                 }
                 val title = when {
-                    editCats -> "Kategorien auswählen"
-                    searching -> "Suche in $noun · " + categoryTitle(st.selected)
+                    editCats -> str(R.string.select_categories)
+                    searching -> str(R.string.search_in, noun) + categoryTitle(st.selected)
                     !wide && phoneShowsItems -> categoryTitle(st.selected)
                     else -> null
                 }
@@ -202,22 +204,22 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
                     else Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (editCats) {
-                    HeaderIcon(Icons.Filled.Check, "Fertig", tint = AppColors.accent) { editCats = false }
+                    HeaderIcon(Icons.Filled.Check, str(R.string.done), tint = AppColors.accent) { editCats = false }
                 } else {
                     if (!searching && st.selected != VOD_CONTINUE && st.selected != VOD_FAVORITES) SortPicker(st.sort) { vm.setSort(kind, it) }
-                    HeaderIcon(if (searching) Icons.Filled.Close else Icons.Filled.Search, "Suchen") {
+                    HeaderIcon(if (searching) Icons.Filled.Close else Icons.Filled.Search, str(R.string.search)) {
                         searching = !searching
                         if (!searching) vm.search(kind, "")
                     }
-                    HeaderIcon(Icons.AutoMirrored.Filled.List, "Kategorien ein-/ausblenden") { editCats = true }
-                    HeaderIcon(Icons.Filled.Settings, "Einstellungen", onClick = onSettings)
+                    HeaderIcon(Icons.AutoMirrored.Filled.List, str(R.string.show_hide_categories)) { editCats = true }
+                    HeaderIcon(Icons.Filled.Settings, str(R.string.settings), onClick = onSettings)
                 }
             }
             val count = import.summary?.let { if (kind == VodKind.MOVIE) it.movies else it.series }?.toInt()
             val status = when {
-                import.loading -> "$noun werden geladen … (kann einige Minuten dauern)"
-                import.error != null -> "⚠ ${import.error}"
-                count == 0 -> "⚠ Keine $noun gefunden" + (import.summary?.note?.let { " – $it" } ?: "") + ". Einstellungen → Neu laden"
+                import.loading -> str(R.string.loading_may_take_a_few, noun)
+                import.error != null -> str(R.string.text_2, import.error)
+                count == 0 -> str(R.string.no_found, noun) + (import.summary?.note?.let { " – $it" } ?: "") + str(R.string.settings_reload)
                 else -> null
             }
             status?.let {
@@ -228,7 +230,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
                 BackHandler { editCats = false }
                 GroupEditor(
                     st.categories.map { Group(it.name, it.count) }, st.hidden, { names, hidden -> vm.setHidden(kind, names, hidden) },
-                    help = "Haken = Kategorie wird bei $noun angezeigt. Auswahl wird gespeichert.", noun = "Kategorien",
+                    help = str(R.string.tick_category_is_shown_for, noun), noun = str(R.string.categories),
                 )
                 return@Column
             }
@@ -260,10 +262,10 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
 }
 
 private fun sortLabel(s: VodSort) = when (s) {
-    VodSort.ADDED -> "Neueste"
-    VodSort.NAME -> "Name A–Z"
-    VodSort.YEAR -> "Jahr"
-    VodSort.RATING -> "Bewertung"
+    VodSort.ADDED -> str(R.string.newest)
+    VodSort.NAME -> str(R.string.name_a_z)
+    VodSort.YEAR -> str(R.string.year)
+    VodSort.RATING -> str(R.string.rating)
 }
 
 @Composable
@@ -294,9 +296,9 @@ private fun SortPicker(sort: VodSort, onSelect: (VodSort) -> Unit) {
 }
 
 private fun categoryTitle(key: String) = when (key) {
-    VOD_CONTINUE -> "Weiterschauen"
-    VOD_FAVORITES -> "Merkliste"
-    VOD_ALL -> "Alle"
+    VOD_CONTINUE -> str(R.string.continue_watching)
+    VOD_FAVORITES -> str(R.string.watchlist)
+    VOD_ALL -> str(R.string.all)
     else -> displayName(key).name
 }
 
@@ -307,7 +309,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
     val (exit, exitActions) = rememberTextFieldExit()
     OutlinedTextField(
         value = query, onValueChange = onChange, singleLine = true,
-        label = { Text("Titel suchen") },
+        label = { Text(str(R.string.search_titles)) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = exitActions,
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).focusRequester(focus).then(exit),
@@ -317,9 +319,9 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 @Composable
 private fun CategoryList(cats: List<de.iptvplayer.core.VodCategory>, selected: String, modifier: Modifier, onSelect: (String) -> Unit) {
     LazyColumn(modifier) {
-        item { FocusRow(onClick = { onSelect(VOD_CONTINUE) }, highlighted = selected == VOD_CONTINUE) { Text("▶  Weiterschauen", Modifier.weight(1f)) } }
-        item { FocusRow(onClick = { onSelect(VOD_FAVORITES) }, highlighted = selected == VOD_FAVORITES) { Text("★  Merkliste", Modifier.weight(1f)) } }
-        item { FocusRow(onClick = { onSelect(VOD_ALL) }, highlighted = selected == VOD_ALL) { Text("Alle", Modifier.weight(1f)) } }
+        item { FocusRow(onClick = { onSelect(VOD_CONTINUE) }, highlighted = selected == VOD_CONTINUE) { Text(str(R.string.continue_watching_2), Modifier.weight(1f)) } }
+        item { FocusRow(onClick = { onSelect(VOD_FAVORITES) }, highlighted = selected == VOD_FAVORITES) { Text(str(R.string.watchlist_2), Modifier.weight(1f)) } }
+        item { FocusRow(onClick = { onSelect(VOD_ALL) }, highlighted = selected == VOD_ALL) { Text(str(R.string.all), Modifier.weight(1f)) } }
         items(cats, key = { "c|" + it.name }) { c ->
             val dn = remember(c.name) { displayName(c.name) }
             FocusRow(onClick = { onSelect(c.name) }, highlighted = selected == c.name) {
@@ -344,9 +346,9 @@ private fun ItemsPane(
         st.items.isEmpty() -> Box(modifier, contentAlignment = Alignment.Center) {
             Text(
                 when {
-                    st.query.isNotBlank() -> "Keine Treffer"
-                    st.selected == VOD_FAVORITES -> "Merkliste ist leer – in der Detailansicht „Merken“ wählen"
-                    else -> "Keine Titel"
+                    st.query.isNotBlank() -> str(R.string.no_results)
+                    st.selected == VOD_FAVORITES -> str(R.string.watchlist_is_empty_choose_save)
+                    else -> str(R.string.no_titles)
                 },
                 color = AppColors.textDim,
             )
@@ -408,13 +410,13 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
 @Composable
 private fun ResumeList(list: List<VodResume>, vm: VodViewModel, player: PlayerViewModel, onDetail: (VodItem?) -> Unit, modifier: Modifier) {
     if (list.isEmpty()) {
-        Box(modifier, contentAlignment = Alignment.Center) { Text("Noch nichts angefangen", color = AppColors.textDim) }
+        Box(modifier, contentAlignment = Alignment.Center) { Text(str(R.string.nothing_started_yet), color = AppColors.textDim) }
         return
     }
     val scope = rememberCoroutineScope()
     LazyVerticalGrid(GridCells.Adaptive(150.dp), modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(list, key = { "${it.item.kind}|${it.item.id}" }) { r ->
-            val sub = r.episode?.let { "S${it.season} E${it.number} · " + if (r.positionMs == 0uL) "als Nächstes" else clockText(r.positionMs.toLong()) }
+            val sub = r.episode?.let { "S${it.season} E${it.number} · " + if (r.positionMs == 0uL) str(R.string.up_next) else clockText(r.positionMs.toLong()) }
                 ?: clockText(r.positionMs.toLong())
             PosterCard(
                 r.item,
@@ -477,7 +479,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
     val poster = item.poster ?: info?.poster
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onClose)
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onClose)
             Text(dn.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false))
             dn.tags.forEach { Spacer(Modifier.width(6.dp)); Chip(it, AppColors.accent) }
@@ -498,8 +500,8 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
             val facts: @Composable () -> Unit = {
                 if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = AppColors.textDim)
                 if (wide) PlotText(info?.plot ?: item.plot, 6)
-                info?.cast?.let { Text("Mit: $it", style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
-                info?.director?.let { Text("Regie: $it", style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                info?.cast?.let { Text(str(R.string.cast, it), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+                info?.director?.let { Text(str(R.string.director, it), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
 
             val actions: @Composable () -> Unit = {
@@ -509,9 +511,9 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                     val pos = positions["m:${item.id}"]?.first ?: 0L
                     if (url != null) {
                         Button(onClick = { player.startVod(VodPlayback(item, null, url), pos) }, modifier = btn.focusRequester(playFocus)) {
-                            Text(if (pos > 30_000) "▶ Fortsetzen (${clockText(pos)})" else "▶ Abspielen", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (pos > 30_000) str(R.string.resume, clockText(pos)) else str(R.string.play), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (pos > 30_000) OutlinedButton(onClick = { player.startVod(VodPlayback(item, null, url), 0) }, modifier = btn) { Text("Von vorn", maxLines = 1) }
+                        if (pos > 30_000) OutlinedButton(onClick = { player.startVod(VodPlayback(item, null, url), 0) }, modifier = btn) { Text(str(R.string.from_start), maxLines = 1) }
                     }
                 } else {
                     val all = allEpisodes
@@ -520,12 +522,12 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                     if (target != null) {
                         val pos = positions[episodeKey(target)]?.first ?: 0L
                         Button(onClick = { player.startVod(VodPlayback(item, target, target.url, all), pos) }, modifier = btn.focusRequester(playFocus)) {
-                            Text(if (started != null) "▶ S${target.season} E${target.number} fortsetzen" else "▶ Erste Folge", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (started != null) str(R.string.resume_s_e, target.season, target.number) else str(R.string.first_episode), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 OutlinedButton(onClick = { favorite = !favorite; vm.setFavorite(item, favorite) }, modifier = btn) {
-                    Text(if (favorite) "✓ Gemerkt" else "★ Merken", maxLines = 1)
+                    Text(if (favorite) str(R.string.saved) else str(R.string.save), maxLines = 1)
                 }
             }
             val errorText: @Composable () -> Unit = {
@@ -593,7 +595,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
                             Column(Modifier.weight(1f)) {
                                 Text(e.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val sub = listOfNotNull(durationText(e.durationSecs), pos?.let { (p, d) ->
-                                    if (d > 0 && p >= d * 95 / 100) "✓ gesehen" else "bei ${clockText(p)}"
+                                    if (d > 0 && p >= d * 95 / 100) str(R.string.watched) else str(R.string.at, clockText(p))
                                 }).joinToString(" · ")
                                 if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
                                 e.plot?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis) }

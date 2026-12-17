@@ -1,5 +1,9 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
+import de.iptvplayer.app.Lang
+import de.iptvplayer.app.LangChoice
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
@@ -105,11 +109,13 @@ import java.util.Locale
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
+import de.iptvplayer.app.IptvApp
 import de.iptvplayer.core.NowNext
 import kotlinx.coroutines.delay
 
-internal const val NO_GROUP = "Ohne Gruppe"
+internal val NO_GROUP: String get() = str(R.string.no_group)
 private const val FAV_KEY = FAVORITES_KEY
 
 fun buildLineup(visible: List<Group>, favoritesCount: Int, recentCount: Int): List<LineupGroup> = buildList {
@@ -169,7 +175,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.padding(8.dp))
-                    Text("Playlist wird geladen …")
+                    Text(str(R.string.loading_playlist))
                 }
             }
             is UiState.Setup -> SourceScreen(s, vm)
@@ -220,7 +226,7 @@ private fun ChannelsScreen(
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
     val favToggle = { c: Channel ->
-        vm.toggleFavorite(c) { on -> toast = if (on) "★ ${displayName(c.name).name} zu Favoriten hinzugefügt" else "${displayName(c.name).name} aus Favoriten entfernt" }
+        vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, displayName(c.name).name) else str(R.string.removed_from_favourites_2, displayName(c.name).name) }
     }
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.tickNowNext() } }
 
@@ -248,19 +254,19 @@ private fun ChannelsScreen(
             Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).then(header), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { tabs() }
                 if (selectedGroup != null && (wide || phoneChannels)) {
-                    HeaderIcon(Icons.Filled.DateRange, "TV-Guide") { showGuide = true }
+                    HeaderIcon(Icons.Filled.DateRange, str(R.string.tv_guide)) { showGuide = true }
                 }
-                HeaderIcon(Icons.Filled.Settings, "Einstellungen", onClick = onSettings)
+                HeaderIcon(Icons.Filled.Settings, str(R.string.settings), onClick = onSettings)
             }
             if (phoneChannels) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { vm.phoneShowsChannels.value = false }
+                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back)) { vm.phoneShowsChannels.value = false }
                     Text(selectedGroup?.let { displayGroup(it).name } ?: NO_GROUP, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (lineup.isEmpty()) {
-                Text("Alle Gruppen sind ausgeblendet. In den Einstellungen (Zahnrad) unter „Gruppen ein-/ausblenden“ wieder einblenden.", color = AppColors.textDim)
+                Text(str(R.string.all_groups_are_hidden_show), color = AppColors.textDim)
                 return@Column
             }
             if (wide) {
@@ -299,7 +305,7 @@ private fun ClearRecentRow(onClear: () -> Unit) {
     FocusRow(onClick = onClear) {
         Icon(Icons.Filled.Delete, contentDescription = null, tint = AppColors.textDim, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
-        Text("Liste leeren", color = AppColors.textDim)
+        Text(str(R.string.clear_list), color = AppColors.textDim)
     }
 }
 
@@ -342,23 +348,23 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
             },
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onDone)
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text("Favoriten verwalten", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(str(R.string.manage_favourites), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (keyboard) "OK = auswählen · langes OK = verschieben (▲▼, OK ablegen)" else "Tippen = auswählen · ↑↓ = verschieben",
+                    if (keyboard) str(R.string.ok_select_long_ok_move) else str(R.string.tap_select_move),
                     style = MaterialTheme.typography.bodySmall, color = AppColors.textDim,
                 )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             Button(onClick = { vm.saveFavorites(items, selected); onDone() }) {
-                Text(if (selected.isEmpty()) "Speichern" else "Speichern, ${selected.size} entfernen")
+                Text(if (selected.isEmpty()) str(R.string.save) else str(R.string.save_remove, selected.size))
             }
-            if (selected.isNotEmpty()) OutlinedButton(onClick = { selected = emptySet() }) { Text("Auswahl aufheben") }
-            else OutlinedButton(onClick = { selected = items.map { it.url }.toSet() }) { Text("Alle auswählen") }
+            if (selected.isNotEmpty()) OutlinedButton(onClick = { selected = emptySet() }) { Text(str(R.string.clear_selection)) }
+            else OutlinedButton(onClick = { selected = items.map { it.url }.toSet() }) { Text(str(R.string.select_all)) }
         }
-        if (items.isEmpty()) Text("Keine Favoriten", color = AppColors.textDim)
+        if (items.isEmpty()) Text(str(R.string.no_favourites), color = AppColors.textDim)
         LazyColumn(Modifier.fillMaxSize()) {
             items(items, key = { it.url }) { c ->
                 val dn = remember(c.name) { displayName(c.name) }
@@ -376,8 +382,8 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
                         color = if (isMoving) AppColors.accent else AppColors.text)
                     if (isMoving) Text("▲▼", color = AppColors.accent)
                     if (!keyboard) {
-                        HeaderIcon(Icons.Filled.KeyboardArrowUp, "Nach oben") { move(c.url, -1) }
-                        HeaderIcon(Icons.Filled.KeyboardArrowDown, "Nach unten") { move(c.url, +1) }
+                        HeaderIcon(Icons.Filled.KeyboardArrowUp, str(R.string.up)) { move(c.url, -1) }
+                        HeaderIcon(Icons.Filled.KeyboardArrowDown, str(R.string.down)) { move(c.url, +1) }
                     }
                 }
             }
@@ -385,7 +391,7 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
     }
 }
 
-internal fun formatCount(n: Int) = String.format(Locale.GERMANY, "%,d", n)
+internal fun formatCount(n: Int) = String.format(Lang.locale(), "%,d", n)
 
 @Composable
 internal fun HeaderIcon(icon: ImageVector, description: String, tint: Color = AppColors.text, onClick: () -> Unit) {
@@ -532,7 +538,7 @@ private fun ChannelList(
                     }
                     c.tvgId?.let { nowNext[it.lowercase()] }?.let { NowLine(it.current, it.next, now) }
                 }
-                if (active) Icon(Icons.Filled.PlayArrow, "Läuft", tint = AppColors.accent, modifier = Modifier.size(20.dp))
+                if (active) Icon(Icons.Filled.PlayArrow, str(R.string.playing), tint = AppColors.accent, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -554,8 +560,8 @@ internal fun GroupEditor(
     groups: List<Group>,
     hidden: Set<String>,
     onSetHidden: (List<String?>, Boolean) -> Unit,
-    help: String = "Haken = Gruppe wird im Live-TV angezeigt. Auswahl wird gespeichert.",
-    noun: String = "Gruppen",
+    help: String = str(R.string.tick_group_is_shown_in),
+    noun: String = str(R.string.groups),
 ) {
     var filter by rememberSaveable { mutableStateOf("") }
     val needle = filter.trim()
@@ -568,7 +574,7 @@ internal fun GroupEditor(
         OutlinedTextField(
             value = filter,
             onValueChange = { filter = it },
-            label = { Text("Filter, z. B. DE oder |DE|") },
+            label = { Text(str(R.string.filter_e_g_de_or)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = exitActions,
@@ -576,16 +582,16 @@ internal fun GroupEditor(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (needle.isEmpty()) {
-                OutlinedButton(onClick = { onSetHidden(groups.map { it.name }, false) }) { Text("Alle auswählen") }
-                OutlinedButton(onClick = { onSetHidden(groups.map { it.name }, true) }) { Text("Alle abwählen") }
+                OutlinedButton(onClick = { onSetHidden(groups.map { it.name }, false) }) { Text(str(R.string.select_all)) }
+                OutlinedButton(onClick = { onSetHidden(groups.map { it.name }, true) }) { Text(str(R.string.deselect_all)) }
             } else {
-                OutlinedButton(onClick = { onSetHidden(matches.map { it.name }, false) }) { Text("${matches.size} Treffer auswählen") }
-                OutlinedButton(onClick = { onSetHidden(matches.map { it.name }, true) }) { Text("Treffer abwählen") }
-                OutlinedButton(onClick = { filter = "" }) { Text("Filter löschen") }
+                OutlinedButton(onClick = { onSetHidden(matches.map { it.name }, false) }) { Text(str(R.string.select_matches, matches.size)) }
+                OutlinedButton(onClick = { onSetHidden(matches.map { it.name }, true) }) { Text(str(R.string.deselect_matches)) }
+                OutlinedButton(onClick = { filter = "" }) { Text(str(R.string.clear_filter)) }
             }
         }
         Text(
-            "${groups.count { groupKey(it.name) !in hidden }} von ${groups.size} $noun ausgewählt",
+            str(R.string.of_selected, groups.count { groupKey(it.name) !in hidden }, groups.size, noun),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(vertical = 4.dp),
         )
@@ -611,13 +617,13 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
     val small = MaterialTheme.typography.labelSmall
     val summary = epg.summary
     val (line, detail, color) = when {
-        epg.loading -> Triple("Programmführer wird geladen … (kann einige Minuten dauern)", null, AppColors.accent)
-        epg.error != null -> Triple("⚠ Programmführer nicht geladen – unten „EPG-Quelle wählen“ (Vorschlag: epgshare01 DE)", epg.error, AppColors.warning)
+        epg.loading -> Triple(str(R.string.loading_programme_guide_may_take), null, AppColors.accent)
+        epg.error != null -> Triple(str(R.string.programme_guide_not_loaded_choose), epg.error, AppColors.warning)
         summary != null && summary.programmes > 0uL -> Triple(
-            "EPG: ${formatCount(summary.programmes.toInt())} Sendungen · ${summary.channels} Sender · ${summary.source}",
+            str(R.string.epg_programmes_channels, formatCount(summary.programmes.toInt()), summary.channels, summary.source),
             summary.note, AppColors.textDim,
         )
-        else -> Triple("Kein Programmführer – antippen", null, AppColors.textDim)
+        else -> Triple(str(R.string.no_programme_guide_tap), null, AppColors.textDim)
     }
 
     val headInteraction = remember { MutableInteractionSource() }
@@ -639,8 +645,8 @@ private fun EpgStatus(epg: MainViewModel.EpgUi, onReload: () -> Unit, vm: MainVi
         if (open) {
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = AppColors.text, modifier = Modifier.padding(horizontal = 8.dp))
             Row(Modifier.padding(start = 6.dp, top = 4.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallAction("Erneut laden", Modifier.focusRequester(firstAction)) { open = false; onReload() }
-                SmallAction("EPG-Quelle wählen …") { chooseSource = true }
+                SmallAction(str(R.string.reload), Modifier.focusRequester(firstAction)) { open = false; onReload() }
+                SmallAction(str(R.string.select_epg_source)) { chooseSource = true }
             }
 
             if (userOpened) LaunchedEffect(Unit) { runCatching { firstAction.requestFocus() } }
@@ -678,23 +684,22 @@ private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Uni
     val (exit, _) = rememberTextFieldExit()
     AlertDialog(
         onDismissRequest = { onDone(false) },
-        title = { Text("EPG-Quelle") },
+        title = { Text(str(R.string.epg_source)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Zuerst wird immer der Programmführer deines Anbieters versucht. Liefert der nichts, wird diese Quelle genutzt. " +
-                    "Sender werden über die EPG-ID oder den Namen zugeordnet.", style = MaterialTheme.typography.bodySmall)
-                SourceOption("Nur Anbieter", "keine zusätzliche Quelle", current == null) { save(null) }
+                Text(str(R.string.your_provider_s_programme_guide), style = MaterialTheme.typography.bodySmall)
+                SourceOption(str(R.string.provider_only), str(R.string.no_additional_source), current == null) { save(null) }
                 presets.forEach { p -> SourceOption(p.name, p.info, current == p.url) { save(p.url) } }
-                Text("Öffentliche Quellen nennen keine Lizenz: nur privat nutzen.", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
-                OutlinedTextField(custom, { custom = it; error = null }, label = { Text("Eigene XMLTV-URL (.xml / .xml.gz)") },
+                Text(str(R.string.public_sources_state_no_licence), style = MaterialTheme.typography.labelSmall, color = AppColors.textDim)
+                OutlinedTextField(custom, { custom = it; error = null }, label = { Text(str(R.string.custom_xmltv_url_xml_xml)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth().then(exit),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (custom.isNotBlank()) save(custom) }))
                 error?.let { Text(it, color = AppColors.warning, style = MaterialTheme.typography.bodySmall) }
             }
         },
-        confirmButton = { TextButton(onClick = { if (custom.isNotBlank()) save(custom) }, enabled = custom.isNotBlank()) { Text("URL übernehmen") } },
-        dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Abbrechen") } },
+        confirmButton = { TextButton(onClick = { if (custom.isNotBlank()) save(custom) }, enabled = custom.isNotBlank()) { Text(str(R.string.use_url)) } },
+        dismissButton = { TextButton(onClick = { onDone(false) }) { Text(str(R.string.cancel)) } },
     )
 }
 
@@ -728,10 +733,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             BackHandler { page = "live" }
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { page = "live" }
-                    Text("Gruppen ein-/ausblenden", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back)) { page = "live" }
+                    Text(str(R.string.show_hide_groups), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f).padding(start = 4.dp))
-                    HeaderIcon(Icons.Filled.Check, "Fertig", tint = AppColors.accent) { page = "live" }
+                    HeaderIcon(Icons.Filled.Check, str(R.string.done), tint = AppColors.accent) { page = "live" }
                 }
                 GroupEditor(state.groups, state.hidden, vm::setGroupsHidden)
             }
@@ -775,18 +780,18 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val activeId by vm.activePlaylistId.collectAsStateWithLifecycle()
     val openPlaylist = playlists.firstOrNull { "pl:${it.id}" == page }
-    val vodLine = vodImport.summary?.let { "${formatCount(it.movies.toInt())} Filme · ${formatCount(it.series.toInt())} Serien" }
+    val vodLine = vodImport.summary?.let { str(R.string.movies_and_series_count, formatCount(it.movies.toInt()), formatCount(it.series.toInt())) }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { if (page == "") onClose() else page = parent }
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back)) { if (page == "") onClose() else page = parent }
             Text(
-                "Einstellungen" + when (page) {
-                    "playlist" -> " › Playlist"
-                    "live" -> " › Live-TV"
-                    "epg" -> " › Programmführer"
-                    "vod" -> " › Filme & Serien"
-                    "app" -> " › App"
-                    else -> openPlaylist?.let { " › Playlist › ${it.name}" } ?: ""
+                str(R.string.settings) + when (page) {
+                    "playlist" -> str(R.string.playlist)
+                    "live" -> str(R.string.live_tv)
+                    "epg" -> str(R.string.programme_guide)
+                    "vod" -> str(R.string.movies_series)
+                    "app" -> str(R.string.app)
+                    else -> openPlaylist?.let { str(R.string.playlist_2, it.name) } ?: ""
                 },
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
             )
@@ -798,60 +803,72 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     @Composable
                     fun mainEntry(key: String, title: String, subtitle: String) =
                         SettingsEntry(title, subtitle, if (key == lastMain) Modifier.focusRequester(first) else Modifier) { open(key) }
-                    mainEntry("playlist", "Playlist", (playlists.firstOrNull { it.id == activeId }?.name?.plus(" · ") ?: "") +
-                        "${formatCount(state.summary.liveChannels.toInt())} Sender · ${playlists.size} Playlist" + (if (playlists.size == 1) "" else "s"))
-                    mainEntry("live", "Live-TV", "Gruppen, Favoriten, Start mit letztem Sender")
-                    mainEntry("epg", "Programmführer (EPG)", epg.summary?.takeIf { it.programmes > 0uL }?.let { "${formatCount(it.programmes.toInt())} Sendungen · ${it.source}" }
-                        ?: if (epg.error != null) "⚠ nicht geladen" else "Quelle wählen, neu laden")
-                    mainEntry("vod", "Filme & Serien", vodLine ?: "Neu laden")
-                    mainEntry("ha", "Smart Home", "Home Assistant (MQTT) · " + haSummary())
-                    mainEntry("app", "App", "Update, Lizenzen, Über · Version ${updater.currentVersion}")
+                    mainEntry("playlist", str(R.string.playlist_3), (playlists.firstOrNull { it.id == activeId }?.name?.plus(" · ") ?: "") +
+                        str(R.string.channels_and_playlists, formatCount(state.summary.liveChannels.toInt()), playlists.size))
+                    mainEntry("live", str(R.string.live_tv_2), str(R.string.groups_favourites_start_with_last_channel))
+                    mainEntry("epg", str(R.string.programme_guide_epg), epg.summary?.takeIf { it.programmes > 0uL }?.let { str(R.string.programmes, formatCount(it.programmes.toInt()), it.source) }
+                        ?: if (epg.error != null) str(R.string.not_loaded) else str(R.string.choose_source_reload))
+                    mainEntry("vod", str(R.string.movies_series_2), vodLine ?: str(R.string.reload_2))
+                    mainEntry("ha", str(R.string.smart_home), str(R.string.ha_summary, haSummary()))
+                    mainEntry("app", "App", str(R.string.update_licences_about_version, updater.currentVersion))
                 }
                 "playlist" -> {
                     SettingsEntry(
-                        "Aktualisieren",
-                        "${formatCount(state.summary.liveChannels.toInt())} Sender · ${state.groups.size} Gruppen – Liste und Programmführer neu laden",
+                        str(R.string.refresh),
+                        str(R.string.channels_groups_reload_list_and, formatCount(state.summary.liveChannels.toInt()), state.groups.size),
                         Modifier.focusRequester(first),
                     ) { vm.refresh(); onClose() }
                     state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
 
                     playlists.forEach { p ->
                         val active = p.id == activeId
-                        SettingsEntry((if (active) "✓ " else "") + p.name, p.kind.label() + if (active) " · aktiv" else " · OK = wechseln, bearbeiten") { page = "pl:${p.id}" }
+                        SettingsEntry((if (active) "✓ " else "") + p.name, p.kind.label() + if (active) str(R.string.active) else str(R.string.ok_switch_edit)) { page = "pl:${p.id}" }
                     }
-                    SettingsEntry("＋ Playlist hinzufügen", "M3U-Adresse, M3U-Datei oder Xtream Codes") { vm.openSourceForm(null) }
+                    SettingsEntry(str(R.string.add_playlist_2), str(R.string.m3u_url_m3u_file_or)) { vm.openSourceForm(null) }
                 }
                 "live" -> {
-                    SettingsEntry("Gruppen ein-/ausblenden", "${state.groups.size - state.hidden.size} von ${state.groups.size} sichtbar", Modifier.focusRequester(first)) { page = "groups" }
-                    SettingsEntry("Reihenfolge der Gruppen", "Gruppen verschieben, die Sendernummern folgen der Reihenfolge") { page = "grouporder" }
+                    SettingsEntry(str(R.string.show_hide_groups), str(R.string.of_visible, state.groups.size - state.hidden.size, state.groups.size), Modifier.focusRequester(first)) { page = "groups" }
+                    SettingsEntry(str(R.string.group_order), str(R.string.move_groups_channel_numbers_follow)) { page = "grouporder" }
                     SettingsEntry(
-                        "Favoriten verwalten",
-                        if (state.favoritesCount > 0) "${state.favoritesCount} Favoriten sortieren oder entfernen" else "Noch keine – langes OK auf einem Sender",
+                        str(R.string.manage_favourites),
+                        if (state.favoritesCount > 0) str(R.string.sort_or_remove_favourites, state.favoritesCount) else str(R.string.none_yet_long_ok_on),
                     ) { if (state.favoritesCount > 0) page = "favorites" }
                     val resumeLast by vm.resumeLastChannel.collectAsStateWithLifecycle()
                     SettingsEntry(
-                        "Beim Start letzten Sender abspielen",
-                        if (resumeLast) "An – die App startet mit dem zuletzt gesehenen Sender" else "Aus – die App startet in der Senderliste",
+                        str(R.string.play_last_channel_on_start),
+                        if (resumeLast) str(R.string.on_the_app_starts_with) else str(R.string.off_the_app_starts_in),
                     ) { vm.toggleResumeLastChannel() }
                 }
                 "epg" -> EpgStatus(epg, onReload = { vm.loadEpg() }, vm = vm, headModifier = Modifier.focusRequester(first))
                 "vod" -> SettingsEntry(
-                    "Filme und Serien neu laden",
+                    str(R.string.reload_movies_and_series),
                     when {
-                        vodImport.loading -> "Wird geladen … (kann einige Minuten dauern)"
+                        vodImport.loading -> str(R.string.loading_may_take_a_few)
                         vodImport.error != null -> "⚠ ${vodImport.error}"
                         vodLine != null -> vodLine + (vodImport.summary?.note?.let { " · ⚠ $it" } ?: "")
-                        else -> "Noch nicht geladen"
+                        else -> str(R.string.not_loaded_yet)
                     },
                     Modifier.focusRequester(first),
                 ) { vodVm.refresh() }
                 "app" -> {
-                    SettingsEntry("App-Update", updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
-                    SettingsEntry("Design", "${AppColors.variant.label} · ${ThemeVariant.entries.size} Designs") { page = "design" }
-                    SettingsEntry("Open-Source-Lizenzen", "© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen") { page = "licenses" }
+                    SettingsEntry(str(R.string.app_update), updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
+                    SettingsEntry(str(R.string.design), str(R.string.designs, AppColors.variant.label, ThemeVariant.entries.size)) { page = "design" }
+                    val iptvApp = LocalContext.current.applicationContext as IptvApp
+                    SettingsEntry(
+                        str(R.string.language),
+                        str(R.string.language_hint, when (Lang.choice) {
+                            LangChoice.SYSTEM -> str(R.string.language_system)
+                            LangChoice.GERMAN -> str(R.string.language_german)
+                            LangChoice.ENGLISH -> str(R.string.language_english)
+                        }),
+                    ) {
+                        Lang.set(LangChoice.entries[(Lang.choice.ordinal + 1) % LangChoice.entries.size])
+                        Thread({ iptvApp.homeAssistant.restart() }, "ha-restart").start()
+                    }
+                    SettingsEntry(str(R.string.open_source_licences), str(R.string.n_2026_chris8123_included_libraries_and)) { page = "licenses" }
 
                     var aboutTaps by remember { mutableIntStateOf(0) }
-                    SettingsEntry("Über IPTV Player", "Version ${updater.currentVersion} · Design by C. Strunk") {
+                    SettingsEntry(str(R.string.about_iptv_player), str(R.string.version_design_by_c_strunk, updater.currentVersion)) {
                         if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
                     }
                 }
@@ -867,23 +884,23 @@ private fun PlaylistPage(p: PlaylistEntry, active: Boolean, vm: MainViewModel, m
     var renaming by rememberSaveable(p.id) { mutableStateOf(false) }
     var name by rememberSaveable(p.id) { mutableStateOf(p.name) }
     var confirmDelete by remember(p.id) { mutableStateOf(false) }
-    if (active) SettingsEntry("Aktive Playlist", p.kind.label(), modifier) { onDone() }
-    else SettingsEntry("Diese Playlist verwenden", "Wechselt die Senderliste (Daten der anderen bleiben gespeichert)", modifier) { vm.switchPlaylist(p.id) }
-    SettingsEntry("Quelle ändern", "Adresse, Datei oder Xtream-Zugang") { vm.openSourceForm(p) }
-    SettingsEntry("Umbenennen", p.name) { renaming = !renaming }
+    if (active) SettingsEntry(str(R.string.active_playlist), p.kind.label(), modifier) { onDone() }
+    else SettingsEntry(str(R.string.use_this_playlist), str(R.string.switches_the_channel_list_the), modifier) { vm.switchPlaylist(p.id) }
+    SettingsEntry(str(R.string.change_source_2), str(R.string.url_file_or_xtream_login)) { vm.openSourceForm(p) }
+    SettingsEntry(str(R.string.rename), p.name) { renaming = !renaming }
     if (renaming) {
         val (exit, exitActions) = rememberTextFieldExit()
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") },
+            OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text(str(R.string.name)) },
                 keyboardActions = exitActions, modifier = Modifier.weight(1f).then(exit))
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { vm.renamePlaylist(p, name); renaming = false }) { Text("Speichern") }
+            Button(onClick = { vm.renamePlaylist(p, name); renaming = false }) { Text(str(R.string.save)) }
         }
     }
     SettingsEntry(
-        if (confirmDelete) "Wirklich löschen? Nochmal OK" else "Löschen",
-        if (active) "Senderliste, EPG, Favoriten und Zugangsdaten dieser Playlist werden entfernt; danach wird die nächste aktiv"
-        else "Senderliste, EPG, Favoriten und Zugangsdaten dieser Playlist werden entfernt",
+        if (confirmDelete) str(R.string.really_delete_press_ok_again) else str(R.string.delete),
+        if (active) str(R.string.channel_list_epg_favourites_and)
+        else str(R.string.channel_list_epg_favourites_and_2),
     ) {
         if (confirmDelete) { vm.deletePlaylist(p.id); onDone() } else confirmDelete = true
     }

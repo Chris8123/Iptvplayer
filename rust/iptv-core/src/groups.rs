@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -13,7 +14,7 @@ const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum StoreError {
-    #[error("Einstellungen konnten nicht gespeichert werden: {message}")]
+    #[error("{}: {message}", t("Einstellungen konnten nicht gespeichert werden", "Settings could not be saved"))]
     Io { message: String },
 }
 
@@ -56,7 +57,7 @@ impl GroupVisibility {
         let k = key(group);
         if hidden {
             if set.len() >= MAX_HIDDEN {
-                return Err(StoreError::Io { message: "zu viele ausgeblendete Gruppen".into() });
+                return Err(StoreError::Io { message: t("zu viele ausgeblendete Gruppen", "too many hidden groups") });
             }
             set.insert(k);
         } else {
@@ -77,7 +78,7 @@ impl GroupVisibility {
             }
         }
         if next.len() > MAX_HIDDEN {
-            return Err(StoreError::Io { message: "zu viele ausgeblendete Gruppen".into() });
+            return Err(StoreError::Io { message: t("zu viele ausgeblendete Gruppen", "too many hidden groups") });
         }
         self.persist(&next)?;
         *set = next;

@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::io::{self, BufRead, BufReader, Read};
 
 use quick_xml::events::{BytesStart, Event};
@@ -52,9 +53,9 @@ pub fn epg_presets() -> Vec<EpgPreset> {
         p(
             "epgshare01 Deutschland",
             "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
-            "ca. 3,5 MB, viele deutsche Sender, täglich aktualisiert",
+            &t("ca. 3,5 MB, viele deutsche Sender, täglich aktualisiert", "approx. 3.5 MB, many German channels, updated daily"),
         ),
-        p("open-epg Deutschland", "https://www.open-epg.com/files/germany.xml.gz", "ca. 2 MB, Alternative zu epgshare01"),
+        p("open-epg Deutschland", "https://www.open-epg.com/files/germany.xml.gz", &t("ca. 2 MB, Alternative zu epgshare01", "approx. 2 MB, alternative to epgshare01")),
     ]
 }
 
@@ -67,9 +68,9 @@ pub struct ParseStats {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EpgError {
-    #[error("EPG-Daten sind kein gültiges XMLTV")]
+    #[error("{}", t("EPG-Daten sind kein gültiges XMLTV", "EPG data is not valid XMLTV"))]
     NotXmltv,
-    #[error("EPG-Datei ist beschädigt (Block zu groß)")]
+    #[error("{}", t("EPG-Datei ist beschädigt (Block zu groß)", "EPG file is corrupt (block too large)"))]
     BlockTooLarge,
     #[error("{0}")]
     Io(#[from] io::Error),

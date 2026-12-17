@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,7 +73,7 @@ private fun NoticeCard(n: HaNotice) {
         n.image?.let { bmp ->
             val img = remember(bmp) { bmp.asImageBitmap() }
             Image(
-                img, contentDescription = n.title ?: "Bild",
+                img, contentDescription = n.title ?: str(R.string.image),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(themeShape(10)).padding(bottom = 10.dp),
             )

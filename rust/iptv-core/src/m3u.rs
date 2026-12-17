@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::HashMap;
 use std::io::BufRead;
 
@@ -61,7 +62,7 @@ pub struct Playlist {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ParseError {
-    #[error("Die Daten sind keine M3U-Playlist")]
+    #[error("{}", t("Die Daten sind keine M3U-Playlist", "The data is not an M3U playlist"))]
     NotAPlaylist,
 }
 

@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -36,21 +38,21 @@ internal fun ReminderDialog(vm: MainViewModel, player: PlayerViewModel) {
     val min = ((reminder.start - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
     AlertDialog(
         onDismissRequest = player::dismissReminder,
-        title = { Text("🔔 ${if (min > 0) "In $min Min." else "Jetzt"} auf ${reminder.channel}") },
+        title = { Text(str(R.string.reminder_title, if (min > 0) str(R.string.in_min, min) else str(R.string.now_word), reminder.channel)) },
         text = { Text(error ?: reminder.title) },
         confirmButton = {
             Button(
                 onClick = {
                     val s = vm.state.value as? UiState.Ready
-                    if (s == null) { error = "Senderliste wird noch geladen"; return@Button }
+                    if (s == null) { error = str(R.string.channel_list_is_still_loading); return@Button }
                     val lineup = buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount, s.recentCount)
                     scope.launch {
-                        if (!player.switchToReminder(lineup)) error = "Sender ist nicht in den sichtbaren Gruppen oder Favoriten"
+                        if (!player.switchToReminder(lineup)) error = str(R.string.channel_is_not_in_the)
                     }
                 },
                 modifier = Modifier.focusRequester(focus),
-            ) { Text("Jetzt umschalten") }
+            ) { Text(str(R.string.switch_now)) }
         },
-        dismissButton = { TextButton(onClick = player::dismissReminder) { Text("Später") } },
+        dismissButton = { TextButton(onClick = player::dismissReminder) { Text(str(R.string.later)) } },
     )
 }

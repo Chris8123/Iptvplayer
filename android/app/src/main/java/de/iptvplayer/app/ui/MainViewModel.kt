@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.core.net.toUri
 import android.app.Application
 import java.io.File
@@ -148,7 +150,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CoreException) {
                 _state.value = failedSetup(source, e.message)
             } catch (e: OutOfMemoryError) {
-                _state.value = failedSetup(source, "Zu wenig Arbeitsspeicher für diese Playlist.")
+                _state.value = failedSetup(source, str(R.string.not_enough_memory_for_this))
             }
         }
     }
@@ -156,7 +158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun importSource(store: PlaylistStore, source: String): ImportSummary {
         if (!source.startsWith("content://")) return store.importPlaylist(source)
         val pfd = runCatching { iptv.contentResolver.openFileDescriptor(source.toUri(), "r") }.getOrNull()
-            ?: throw CoreException.Network("Datei nicht lesbar – bitte erneut auswählen (Speicher/USB eingesteckt?)")
+            ?: throw CoreException.Network(str(R.string.file_not_readable_please_choose))
 
         return store.importPlaylistFd(pfd.detachFd())
     }
@@ -216,11 +218,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     iptv.releaseFileIfUnused(source)
                     when (e) {
                         is CoreException, is StoreException -> e.message
-                        else -> "Fehler beim Laden: ${e.javaClass.simpleName}"
+                        else -> str(R.string.error_while_loading, e.javaClass.simpleName)
                     }
                 } catch (e: OutOfMemoryError) {
                     if (form.editing == null) iptv.deletePlaylist(entry.id)
-                    "Zu wenig Arbeitsspeicher für diese Playlist."
+                    str(R.string.not_enough_memory_for_this)
                 }
             }
             if (error == null) restart.value = true else _state.value = form.copy(busy = false, error = error)
@@ -280,10 +282,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
         val recent = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.recentChannels().size }.getOrDefault(0) }
         val warnings = buildList {
-            if (checkPlaylistUrl(url).insecure) add("Unverschlüsselte Verbindung (http): Zugangsdaten sind im Netzwerk mitlesbar.")
-            if (summary.truncated) add("Mehr als ${summary.liveChannels} Live-Sender – die Liste wurde gekürzt.")
-            if (summary.vodEntries > 0u) add("${summary.vodEntries} Filme/Serien übersprungen – sie kommen mit dem VOD-Bereich.")
-            if (summary.skippedEntries > 0u) add("${summary.skippedEntries} Einträge übersprungen (Trenner wie „#####“ oder ungültig).")
+            if (checkPlaylistUrl(url).insecure) add(str(R.string.unencrypted_connection_http_credentials_can))
+            if (summary.truncated) add(str(R.string.more_than_live_channels_the, summary.liveChannels))
+            if (summary.vodEntries > 0u) add(str(R.string.movies_series_skipped_they_come, summary.vodEntries))
+            if (summary.skippedEntries > 0u) add(str(R.string.entries_skipped_separators_like_or, summary.skippedEntries))
         }
         if (!keepChannels) _channels.value = emptyList()
         _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites, recent)
@@ -334,7 +336,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setEpgSource(url: String?, done: (String?) -> Unit) {
         viewModelScope.launch {
             val err = withContext(Dispatchers.IO) {
-                try { iptv.playlistStore.setEpgSourceUrl(url); null } catch (e: CoreException) { e.message ?: "Ungültige URL" }
+                try { iptv.playlistStore.setEpgSourceUrl(url); null } catch (e: CoreException) { e.message ?: str(R.string.invalid_url) }
             }
             done(err)
         }

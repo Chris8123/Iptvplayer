@@ -1,3 +1,4 @@
+use crate::lang::t;
 use url::Url;
 
 use crate::net::{is_local_target, redirect_target};
@@ -84,7 +85,7 @@ pub fn probe_stream(stored_url: String, playlist_url: String) -> Result<(), Core
     match media_kind(&head) {
         Some(_) => Ok(()),
         None if head.is_empty() && read.is_err() => {
-            Err(CoreError::Vod { message: "Archiv: Server antwortet nicht rechtzeitig".into() })
+            Err(CoreError::Vod { message: t("Archiv: Server antwortet nicht rechtzeitig", "Archive: server did not respond in time") })
         }
         None => Err(CoreError::Vod { message: describe_non_media(&head, &secrets) }),
     }
@@ -110,7 +111,7 @@ fn media_kind(head: &[u8]) -> Option<&'static str> {
 
 fn describe_non_media(head: &[u8], secrets: &[String]) -> String {
     if head.is_empty() {
-        return "Archiv: Server lieferte keine Daten (Sendung oder Zeitzone passt nicht?)".into();
+        return t("Archiv: Server lieferte keine Daten (Sendung oder Zeitzone passt nicht?)", "Archive: server returned no data (programme or time zone mismatch?)");
     }
     let mut in_tag = false;
     let mut text: String = String::from_utf8_lossy(head)
@@ -130,9 +131,9 @@ fn describe_non_media(head: &[u8], secrets: &[String]) -> String {
     }
     let text = clean_text(&text, 80);
     if text.is_empty() {
-        "Archiv: Server lieferte kein Video".into()
+        t("Archiv: Server lieferte kein Video", "Archive: server returned no video")
     } else {
-        format!("Archiv: Server lieferte kein Video („{text}“)")
+        format!("{} („{text}“)", t("Archiv: Server lieferte kein Video", "Archive: server returned no video"))
     }
 }
 

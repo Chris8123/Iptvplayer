@@ -33,6 +33,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 **Einrichtung**
 - Quelle wählen: M3U-Link, M3U-Datei (Speicher/USB) oder Xtream-Zugang, mehrere Playlists verwalten und wechseln
 - Zugangsdaten verschlüsselt (Android Keystore), Senderliste, EPG und Filme laden beim Start im Hintergrund nach
+- **Deutsch und Englisch**: folgt der Systemsprache, umschaltbar unter *Einstellungen → App → Sprache* (auch die Meldungen des Rust-Kerns und die Home-Assistant-Entitätsnamen)
 
 **Live-TV**
 - Gruppen ein-/ausblenden und **in eigener Reihenfolge** sortieren, Senderlogos, Favoriten (verschiebbar), „Zuletzt gesehen“, Kanalnummern, Start mit letztem Sender
