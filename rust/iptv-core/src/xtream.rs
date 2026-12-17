@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::BufReader;
@@ -301,7 +302,7 @@ fn plain_base(base: &str) -> bool {
 
 pub(crate) fn json_error(e: serde_json::Error, url: &Url, limits: &FetchLimits) -> CoreError {
     if e.is_io() && e.to_string().contains(crate::vod::JSON_GUARD_MSG) {
-        return CoreError::Network { message: "Antwort des Servers enthält einen zu langen Text (abgelehnt)".into() };
+        return CoreError::Network { message: t("Antwort des Servers enthält einen zu langen Text (abgelehnt)", "Server response contains an overly long text (rejected)") };
     }
     if e.is_io() {
         return net::io_error(std::io::Error::from(e), url, limits);
@@ -334,7 +335,7 @@ impl StreamState<'_> {
         let name = s.name.map(|n| clean_text(&n, MAX_NAME_LEN)).filter(|n| !n.is_empty());
         let group = s.category_id.as_ref().and_then(Id::digits).and_then(|c| self.names.get(&c).cloned());
         let channel = Channel {
-            name: name.clone().unwrap_or_else(|| format!("Sender {id}")),
+            name: name.clone().unwrap_or_else(|| format!("{} {id}", t("Sender", "Channel"))),
             url: format!("{}/live{}{id}.{}", self.acc.base, CRED_PLACEHOLDER, self.acc.ext),
             group,
             tvg_id: s.epg_channel_id.map(|v| clean_text(&v, MAX_ATTR_LEN)).filter(|v| !v.is_empty()),

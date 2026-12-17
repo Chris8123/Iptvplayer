@@ -4,6 +4,7 @@ pub mod epg;
 pub mod groups;
 pub mod ha;
 pub mod ha_image;
+pub mod lang;
 pub mod logos;
 pub mod m3u;
 pub mod net;
@@ -18,30 +19,32 @@ pub mod xtream;
 
 pub use m3u::{Channel, Group, Playlist};
 
+use crate::lang::t;
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error, PartialEq, Eq)]
 #[uniffi(flat_error)]
 pub enum CoreError {
-    #[error("Ungültige URL (nur http:// und https:// erlaubt)")]
+    #[error("{}", t("Ungültige URL (nur http:// und https:// erlaubt)", "Invalid URL (only http:// and https:// allowed)"))]
     InvalidUrl,
-    #[error("Unsichere Weiterleitung blockiert (HTTPS → HTTP oder fremdes Schema)")]
+    #[error("{}", t("Unsichere Weiterleitung blockiert (HTTPS → HTTP oder fremdes Schema)", "Insecure redirect blocked (HTTPS → HTTP or foreign scheme)"))]
     InsecureRedirect,
-    #[error("Ziel-Adresse ist nicht erlaubt (lokales Gerät)")]
+    #[error("{}", t("Ziel-Adresse ist nicht erlaubt (lokales Gerät)", "Target address is not allowed (local device)"))]
     BlockedHost,
-    #[error("Zu viele Weiterleitungen")]
+    #[error("{}", t("Zu viele Weiterleitungen", "Too many redirects"))]
     TooManyRedirects,
-    #[error("Server antwortete mit HTTP {status}")]
+    #[error("{}", t(&format!("Server antwortete mit HTTP {}", .status), &format!("Server answered with HTTP {}", .status)))]
     Http { status: u16 },
-    #[error("Playlist ist zu groß (Grenze: {limit_mb} MB)")]
+    #[error("{}", t(&format!("Playlist ist zu groß (Grenze: {} MB)", .limit_mb), &format!("Playlist is too large (limit: {} MB)", .limit_mb)))]
     TooLarge { limit_mb: u64 },
-    #[error("Die Daten sind keine M3U-Playlist")]
+    #[error("{}", t("Die Daten sind keine M3U-Playlist", "The data is not an M3U playlist"))]
     NotAPlaylist,
     #[error("{message}")]
     Network { message: String },
-    #[error("Datenbankfehler: {message}")]
+    #[error("{}: {message}", t("Datenbankfehler", "Database error"))]
     Database { message: String },
-    #[error("Programmführer: {message}")]
+    #[error("{}: {message}", t("Programmführer", "Programme guide"))]
     Epg { message: String },
     #[error("{message}")]
     Vod { message: String },

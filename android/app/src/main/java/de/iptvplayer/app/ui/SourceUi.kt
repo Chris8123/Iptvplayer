@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -54,19 +56,15 @@ import de.iptvplayer.core.xtreamLogin
 import de.iptvplayer.core.xtreamPlaylistUrl
 
 internal fun PlaylistKind.label() = when (this) {
-    PlaylistKind.URL -> "M3U-Playlist (Adresse)"
-    PlaylistKind.FILE -> "M3U-Datei (Speicher/USB)"
-    PlaylistKind.XTREAM -> "Xtream Codes (Server + Zugang)"
+    PlaylistKind.URL -> str(R.string.m3u_playlist_url)
+    PlaylistKind.FILE -> str(R.string.m3u_file_storage_usb)
+    PlaylistKind.XTREAM -> str(R.string.xtream_codes_server_login)
 }
 
 private fun PlaylistKind.help() = when (this) {
-    PlaylistKind.URL -> "Adresse der M3U/M3U8-Liste deines Anbieters, beginnt mit http:// oder https://. " +
-        "Die Adresse enthält oft Benutzername und Passwort; sie wird verschlüsselt auf dem Gerät gespeichert."
-    PlaylistKind.FILE -> "Eine .m3u/.m3u8-Datei aus dem Gerätespeicher oder von einem USB-Stick. " +
-        "Beim Aktualisieren wird dieselbe Datei erneut gelesen – der Speicher muss dann erreichbar sein. " +
-        "Hinweis: Fire TV Sticks haben meist keine Dateiauswahl."
-    PlaylistKind.XTREAM -> "Server (z. B. http://anbieter.example:8080), Benutzername und Passwort aus den Zugangsdaten deines Anbieters. " +
-        "Live-TV, Filme, Serien, Programmführer und Catch-up werden darüber geladen. Die Daten bleiben verschlüsselt auf dem Gerät."
+    PlaylistKind.URL -> str(R.string.address_of_your_provider_s)
+    PlaylistKind.FILE -> str(R.string.an_m3u_m3u8_file_from)
+    PlaylistKind.XTREAM -> str(R.string.server_e_g_http_provider)
 }
 
 @Composable
@@ -101,10 +99,10 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
         localError = null
         val source = when (kind) {
             PlaylistKind.URL -> url.trim().takeIf { checkPlaylistUrl(it).valid }
-                ?: return run { localError = "Ungültige Adresse – nur http:// oder https:// ist erlaubt." }
-            PlaylistKind.FILE -> file ?: return run { localError = "Bitte zuerst eine Datei auswählen." }
+                ?: return run { localError = str(R.string.invalid_address_only_http_or) }
+            PlaylistKind.FILE -> file ?: return run { localError = str(R.string.please_choose_a_file_first) }
             PlaylistKind.XTREAM -> runCatching { xtreamPlaylistUrl(XtreamLogin(server, user, pass)) }.getOrNull()
-                ?: return run { localError = "Server (http:// oder https://), Benutzername und Passwort prüfen." }
+                ?: return run { localError = str(R.string.check_server_http_or_https) }
         }
         vm.submitSource(name, kind, source)
     }
@@ -117,7 +115,7 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
         val wide = maxWidth >= 720.dp
         val options: @Composable () -> Unit = {
             Column {
-                Text("Art der Quelle", style = MaterialTheme.typography.labelMedium, color = AppColors.accent, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                Text(str(R.string.source_type), style = MaterialTheme.typography.labelMedium, color = AppColors.accent, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
                 PlaylistKind.entries.forEachIndexed { i, k ->
                     FocusRow(onClick = { kind = k; localError = null }, highlighted = k == kind, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
                         Text(if (k == kind) "●" else "○", color = if (k == kind) AppColors.accent else AppColors.textDim)
@@ -135,7 +133,7 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
                     try {
                         picker.launch(arrayOf("*/*"))
                     } catch (e: ActivityNotFoundException) {
-                        localError = "Auf diesem Gerät gibt es keine Dateiauswahl. Bitte „M3U-Playlist (Adresse)“ oder Xtream Codes verwenden."
+                        localError = str(R.string.this_device_has_no_file)
                     }
                 },
                 error = localError ?: state.error,
@@ -145,9 +143,9 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
         }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.height(HEADER_HEIGHT).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                if (state.canCancel) HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Abbrechen") { if (!state.busy) vm.cancelSourceForm() }
+                if (state.canCancel) HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.cancel)) { if (!state.busy) vm.cancelSourceForm() }
                 Text(
-                    if (editing == null) "Playlist hinzufügen" else "Quelle ändern · ${editing.name}",
+                    if (editing == null) str(R.string.add_playlist) else str(R.string.change_source, editing.name),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
                 )
@@ -189,33 +187,33 @@ private fun SourceForm(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(kind.help(), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
         OutlinedTextField(
-            name, onName, label = { Text("Name (optional, z. B. „Wohnzimmer“)") }, singleLine = true,
+            name, onName, label = { Text(str(R.string.name_optional_e_g_living)) }, singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = exitActions, modifier = fieldMod,
         )
         when (kind) {
             PlaylistKind.URL -> {
                 OutlinedTextField(
-                    url, onUrl, label = { Text("M3U-Adresse") }, singleLine = true,
+                    url, onUrl, label = { Text(str(R.string.m3u_url)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = exitActions, modifier = fieldMod,
                 )
                 if (checkPlaylistUrl(url.trim()).insecure) InsecureHint()
             }
             PlaylistKind.FILE -> {
-                SettingsEntry("Datei auswählen …", fileName ?: "Noch keine Datei gewählt", onClick = onPickFile)
+                SettingsEntry(str(R.string.choose_file), fileName ?: str(R.string.no_file_chosen_yet), onClick = onPickFile)
             }
             PlaylistKind.XTREAM -> {
                 OutlinedTextField(
-                    server, onServer, label = { Text("Server (mit Port)") }, singleLine = true,
+                    server, onServer, label = { Text(str(R.string.server_with_port)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                     keyboardActions = exitActions, modifier = fieldMod,
                 )
                 OutlinedTextField(
-                    user, onUser, label = { Text("Benutzername") }, singleLine = true,
+                    user, onUser, label = { Text(str(R.string.username)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = exitActions, modifier = fieldMod,
                 )
                 OutlinedTextField(
-                    pass, onPass, label = { Text("Passwort") }, singleLine = true,
+                    pass, onPass, label = { Text(str(R.string.password)) }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = exitActions, modifier = fieldMod,
@@ -225,12 +223,12 @@ private fun SourceForm(
         }
         error?.let { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodyMedium) }
         if (state.busy) {
-            Text("Wird geladen … (große Listen brauchen einige Minuten)", color = AppColors.accent)
+            Text(str(R.string.loading_large_lists_take_a), color = AppColors.accent)
         } else {
-            Button(onClick = onSubmit) { Text(if (state.editing == null) "Hinzufügen und laden" else "Speichern und laden") }
+            Button(onClick = onSubmit) { Text(if (state.editing == null) str(R.string.add_and_load) else str(R.string.save_and_load)) }
         }
         if (state.others.isNotEmpty() && !state.busy) {
-            Text("Oder zu einer anderen Playlist wechseln:", style = MaterialTheme.typography.labelMedium, color = AppColors.textDim, modifier = Modifier.padding(top = 8.dp))
+            Text(str(R.string.or_switch_to_another_playlist), style = MaterialTheme.typography.labelMedium, color = AppColors.textDim, modifier = Modifier.padding(top = 8.dp))
             state.others.forEach { p -> SettingsEntry(p.name, p.kind.label()) { vm.switchPlaylist(p.id) } }
         }
     }
@@ -238,7 +236,7 @@ private fun SourceForm(
 
 @Composable
 private fun InsecureHint() = Text(
-    "Achtung: http:// ist unverschlüsselt – Benutzername und Passwort sind im Netzwerk mitlesbar.",
+    str(R.string.warning_http_is_unencrypted_username),
     color = AppColors.warning, style = MaterialTheme.typography.bodySmall,
 )
 
@@ -246,4 +244,4 @@ private fun displayName(context: android.content.Context, uri: String): String =
     context.contentResolver.query(uri.toUri(), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
     }
-}.getOrNull()?.take(120) ?: "Gewählte Datei"
+}.getOrNull()?.take(120) ?: str(R.string.selected_file)

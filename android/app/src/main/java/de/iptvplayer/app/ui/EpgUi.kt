@@ -1,5 +1,8 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
+import de.iptvplayer.app.Lang
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import android.content.res.Configuration
@@ -71,8 +74,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val timeFmt = SimpleDateFormat("HH:mm", Locale.GERMANY)
-private val dayFmt = SimpleDateFormat("EEE dd.MM.", Locale.GERMANY)
+private val timeFmt = SimpleDateFormat("HH:mm", Locale.ROOT)
+private fun dayFmt() = SimpleDateFormat(if (Lang.locale().language == "de") "EEE dd.MM." else "EEE d MMM", Lang.locale())
 
 fun hhmm(unix: Long): String = timeFmt.format(Date(unix * 1000))
 
@@ -103,7 +106,7 @@ fun NowLine(current: Programme?, next: Programme?, now: Long, modifier: Modifier
     val p = current ?: next ?: return
     Column(modifier) {
         Text(
-            (if (current == null) "ab ${hhmm(p.start)} " else "") + p.title,
+            (if (current == null) str(R.string.from, hhmm(p.start)) else "") + p.title,
             style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (current != null) ProgrammeProgress(current, now, Modifier.width(120.dp).padding(top = 3.dp))
@@ -246,11 +249,11 @@ fun GuideScreen(
         ) {
             Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(nameCol), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Schließen", tint = AppColors.text,
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.close), tint = AppColors.text,
                         modifier = Modifier.size(40.dp).clickable(onClick = onClose).padding(8.dp))
                     Column {
                         Text(title, style = MaterialTheme.typography.labelLarge, color = AppColors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(dayFmt.format(Date(windowStart * 1000)), style = MaterialTheme.typography.labelSmall, color = GuideColors.time)
+                        Text(dayFmt().format(Date(windowStart * 1000)), style = MaterialTheme.typography.labelSmall, color = GuideColors.time)
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
@@ -264,9 +267,9 @@ fun GuideScreen(
                             .width(3.dp).height(14.dp).background(GuideColors.now))
                     }
                     Row(Modifier.align(Alignment.CenterEnd)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Früher", tint = AppColors.text,
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, str(R.string.earlier), tint = AppColors.text,
                             modifier = Modifier.size(40.dp).clickable { windowStart -= SLOT_SECS * 2 }.padding(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Später", tint = AppColors.text,
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, str(R.string.later), tint = AppColors.text,
                             modifier = Modifier.size(40.dp).clickable { windowStart += SLOT_SECS * 2 }.padding(8.dp))
                     }
                 }
@@ -308,14 +311,14 @@ fun GuideScreen(
                     channels.getOrNull(selRow)?.name.orEmpty() + (sel?.let { " · ${hhmm(it.start)}–${hhmm(it.stop)}" } ?: ""),
                     style = MaterialTheme.typography.labelLarge, color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(sel?.title ?: "Keine Programminformationen", style = MaterialTheme.typography.titleMedium, color = AppColors.text,
+                Text(sel?.title ?: str(R.string.no_programme_information), style = MaterialTheme.typography.titleMedium, color = AppColors.text,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (sel != null && sel.stop <= now && replayable(channels.getOrNull(selRow), sel)) {
-                    Text("↺ OK = Sendung nachschauen (Archiv des Anbieters)", style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
+                    Text(str(R.string.ok_watch_programme_provider_archive), style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
                 }
                 if (sel != null && sel.start > now) {
                     val on = channels.getOrNull(selRow)?.let { (it.url to sel.start) in reminders } == true
-                    Text(if (on) "🔔 Erinnerung gesetzt – OK = entfernen" else "OK = erinnern (Hinweis kurz vor Beginn, auch an Home Assistant)",
+                    Text(if (on) str(R.string.reminder_set_ok_remove) else str(R.string.ok_remind_notice_shortly_before),
                         style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
                 }
                 sel?.description?.let {
@@ -363,7 +366,7 @@ private fun GuideRow(
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             val end = windowStart + span
             if (programmes.isEmpty()) {
-                Text("Keine Programminformationen", style = MaterialTheme.typography.labelMedium, color = GuideColors.time,
+                Text(str(R.string.no_programme_information), style = MaterialTheme.typography.labelMedium, color = GuideColors.time,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
             }
             for (p in programmes) {

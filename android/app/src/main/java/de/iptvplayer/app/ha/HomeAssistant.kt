@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ha
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.content.Context
 import de.iptvplayer.app.data.SecureStore
 import de.iptvplayer.core.CoreException
@@ -15,9 +17,14 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import androidx.annotation.StringRes
 import java.security.SecureRandom
 
-enum class HaTlsMode(val label: String) { OFF("Aus (Port 1883)"), SYSTEM("TLS, gültiges Zertifikat"), PINNED("TLS, Fingerabdruck") }
+enum class HaTlsMode(@StringRes private val labelRes: Int) {
+    OFF(R.string.tls_off_port_1883), SYSTEM(R.string.tls_valid_certificate), PINNED(R.string.tls_fingerprint);
+
+    val label: String get() = str(labelRes)
+}
 
 data class HaNotice(val title: String?, val message: String, val image: android.graphics.Bitmap?, val seconds: Int, val id: Long)
 
@@ -35,7 +42,7 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     private val prefs = context.getSharedPreferences("home_assistant", Context.MODE_PRIVATE)
     private var client: HaClient? = null
 
-    private val _status = MutableStateFlow("Aus")
+    private val _status = MutableStateFlow(str(R.string.off))
 
     val status: StateFlow<String> = _status.asStateFlow()
 
@@ -83,7 +90,7 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         client = null
         val s = settings()
         if (!s.enabled) {
-            _status.value = "Aus"
+            _status.value = str(R.string.off)
             return
         }
         val cfg = HaConfig(
@@ -100,10 +107,10 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
             deviceId = deviceId(),
         )
         try {
-            _status.value = "Verbinde …"
+            _status.value = str(R.string.connecting)
             client = HaClient(cfg, this).also { it.start() }
         } catch (e: CoreException) {
-            _status.value = e.message ?: "Ungültige Einstellungen"
+            _status.value = e.message ?: str(R.string.invalid_settings)
         }
     }
 
@@ -120,7 +127,7 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     }
 
     override fun onConnection(connected: Boolean, message: String) {
-        _status.value = if (connected) message else "Getrennt: $message"
+        _status.value = if (connected) message else str(R.string.disconnected_message, message)
     }
 
     private fun deviceId(): String {

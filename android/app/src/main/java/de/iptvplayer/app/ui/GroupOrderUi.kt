@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -96,21 +98,21 @@ internal fun GroupOrderPage(state: UiState.Ready, vm: MainViewModel, onDone: () 
             },
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onDone)
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text("Reihenfolge der Gruppen", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(str(R.string.group_order), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (keyboard) "Langes OK = verschieben · ▲▼ ein Platz · ◀▶ zehn Plätze · OK = ablegen" else "Gruppe antippen und mit ↑↓ verschieben",
+                    if (keyboard) str(R.string.long_ok_move_one_place) else str(R.string.tap_a_group_and_move),
                     style = MaterialTheme.typography.bodySmall, color = AppColors.textDim,
                 )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-            Button(onClick = ::save) { Text("Speichern") }
-            OutlinedButton(onClick = { vm.saveGroupOrder(emptyList()); onDone() }) { Text("Zurücksetzen") }
+            Button(onClick = ::save) { Text(str(R.string.save)) }
+            OutlinedButton(onClick = { vm.saveGroupOrder(emptyList()); onDone() }) { Text(str(R.string.reset)) }
         }
         Text(
-            "Die Nummern der Sender richten sich nach dieser Reihenfolge. Ausgeblendete Gruppen stehen am Ende.",
+            str(R.string.channel_numbers_follow_this_order),
             style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, modifier = Modifier.padding(bottom = 4.dp),
         )
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -132,8 +134,8 @@ private fun OrderRow(g: Group, position: Int, isMoving: Boolean, keyboard: Boole
             Text("▲▼", color = AppColors.accent)
         }
         if (!keyboard) {
-            HeaderIcon(Icons.Filled.KeyboardArrowUp, "Nach oben") { move(key, -1) }
-            HeaderIcon(Icons.Filled.KeyboardArrowDown, "Nach unten") { move(key, +1) }
+            HeaderIcon(Icons.Filled.KeyboardArrowUp, str(R.string.up)) { move(key, -1) }
+            HeaderIcon(Icons.Filled.KeyboardArrowDown, str(R.string.down)) { move(key, +1) }
         }
     }
 }

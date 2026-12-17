@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.app.Application
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
@@ -44,10 +46,8 @@ data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean
     val special: Boolean get() = favorites || recent
 }
 
-private const val RECENT_TITLE = "🕘 Zuletzt gesehen"
-
 val LineupGroup.title: String
-    get() = if (favorites) "★ Favoriten" else if (recent) RECENT_TITLE else name ?: "Ohne Gruppe"
+    get() = if (favorites) str(R.string.favourites) else if (recent) str(R.string.recently_watched) else name ?: str(R.string.no_group)
 
 enum class Overlay { NONE, INFO, INFO_FULL, BANNER, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
@@ -154,7 +154,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { store.catchupUrls(ch.url, p.start, p.stop, tz) }.getOrDefault(emptyList())
             }
             if (candidates.isEmpty()) {
-                _ui.update { it.copy(message = "Diese Sendung ist nicht (mehr) im Archiv") }
+                _ui.update { it.copy(message = str(R.string.this_programme_is_not_or)) }
                 return@launch
             }
             val item = VodItem(VodKind.MOVIE, "0", "${displayName(ch.name).name} · ${p.title}", ch.logo, null, null, null, p.description, candidates.first())
@@ -237,11 +237,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val started = withContext(Dispatchers.IO) {
                 val free = (dir.parentFile ?: dir).usableSpace - TIMESHIFT_KEEP_FREE
                 val maxBytes = minOf(TIMESHIFT_MAX_BYTES, free).coerceAtLeast(0)
-                if (maxBytes < 64L * 1024 * 1024) return@withContext Result.failure(IllegalStateException("Zu wenig freier Speicher"))
+                if (maxBytes < 64L * 1024 * 1024) return@withContext Result.failure(IllegalStateException(str(R.string.not_enough_free_storage)))
                 runCatching { Timeshift.start(ch.url, playlistUrl.orEmpty(), dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong()) }
             }
             val t = started.getOrElse { e ->
-                _ui.update { it.copy(timeshift = null, paused = false, message = "Timeshift nicht möglich: ${e.message}") }
+                _ui.update { it.copy(timeshift = null, paused = false, message = str(R.string.timeshift_not_possible, e.message)) }
                 playAt(_ui.value.groupIndex, _ui.value.index)
                 return@launch
             }
@@ -250,7 +250,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 val st = withContext(Dispatchers.IO) { t.status() }
                 if (!st.recording) {
-                    _ui.update { it.copy(message = "Timeshift beendet: ${st.error ?: "Verbindung weg"}") }
+                    _ui.update { it.copy(message = str(R.string.timeshift_ended, st.error ?: "Verbindung weg")) }
                     goLive()
                     return@launch
                 }
@@ -277,7 +277,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!st.recording) return@launch
                 delay(250)
             }
-            _ui.update { it.copy(message = "Puffer noch leer – bitte gleich nochmal") }
+            _ui.update { it.copy(message = str(R.string.buffer_still_empty_please_try)) }
         }
     }
 
@@ -347,7 +347,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (candidates.isEmpty()) return@launch playVod(p, startMs)
 
             _engine.value?.stop()
-            _ui.update { it.copy(engine = EngineState(EngineStatus.CONNECTING), message = "Archiv wird gesucht …") }
+            _ui.update { it.copy(engine = EngineState(EngineStatus.CONNECTING), message = str(R.string.searching_archive)) }
             var firstError: String? = null
             val found = withContext(Dispatchers.IO) {
                 candidates.firstOrNull { c ->
@@ -357,7 +357,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
             if (!_ui.value.active || _ui.value.vod != p) return@launch
             if (found == null) {
-                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = "${firstError ?: "Archiv nicht erreichbar"} · ${candidates.size} Varianten geprüft"), message = null) }
+                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = str(R.string.variants_tried, firstError ?: "Archiv nicht erreichbar", candidates.size)), message = null) }
             } else {
                 playVod(p.copy(url = found), startMs)
             }
@@ -416,7 +416,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         playVod(v.copy(episode = next, url = next.url), 0)
-        _ui.update { it.copy(message = "Nächste Folge: ${next.title}") }
+        _ui.update { it.copy(message = str(R.string.next_episode, next.title)) }
     }
 
     private fun updateNextUp() {
@@ -507,7 +507,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 ?: if (groupIndex == cur.groupIndex && cur.channels.isNotEmpty()) cur.channels
                 else withContext(Dispatchers.IO) { loadGroup(g) }
             if (channels.isEmpty()) {
-                _ui.update { it.copy(message = "Gruppe ist leer") }
+                _ui.update { it.copy(message = str(R.string.group_is_empty)) }
                 return@launch
             }
             val idx = index.coerceIn(0, channels.lastIndex)
@@ -559,7 +559,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     val ri = ensureRecentGroup()
                     val recent = _recent.value
                     val r = recent.indexOfFirst { it.url == ch.url }
-                    if (ri >= 0 && r >= 0) playAt(ri, r, recent) else _ui.update { it.copy(message = "Sender nicht mehr in der Liste") }
+                    if (ri >= 0 && r >= 0) playAt(ri, r, recent) else _ui.update { it.copy(message = str(R.string.channel_is_no_longer_in)) }
                 }
             }
         }
@@ -568,7 +568,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun showRecentList() {
         val ri = ensureRecentGroup()
         if (ri < 0) {
-            _ui.update { it.copy(message = "Noch kein Verlauf") }
+            _ui.update { it.copy(message = str(R.string.no_history_yet)) }
             return
         }
         _ui.update { it.copy(overlay = Overlay.LIST, listGroupIndex = ri, listChannels = _recent.value) }
@@ -610,7 +610,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun lastChannel() {
         val (g, i) = previous ?: run {
-            _ui.update { it.copy(message = "Noch kein letzter Sender") }
+            _ui.update { it.copy(message = str(R.string.no_last_channel_yet)) }
             return
         }
         playAt(g, i)
@@ -659,7 +659,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val numbered = s.lineup.withIndex().filter { !it.value.special }
         val pos = locateChannelNumber(numbered.map { it.value.count.toUInt() }, n)
         if (pos == null) {
-            _ui.update { it.copy(message = "Kanal $n gibt es nicht") }
+            _ui.update { it.copy(message = str(R.string.channel_does_not_exist, n)) }
             return
         }
         playAt(numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
@@ -721,7 +721,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update {
                 it.copy(
                     prefs = if (it.channel?.url == ch.url) it.prefs.copy(favorite = now) else it.prefs,
-                    message = if (now) "★ $name zu Favoriten hinzugefügt" else "$name aus Favoriten entfernt",
+                    message = if (now) str(R.string.added_to_favourites, name) else str(R.string.removed_from_favourites, name),
                 )
             }
         }
