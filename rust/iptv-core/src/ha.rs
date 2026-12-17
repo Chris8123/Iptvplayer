@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -190,14 +191,14 @@ pub fn check_config(mut c: HaConfig) -> Result<HaConfig, CoreError> {
         && c.host.len() <= 253
         && c.host.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':'));
     if !host_ok {
-        return Err(ha_err("Ungültiger Broker-Name (nur Buchstaben, Ziffern, Punkt, Bindestrich)"));
+        return Err(ha_err(t("Ungültiger Broker-Name (nur Buchstaben, Ziffern, Punkt, Bindestrich)", "Invalid broker name (letters, digits, dot, hyphen only)")));
     }
     if c.port == 0 {
-        return Err(ha_err("Ungültiger Port"));
+        return Err(ha_err(t("Ungültiger Port", "Invalid port")));
     }
     let id_ok = (6..=32).contains(&c.device_id.len()) && c.device_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     if !id_ok {
-        return Err(ha_err("Ungültige Geräte-ID"));
+        return Err(ha_err(t("Ungültige Geräte-ID", "Invalid device ID")));
     }
     c.device_name = clean_text(c.device_name.trim(), 40);
     if c.device_name.is_empty() {
@@ -206,12 +207,12 @@ pub fn check_config(mut c: HaConfig) -> Result<HaConfig, CoreError> {
     c.username = c.username.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
     c.password = c.password.filter(|p| !p.is_empty());
     if c.username.as_ref().is_some_and(|u| u.len() > 256) || c.password.as_ref().is_some_and(|p| p.len() > 256) {
-        return Err(ha_err("Benutzername/Passwort zu lang"));
+        return Err(ha_err(t("Benutzername/Passwort zu lang", "Username/password too long")));
     }
     if let HaTls::Pinned { sha256_hex } = &c.tls {
         let hex: String = sha256_hex.chars().filter(|ch| !matches!(ch, ':' | ' ')).collect::<String>().to_ascii_lowercase();
         if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(ha_err("Fingerabdruck muss 64 Hex-Zeichen (SHA-256) haben"));
+            return Err(ha_err(t("Fingerabdruck muss 64 Hex-Zeichen (SHA-256) haben", "Fingerprint must be 64 hex characters (SHA-256)")));
         }
         c.tls = HaTls::Pinned { sha256_hex: hex };
     }
@@ -234,18 +235,18 @@ pub fn is_home_network(ip: IpAddr) -> bool {
 pub fn resolve_home(host: &str, port: u16) -> Result<Vec<SocketAddr>, CoreError> {
     let addrs: Vec<SocketAddr> = (host, port)
         .to_socket_addrs()
-        .map_err(|_| ha_err("Broker nicht gefunden (Name/IP prüfen)"))?
+        .map_err(|_| ha_err(t("Broker nicht gefunden (Name/IP prüfen)", "Broker not found (check name/IP)")))?
         .take(8)
         .collect();
     if addrs.is_empty() {
-        return Err(ha_err("Broker nicht gefunden (Name/IP prüfen)"));
+        return Err(ha_err(t("Broker nicht gefunden (Name/IP prüfen)", "Broker not found (check name/IP)")));
     }
     #[cfg(test)]
     if port == tests::LOOPBACK_PORT.load(Ordering::SeqCst) && addrs.iter().all(|a| a.ip().is_loopback()) {
         return Ok(addrs);
     }
     if addrs.iter().any(|a| !is_home_network(a.ip())) {
-        return Err(ha_err("Broker liegt nicht im Heimnetz – aus Sicherheitsgründen gesperrt"));
+        return Err(ha_err(t("Broker liegt nicht im Heimnetz – aus Sicherheitsgründen gesperrt", "Broker is not on the home network – blocked for security")));
     }
     Ok(addrs)
 }
@@ -323,7 +324,7 @@ pub(crate) fn take_packet(buf: &mut VecDeque<u8>) -> Result<Option<(u8, Vec<u8>)
         let Some(&b) = buf.get(i) else { return Ok(None) };
         len += usize::from(b & 0x7f) * mult;
         if len > MAX_PACKET {
-            return Err(ha_err("Broker schickte ein zu großes Paket"));
+            return Err(ha_err(t("Broker schickte ein zu großes Paket", "Broker sent a packet that is too large")));
         }
         i += 1;
         if b & 0x80 == 0 {
@@ -331,7 +332,7 @@ pub(crate) fn take_packet(buf: &mut VecDeque<u8>) -> Result<Option<(u8, Vec<u8>)
         }
         mult *= 128;
         if i > 4 {
-            return Err(ha_err("Ungültiges MQTT-Paket"));
+            return Err(ha_err(t("Ungültiges MQTT-Paket", "Invalid MQTT packet")));
         }
     }
     if buf.len() < i + len {
@@ -472,7 +473,7 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     let avail = format!("{base}/availability");
     let state = format!("{base}/state");
     let mut out = Vec::new();
-    let mut add = |component: &str, obj: &str, name: &str, mut extra: serde_json::Value| {
+    let mut add = |component: &str, obj: &str, name: String, mut extra: serde_json::Value| {
         let o = extra.as_object_mut().expect("Objekt");
         o.insert("name".into(), json!(name));
         o.insert("unique_id".into(), json!(format!("iptvplayer_{id}_{obj}")));
@@ -482,33 +483,33 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
         o.insert("device".into(), device.clone());
         out.push((format!("homeassistant/{component}/iptvplayer_{id}/{obj}/config"), extra.to_string()));
     };
-    add("sensor", "status", "Zustand", json!({"state_topic": state, "value_template": "{{ value_json.status }}", "icon": "mdi:television-play"}));
-    add("sensor", "channel", "Sender", json!({"state_topic": state, "value_template": "{{ value_json.channel }}",
+    add("sensor", "status", t("Zustand", "State"), json!({"state_topic": state, "value_template": "{{ value_json.status }}", "icon": "mdi:television-play"}));
+    add("sensor", "channel", t("Sender","Channel"), json!({"state_topic": state, "value_template": "{{ value_json.channel }}",
         "json_attributes_topic": state, "icon": "mdi:television-classic"}));
-    add("sensor", "programme", "Sendung", json!({"state_topic": state, "value_template": "{{ value_json.programme }}", "icon": "mdi:television-guide"}));
-    add("sensor", "title", "Titel", json!({"state_topic": state, "value_template": "{{ value_json.title }}", "icon": "mdi:movie-open"}));
-    add("text", "select_channel", "Sender wählen", json!({"command_topic": format!("{base}/set/channel"), "max": MAX_NAME, "icon": "mdi:numeric"}));
+    add("sensor", "programme", t("Sendung","Programme"), json!({"state_topic": state, "value_template": "{{ value_json.programme }}", "icon": "mdi:television-guide"}));
+    add("sensor", "title", t("Titel","Title"), json!({"state_topic": state, "value_template": "{{ value_json.title }}", "icon": "mdi:movie-open"}));
+    add("text", "select_channel", t("Sender wählen", "Select channel"), json!({"command_topic": format!("{base}/set/channel"), "max": MAX_NAME, "icon": "mdi:numeric"}));
     for (obj, name, icon) in [
-        ("play_pause", "Play/Pause", "mdi:play-pause"),
-        ("stop", "Stop", "mdi:stop"),
-        ("next", "Sender weiter", "mdi:skip-next"),
-        ("previous", "Sender zurück", "mdi:skip-previous"),
+        ("play_pause", "Play/Pause".to_string(), "mdi:play-pause"),
+        ("stop", "Stop".to_string(), "mdi:stop"),
+        ("next", t("Sender weiter", "Next channel"), "mdi:skip-next"),
+        ("previous", t("Sender zurück", "Previous channel"), "mdi:skip-previous"),
     ] {
-        add("button", obj, name, json!({"command_topic": format!("{base}/set/{obj}"), "payload_press": "PRESS", "icon": icon}));
+        add("button", obj, name.clone(), json!({"command_topic": format!("{base}/set/{obj}"), "payload_press": "PRESS", "icon": icon}));
     }
-    add("number", "volume", "Lautstärke", json!({"command_topic": format!("{base}/set/volume"), "state_topic": state,
+    add("number", "volume", t("Lautstärke", "Volume"), json!({"command_topic": format!("{base}/set/volume"), "state_topic": state,
         "value_template": "{{ value_json.volume }}", "min": 0, "max": 100, "step": 1, "unit_of_measurement": "%", "icon": "mdi:volume-high"}));
-    add("sensor", "progress", "Fortschritt", json!({"state_topic": state, "value_template": "{{ value_json.progress }}",
+    add("sensor", "progress", t("Fortschritt", "Progress"), json!({"state_topic": state, "value_template": "{{ value_json.progress }}",
         "unit_of_measurement": "%", "icon": "mdi:progress-clock"}));
-    add("image", "logo", "Senderlogo", json!({"url_topic": state, "url_template": "{{ value_json.logo }}"}));
-    add("binary_sensor", "provider", "Anbieter-Verbindung", json!({"state_topic": state, "value_template": "{{ value_json.provider }}",
+    add("image", "logo", t("Senderlogo", "Channel logo"), json!({"url_topic": state, "url_template": "{{ value_json.logo }}"}));
+    add("binary_sensor", "provider", t("Anbieter-Verbindung", "Provider connection"), json!({"state_topic": state, "value_template": "{{ value_json.provider }}",
         "device_class": "connectivity"}));
-    add("sensor", "watch_today", "Sehdauer heute", json!({"state_topic": state, "value_template": "{{ value_json.watch_minutes_today }}",
+    add("sensor", "watch_today", t("Sehdauer heute", "Watch time today"), json!({"state_topic": state, "value_template": "{{ value_json.watch_minutes_today }}",
         "unit_of_measurement": "min", "device_class": "duration", "state_class": "total_increasing", "icon": "mdi:timer-outline"}));
-    add("sensor", "favourite", "Lieblingssender (30 Tage)", json!({"state_topic": state, "value_template": "{{ value_json.favourite_channel }}",
+    add("sensor", "favourite", t("Lieblingssender (30 Tage)", "Favourite channel (30 days)"), json!({"state_topic": state, "value_template": "{{ value_json.favourite_channel }}",
         "icon": "mdi:heart"}));
-    add("notify", "notify", "Hinweis im Bild", json!({"command_topic": format!("{base}/set/notify"), "icon": "mdi:message-alert"}));
-    add("event", "reminder", "Erinnerung", json!({"state_topic": format!("{base}/reminder"), "event_types": ["reminder"], "icon": "mdi:bell-ring"}));
+    add("notify", "notify", t("Hinweis im Bild", "On-screen notice"), json!({"command_topic": format!("{base}/set/notify"), "icon": "mdi:message-alert"}));
+    add("event", "reminder", t("Erinnerung", "Reminder"), json!({"state_topic": format!("{base}/reminder"), "event_types": ["reminder"], "icon": "mdi:bell-ring"}));
     out
 }
 
@@ -530,9 +531,9 @@ fn open_conn(cfg: &HaConfig) -> Result<Box<dyn Conn>, CoreError> {
     }
     let tcp = tcp.ok_or_else(|| {
         ha_err(match last.map(|e| e.kind()) {
-            Some(ErrorKind::ConnectionRefused) => "Broker lehnt ab (Port prüfen)",
-            Some(ErrorKind::TimedOut) => "Broker antwortet nicht (Zeitüberschreitung)",
-            _ => "Keine Verbindung zum Broker",
+            Some(ErrorKind::ConnectionRefused) => t("Broker lehnt ab (Port prüfen)", "Broker refused (check port)"),
+            Some(ErrorKind::TimedOut) => t("Broker antwortet nicht (Zeitüberschreitung)", "Broker not responding (timeout)"),
+            _ => t("Keine Verbindung zum Broker", "No connection to broker"),
         })
     })?;
     tcp.set_read_timeout(Some(Duration::from_millis(200))).ok();
@@ -542,8 +543,8 @@ fn open_conn(cfg: &HaConfig) -> Result<Box<dyn Conn>, CoreError> {
         HaTls::Off => Ok(Box::new(tcp)),
         tls => {
             let conf = tls_config(tls)?;
-            let name = rustls::pki_types::ServerName::try_from(cfg.host.clone()).map_err(|_| ha_err("Ungültiger Broker-Name für TLS"))?;
-            let mut conn = rustls::ClientConnection::new(Arc::new(conf), name).map_err(|_| ha_err("TLS konnte nicht starten"))?;
+            let name = rustls::pki_types::ServerName::try_from(cfg.host.clone()).map_err(|_| ha_err(t("Ungültiger Broker-Name für TLS", "Invalid broker name for TLS")))?;
+            let mut conn = rustls::ClientConnection::new(Arc::new(conf), name).map_err(|_| ha_err(t("TLS konnte nicht starten", "TLS could not start")))?;
 
             let mut tcp = tcp;
             tcp.set_read_timeout(Some(Duration::from_secs(10))).ok();
@@ -563,7 +564,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 fn tls_config(tls: &HaTls) -> Result<rustls::ClientConfig, CoreError> {
     let builder = rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
-        .map_err(|_| ha_err("TLS nicht verfügbar"))?;
+        .map_err(|_| ha_err(t("TLS nicht verfügbar", "TLS unavailable")))?;
     Ok(match tls {
         HaTls::Pinned { sha256_hex } => builder
             .dangerous()
@@ -598,7 +599,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedVerifier {
         if cert_fingerprint(end_entity.as_ref()) == self.pin {
             Ok(rustls::client::danger::ServerCertVerified::assertion())
         } else {
-            Err(rustls::Error::General("Fingerabdruck passt nicht".into()))
+            Err(rustls::Error::General(t("Fingerabdruck passt nicht", "Fingerprint mismatch")))
         }
     }
     fn verify_tls12_signature(
@@ -625,10 +626,10 @@ impl rustls::client::danger::ServerCertVerifier for PinnedVerifier {
 fn fill(conn: &mut dyn Conn, buf: &mut VecDeque<u8>) -> Result<bool, CoreError> {
     let mut tmp = [0u8; 4096];
     match conn.read(&mut tmp) {
-        Ok(0) => Err(ha_err("Broker hat die Verbindung getrennt")),
+        Ok(0) => Err(ha_err(t("Broker hat die Verbindung getrennt", "Broker closed the connection"))),
         Ok(n) => {
             if buf.len() + n > 2 * MAX_PACKET {
-                return Err(ha_err("Broker schickt zu viele Daten"));
+                return Err(ha_err(t("Broker schickt zu viele Daten", "Broker sends too much data")));
             }
             buf.extend(&tmp[..n]);
             Ok(true)
@@ -641,11 +642,11 @@ fn fill(conn: &mut dyn Conn, buf: &mut VecDeque<u8>) -> Result<bool, CoreError> 
 fn tls_or_io(e: &std::io::Error) -> CoreError {
     let inner = e.get_ref().map(|i| i.to_string()).unwrap_or_default();
     if inner.contains("Fingerabdruck") {
-        ha_err("TLS: Zertifikat passt nicht zum hinterlegten Fingerabdruck")
+        ha_err(t("TLS: Zertifikat passt nicht zum hinterlegten Fingerabdruck", "TLS: certificate does not match the stored fingerprint"))
     } else if e.get_ref().is_some_and(|i| i.is::<rustls::Error>()) {
-        ha_err("TLS-Fehler (Zertifikat ungültig oder Broker ohne TLS)")
+        ha_err(t("TLS-Fehler (Zertifikat ungültig oder Broker ohne TLS)", "TLS error (invalid certificate or broker without TLS)"))
     } else {
-        ha_err("Verbindung zum Broker abgebrochen")
+        ha_err(t("Verbindung zum Broker abgebrochen", "Connection to broker aborted"))
     }
 }
 
@@ -656,7 +657,7 @@ fn wait_for(conn: &mut dyn Conn, buf: &mut VecDeque<u8>, timeout: Duration) -> R
             return Ok(p);
         }
         if Instant::now() > until {
-            return Err(ha_err("Broker antwortet nicht (kein MQTT?)"));
+            return Err(ha_err(t("Broker antwortet nicht (kein MQTT?)", "Broker not responding (not MQTT?)")));
         }
         fill(conn, buf)?;
     }
@@ -687,7 +688,7 @@ fn run(cfg: HaConfig, listener: Arc<dyn HaListener>, stop: Arc<AtomicBool>, rx: 
         }
         match r {
             Ok(()) => {
-                listener.on_connection(false, "Getrennt".into());
+                listener.on_connection(false, t("Getrennt", "Disconnected"));
                 break;
             }
             Err(e) => listener.on_connection(false, e.to_string()),
@@ -716,13 +717,13 @@ fn session(
     let mut buf = VecDeque::new();
     let (h, body) = wait_for(&mut *conn, &mut buf, Duration::from_secs(10))?;
     if h != 0x20 || body.len() != 2 {
-        return Err(ha_err("Kein MQTT-Broker an dieser Adresse"));
+        return Err(ha_err(t("Kein MQTT-Broker an dieser Adresse", "No MQTT broker at this address")));
     }
     match body[1] {
         0 => {}
-        4 | 5 => return Err(ha_err("Broker: Benutzername/Passwort falsch oder nicht berechtigt")),
-        2 => return Err(ha_err("Broker lehnt die Geräte-ID ab")),
-        _ => return Err(ha_err("Broker lehnt die Verbindung ab")),
+        4 | 5 => return Err(ha_err(t("Broker: Benutzername/Passwort falsch oder nicht berechtigt", "Broker: wrong username/password or not authorised"))),
+        2 => return Err(ha_err(t("Broker lehnt die Geräte-ID ab", "Broker rejects the device ID"))),
+        _ => return Err(ha_err(t("Broker lehnt die Verbindung ab", "Broker refuses the connection"))),
     }
     *connected = true;
     for (topic, payload) in discovery_messages(cfg) {
@@ -733,7 +734,7 @@ fn session(
     if let Some(s) = last.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         w(&mut conn, &publish_packet(&format!("{base}/state"), s.as_bytes(), true))?;
     }
-    listener.on_connection(true, format!("Verbunden mit {}", cfg.host));
+    listener.on_connection(true, format!("{} {}", t("Verbunden mit", "Connected to"), cfg.host));
 
     let mut rate = RateLimit(VecDeque::new());
     let mut last_rx = Instant::now();
@@ -768,7 +769,7 @@ fn session(
                     }
                 }
                 9 if body.get(2) == Some(&0x80) => {
-                    return Err(ha_err("Broker verweigert das Abo (Berechtigungen/ACL prüfen)"));
+                    return Err(ha_err(t("Broker verweigert das Abo (Berechtigungen/ACL prüfen)", "Broker denies the subscription (check permissions/ACL)")));
                 }
                 _ => {}
             }
@@ -778,7 +779,7 @@ fn session(
             last_ping = Instant::now();
         }
         if last_rx.elapsed() >= DEAD_AFTER {
-            return Err(ha_err("Broker antwortet nicht mehr"));
+            return Err(ha_err(t("Broker antwortet nicht mehr", "Broker no longer responding")));
         }
     }
 }

@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -223,7 +225,7 @@ class PlayerEngine(
     }
 
     private val stableRunnable = Runnable { attempt = 0 }
-    private val stallRunnable = Runnable { if (!released && source != null) scheduleReconnect("Stream hängt") }
+    private val stallRunnable = Runnable { if (!released && source != null) scheduleReconnect(str(R.string.stream_stalled)) }
     private val reconnectRunnable = Runnable { startSource(keepAttempt = true) }
 
     private val listener = object : Player.Listener {
@@ -240,7 +242,7 @@ class PlayerEngine(
                     if (player.playWhenReady) handler.postDelayed(stallRunnable, STALL_TIMEOUT_MS)
                 }
 
-                Player.STATE_ENDED -> if (isVod) onEnded?.invoke() else scheduleReconnect("Stream beendet")
+                Player.STATE_ENDED -> if (isVod) onEnded?.invoke() else scheduleReconnect(str(R.string.stream_ended))
                 else -> Unit
             }
         }
@@ -357,31 +359,31 @@ class PlayerEngine(
 
     companion object {
         const val USER_AGENT = "IPTVPlayer/0.3"
-        private const val BLOCKED_REDIRECT = "Unsichere Weiterleitung blockiert"
-        private const val BLOCKED_TARGET = "Ziel-Adresse ist nicht erlaubt"
+        private const val BLOCKED_REDIRECT = "blocked_redirect"
+        private const val BLOCKED_TARGET = "blocked_target"
 
         fun describe(e: PlaybackException): String {
             val cause = e.cause
             return when {
                 cause is HttpDataSource.InvalidResponseCodeException -> when (cause.responseCode) {
-                    401, 403 -> "Zugriff verweigert (HTTP ${cause.responseCode}) – evtl. maximale Verbindungen erreicht"
-                    404 -> "Sender nicht gefunden (HTTP 404)"
-                    else -> "Server-Fehler (HTTP ${cause.responseCode})"
+                    401, 403 -> str(R.string.access_denied_http_maximum_connections, cause.responseCode)
+                    404 -> str(R.string.channel_not_found_http_404)
+                    else -> str(R.string.server_error_http, cause.responseCode)
                 }
-                e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Keine Verbindung zum Server"
-                e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Zeitüberschreitung der Verbindung"
-                e.errorCode in 3000..3999 -> "Stream-Format wird nicht unterstützt oder ist beschädigt"
-                e.errorCode in 4000..4999 -> "Decoder-Fehler – im Menü auf Software-Decoder umschalten"
-                generateSequence(e as Throwable) { it.cause }.any { it.message == BLOCKED_REDIRECT } -> BLOCKED_REDIRECT
-                generateSequence(e as Throwable) { it.cause }.any { it.message == BLOCKED_TARGET } -> BLOCKED_TARGET
-                else -> "Wiedergabefehler (${e.errorCodeName})"
+                e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> str(R.string.no_connection_to_the_server)
+                e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> str(R.string.connection_timed_out)
+                e.errorCode in 3000..3999 -> str(R.string.stream_format_is_unsupported_or)
+                e.errorCode in 4000..4999 -> str(R.string.decoder_error_switch_to_software)
+                generateSequence(e as Throwable) { it.cause }.any { it.message == BLOCKED_REDIRECT } -> str(R.string.insecure_redirect_blocked)
+                generateSequence(e as Throwable) { it.cause }.any { it.message == BLOCKED_TARGET } -> str(R.string.target_address_is_not_allowed)
+                else -> str(R.string.playback_error, e.errorCodeName)
             }
         }
     }
 }
 
 internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (encoding) {
-    C.ENCODING_AC3 -> "Dolby Digital → HDMI"
+    C.ENCODING_AC3 -> str(R.string.dolby_digital_hdmi)
     C.ENCODING_E_AC3 -> "Dolby Digital Plus → HDMI"
     C.ENCODING_E_AC3_JOC -> "Dolby Atmos → HDMI"
     C.ENCODING_AC4 -> "Dolby AC-4 → HDMI"
@@ -392,7 +394,7 @@ internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (enco
         2 -> "PCM Stereo"
         6 -> "PCM 5.1"
         8 -> "PCM 7.1"
-        else -> "PCM $channels Kanäle"
+        else -> str(R.string.pcm_channels, channels)
     }
 }
 
@@ -411,7 +413,7 @@ private class LocalOrNetworkDataSource(private val network: DataSource, private 
         val target = if (uri.scheme == "file") {
             val path = java.io.File(uri.path ?: "").canonicalFile
             val dir = allowedDir.canonicalFile
-            if (!path.path.startsWith(dir.path + java.io.File.separator)) throw IOException("Lokale Datei nicht erlaubt")
+            if (!path.path.startsWith(dir.path + java.io.File.separator)) throw IOException(str(R.string.local_file_not_allowed))
             file
         } else {
             network

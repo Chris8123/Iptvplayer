@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::sync::Mutex;
 
 const LOCK_MS: u32 = 1000;
@@ -120,11 +121,11 @@ impl State {
     fn view(&self) -> AntennaView {
         let signal = if self.found { 1.0 } else { self.signal() };
         let hint = match signal {
-            _ if self.found => "Empfang perfekt! OK = nächster Sender",
-            s if s >= LOCK_LEVEL => "Fast … ruhig halten",
-            s if s >= 0.5 => "Gutes Signal, nur noch ein Stück",
-            s if s > 0.0 => "Da ist etwas …",
-            _ => "Kein Signal – Antenne drehen",
+            _ if self.found => t("Empfang perfekt! OK = nächster Sender", "Perfect reception! OK = next channel"),
+            s if s >= LOCK_LEVEL => t("Fast … ruhig halten", "Almost … hold steady"),
+            s if s >= 0.5 => t("Gutes Signal, nur noch ein Stück", "Good signal, just a little more"),
+            s if s > 0.0 => t("Da ist etwas …", "Something is there …"),
+            _ => t("Kein Signal – Antenne drehen", "No signal – turn the antenna"),
         };
         AntennaView {
             angle: self.angle,
@@ -132,7 +133,7 @@ impl State {
             lock: (self.held_ms as f32 / LOCK_MS as f32).min(1.0),
             found: self.found,
             round: self.round,
-            hint: hint.to_string(),
+            hint,
         }
     }
 }

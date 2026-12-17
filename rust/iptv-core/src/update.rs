@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -136,23 +137,23 @@ fn limits(max_bytes: u64, total: Duration) -> FetchLimits {
 
 fn check_url(src: &Source, url: &Url) -> Result<(), CoreError> {
     if src.require_https && url.scheme() != "https" {
-        return Err(err("Update: nur HTTPS erlaubt"));
+        return Err(err(t("Update: nur HTTPS erlaubt", "Update: HTTPS only")));
     }
     if url.scheme() != "https" && url.scheme() != "http" {
-        return Err(err("Update: ungültige Adresse"));
+        return Err(err(t("Update: ungültige Adresse", "Update: invalid address")));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(err("Update: ungültige Adresse"));
+        return Err(err(t("Update: ungültige Adresse", "Update: invalid address")));
     }
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     if !src.allowed_hosts.contains(&host) {
-        return Err(err(format!("Update: Weiterleitung zu fremdem Server ({host}) blockiert")));
+        return Err(err(t(&format!("Update: Weiterleitung zu fremdem Server ({host}) blockiert"), &format!("Update: redirect to foreign server ({host}) blocked"))));
     }
     Ok(())
 }
 
 fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) -> Result<(ureq::BodyReader<'static>, Option<u64>), CoreError> {
-    let mut url = Url::parse(start).map_err(|_| err("Update: ungültige Adresse"))?;
+    let mut url = Url::parse(start).map_err(|_| err(t("Update: ungültige Adresse", "Update: invalid address")))?;
     for _ in 0..=MAX_REDIRECTS {
         check_url(src, &url)?;
         let resp = agent
@@ -166,18 +167,18 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| err(format!("Update: Server antwortete mit HTTP {status}")))?;
-            url = url.join(loc).map_err(|_| err("Update: ungültige Weiterleitung"))?;
+                .ok_or_else(|| err(t(&format!("Update: Server antwortete mit HTTP {status}"), &format!("Update: server answered with HTTP {status}"))))?;
+            url = url.join(loc).map_err(|_| err(t("Update: ungültige Weiterleitung", "Update: invalid redirect")))?;
             continue;
         }
         if status == 404 {
-            return Err(err("Update: kein Release gefunden"));
+            return Err(err(t("Update: kein Release gefunden", "Update: no release found")));
         }
         if status == 403 || status == 429 {
-            return Err(err("Update: GitHub-Abfragegrenze erreicht, später erneut versuchen"));
+            return Err(err(t("Update: GitHub-Abfragegrenze erreicht, später erneut versuchen", "Update: GitHub rate limit reached, try again later")));
         }
         if !(200..300).contains(&status) {
-            return Err(err(format!("Update: Server antwortete mit HTTP {status}")));
+            return Err(err(t(&format!("Update: Server antwortete mit HTTP {status}"), &format!("Update: server answered with HTTP {status}"))));
         }
         let len = resp
             .headers()
@@ -185,30 +186,30 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         if len.is_some_and(|l| l > max_bytes) {
-            return Err(err("Update: Datei zu groß"));
+            return Err(err(t("Update: Datei zu groß", "Update: file too large")));
         }
 
         let reader = resp.into_body().into_with_config().limit(max_bytes + 1).reader();
         return Ok((reader, len));
     }
-    Err(err("Update: zu viele Weiterleitungen"))
+    Err(err(t("Update: zu viele Weiterleitungen", "Update: too many redirects")))
 }
 
-fn kind(e: &ureq::Error) -> &'static str {
+fn kind(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::Timeout(_) => "Zeitüberschreitung",
-        ureq::Error::HostNotFound => "Server nicht gefunden",
-        ureq::Error::ConnectionFailed => "Verbindung fehlgeschlagen",
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "TLS-Fehler",
-        _ => "Verbindungsfehler",
+        ureq::Error::Timeout(_) => t("Zeitüberschreitung", "Timed out"),
+        ureq::Error::HostNotFound => t("Server nicht gefunden", "Server not found"),
+        ureq::Error::ConnectionFailed => t("Verbindung fehlgeschlagen", "Connection failed"),
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => t("TLS-Fehler", "TLS error"),
+        _ => t("Verbindungsfehler", "Connection error"),
     }
 }
 
 fn read_limited(mut r: impl Read, max: u64) -> Result<Vec<u8>, CoreError> {
     let mut data = Vec::new();
-    r.by_ref().take(max + 1).read_to_end(&mut data).map_err(|_| err("Update: Lesefehler"))?;
+    r.by_ref().take(max + 1).read_to_end(&mut data).map_err(|_| err(t("Update: Lesefehler", "Update: read error")))?;
     if data.len() as u64 > max {
-        return Err(err("Update: Antwort zu groß"));
+        return Err(err(t("Update: Antwort zu groß", "Update: response too large")));
     }
     Ok(data)
 }
@@ -240,16 +241,16 @@ fn parse_sha256_file(data: &[u8], apk_name: &str) -> Option<String> {
 }
 
 pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateInfo>, CoreError> {
-    let current = parse_version(current_version).ok_or_else(|| err("Update: eigene Version unlesbar"))?;
+    let current = parse_version(current_version).ok_or_else(|| err(t("Update: eigene Version unlesbar", "Update: own version unreadable")))?;
     let agent = make_agent(&limits(MAX_API_BYTES, Duration::from_secs(30)));
     let (r, _) = open(&agent, src, &src.api_url, "application/vnd.github+json", MAX_API_BYTES)?;
     let body = read_limited(r, MAX_API_BYTES)?;
-    let rel: Release = serde_json::from_slice(&body).map_err(|_| err("Update: Antwort von GitHub unlesbar"))?;
+    let rel: Release = serde_json::from_slice(&body).map_err(|_| err(t("Update: Antwort von GitHub unlesbar", "Update: GitHub response unreadable")))?;
     if rel.draft || rel.prerelease {
         return Ok(None);
     }
     let Some(version) = parse_version(&rel.tag_name) else {
-        return Err(err("Update: Versionsnummer des Releases unlesbar"));
+        return Err(err(t("Update: Versionsnummer des Releases unlesbar", "Update: release version number unreadable")));
     };
     if !is_newer(&version, &current) {
         return Ok(None);
@@ -261,19 +262,19 @@ pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateIn
         .iter()
         .filter(|a| a.name.ends_with(".apk") && !a.name.contains("debug") && asset_ok(src, &tag, a))
         .min_by_key(|a| a.name.len())
-        .ok_or_else(|| err("Update: Release enthält keine APK"))?;
+        .ok_or_else(|| err(t("Update: Release enthält keine APK", "Update: release contains no APK")))?;
     if apk.size == 0 || apk.size > MAX_APK_BYTES {
-        return Err(err("Update: APK-Größe ungültig"));
+        return Err(err(t("Update: APK-Größe ungültig", "Update: invalid APK size")));
     }
     let sha_name = format!("{}.sha256", apk.name);
     let sha_asset = rel
         .assets
         .iter()
         .find(|a| a.name == sha_name && asset_ok(src, &tag, a))
-        .ok_or_else(|| err("Update: Prüfsumme (.sha256) fehlt im Release – Update abgelehnt"))?;
+        .ok_or_else(|| err(t("Update: Prüfsumme (.sha256) fehlt im Release – Update abgelehnt", "Update: checksum (.sha256) missing in release – update rejected")))?;
     let (r, _) = open(&agent, src, &sha_asset.browser_download_url, "application/octet-stream", MAX_SHA_BYTES)?;
     let sha_data = read_limited(r, MAX_SHA_BYTES)?;
-    let sha256 = parse_sha256_file(&sha_data, &apk.name).ok_or_else(|| err("Update: Prüfsummen-Datei ungültig"))?;
+    let sha256 = parse_sha256_file(&sha_data, &apk.name).ok_or_else(|| err(t("Update: Prüfsummen-Datei ungültig", "Update: invalid checksum file")))?;
     Ok(Some(UpdateInfo {
         version: version.iter().map(u32::to_string).collect::<Vec<_>>().join("."),
         notes: clean_notes(rel.body.as_deref().unwrap_or("")),
@@ -285,50 +286,50 @@ pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateIn
 
 pub fn download_with(src: &Source, info: &UpdateInfo, dest: &Path, progress: &dyn UpdateProgress) -> Result<(), CoreError> {
     if !in_own_repo(src, &info.apk_url) || !info.apk_url.ends_with(".apk") {
-        return Err(err("Update: APK-Adresse nicht erlaubt"));
+        return Err(err(t("Update: APK-Adresse nicht erlaubt", "Update: APK address not allowed")));
     }
     if info.apk_size == 0 || info.apk_size > MAX_APK_BYTES {
-        return Err(err("Update: APK-Größe ungültig"));
+        return Err(err(t("Update: APK-Größe ungültig", "Update: invalid APK size")));
     }
     let expected = info.sha256.to_ascii_lowercase();
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(err("Update: Prüfsumme ungültig"));
+        return Err(err(t("Update: Prüfsumme ungültig", "Update: invalid checksum")));
     }
     let part = dest.with_extension("part");
     let result = (|| {
         let agent = make_agent(&limits(info.apk_size, Duration::from_secs(900)));
         let (mut r, len) = open(&agent, src, &info.apk_url, "application/octet-stream", info.apk_size)?;
         if len.is_some_and(|l| l != info.apk_size) {
-            return Err(err("Update: Dateigröße stimmt nicht"));
+            return Err(err(t("Update: Dateigröße stimmt nicht", "Update: file size mismatch")));
         }
-        let mut f = std::fs::File::create(&part).map_err(|_| err("Update: Datei kann nicht angelegt werden"))?;
+        let mut f = std::fs::File::create(&part).map_err(|_| err(t("Update: Datei kann nicht angelegt werden", "Update: file cannot be created")))?;
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
         let mut done: u64 = 0;
         loop {
-            let n = r.read(&mut buf).map_err(|_| err("Update: Download abgebrochen (Netzwerk)"))?;
+            let n = r.read(&mut buf).map_err(|_| err(t("Update: Download abgebrochen (Netzwerk)", "Update: download aborted (network)")))?;
             if n == 0 {
                 break;
             }
             done += n as u64;
             if done > info.apk_size {
-                return Err(err("Update: Datei größer als angekündigt"));
+                return Err(err(t("Update: Datei größer als angekündigt", "Update: file larger than announced")));
             }
             hasher.update(&buf[..n]);
-            f.write_all(&buf[..n]).map_err(|_| err("Update: Speicher voll?"))?;
+            f.write_all(&buf[..n]).map_err(|_| err(t("Update: Speicher voll?", "Update: storage full?")))?;
             if !progress.on_progress(done, info.apk_size) {
-                return Err(err("Update abgebrochen"));
+                return Err(err(t("Update abgebrochen", "Update cancelled")));
             }
         }
         if done != info.apk_size {
-            return Err(err("Update: Download unvollständig"));
+            return Err(err(t("Update: Download unvollständig", "Update: download incomplete")));
         }
-        f.sync_all().map_err(|_| err("Update: Schreibfehler"))?;
+        f.sync_all().map_err(|_| err(t("Update: Schreibfehler", "Update: write error")))?;
         let got: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if got != expected {
-            return Err(err("Update: Prüfsumme falsch – Datei verworfen"));
+            return Err(err(t("Update: Prüfsumme falsch – Datei verworfen", "Update: wrong checksum – file discarded")));
         }
-        std::fs::rename(&part, dest).map_err(|_| err("Update: Schreibfehler"))?;
+        std::fs::rename(&part, dest).map_err(|_| err(t("Update: Schreibfehler", "Update: write error")))?;
         Ok(())
     })();
     if result.is_err() {

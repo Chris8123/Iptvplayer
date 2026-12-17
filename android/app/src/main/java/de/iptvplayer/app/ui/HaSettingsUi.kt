@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,39 +71,38 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onDone)
-            Text("Home Assistant (MQTT)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
+            Text(str(R.string.home_assistant_mqtt), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 4.dp))
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Status: $status", color = AppColors.textDim, style = MaterialTheme.typography.bodySmall)
+            Text(str(R.string.status, status), color = AppColors.textDim, style = MaterialTheme.typography.bodySmall)
 
             FocusRow(onClick = { s = s.copy(enabled = !s.enabled) }) {
-                Text("Verbindung zu Home Assistant", Modifier.weight(1f).padding(start = 8.dp))
+                Text(str(R.string.connection_to_home_assistant), Modifier.weight(1f).padding(start = 8.dp))
                 Switch(checked = s.enabled, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
             }
             Text(
-                "Die App verbindet sich nur ausgehend mit dem MQTT-Broker in deinem Heimnetz (z. B. Mosquitto-Add-on). " +
-                    "Es wird kein Port geöffnet. Öffentliche Adressen werden abgelehnt.",
+                str(R.string.the_app_only_connects_outbound),
                 style = MaterialTheme.typography.bodySmall, color = AppColors.textDim,
             )
-            OutlinedTextField(s.host, { s = s.copy(host = it.take(253)) }, label = { Text("Broker (IP oder Name)") }, singleLine = true,
+            OutlinedTextField(s.host, { s = s.copy(host = it.take(253)) }, label = { Text(str(R.string.broker_ip_or_name)) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
-            OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
+            OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text(str(R.string.port)) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
-            OutlinedTextField(s.username, { s = s.copy(username = it.take(256)) }, label = { Text("Benutzer") }, singleLine = true,
+            OutlinedTextField(s.username, { s = s.copy(username = it.take(256)) }, label = { Text(str(R.string.user)) }, singleLine = true,
                 keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             OutlinedTextField(password, { password = it.take(256); clearPassword = false },
-                label = { Text(if (hasPassword && !clearPassword) "Passwort (gespeichert)" else "Passwort") },
+                label = { Text(if (hasPassword && !clearPassword) str(R.string.password_saved) else str(R.string.password)) },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             if (hasPassword && password.isEmpty()) {
                 FocusRow(onClick = { clearPassword = !clearPassword }) {
-                    Text("Gespeichertes Passwort löschen", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(str(R.string.delete_saved_password), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
                     Switch(checked = clearPassword, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
                 }
             }
-            Text("Verschlüsselung", style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
+            Text(str(R.string.encryption), style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HaTlsMode.entries.forEach { m ->
                     FilterChip(selected = s.tls == m, onClick = {
@@ -112,14 +113,14 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                 }
             }
             if (s.tls == HaTlsMode.OFF) {
-                Text("Ohne TLS sind Benutzer/Passwort und Befehle im WLAN mitlesbar. Nur im eigenen Heimnetz verwenden.",
+                Text(str(R.string.without_tls_username_password_and),
                     color = AppColors.warning, style = MaterialTheme.typography.bodySmall)
             }
             if (s.tls == HaTlsMode.PINNED) {
-                OutlinedTextField(s.pin, { s = s.copy(pin = it.take(100)) }, label = { Text("SHA-256-Fingerabdruck des Broker-Zertifikats") },
+                OutlinedTextField(s.pin, { s = s.copy(pin = it.take(100)) }, label = { Text(str(R.string.sha_256_fingerprint_of_the)) },
                     singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             }
-            OutlinedTextField(s.deviceName, { s = s.copy(deviceName = it.take(40)) }, label = { Text("Gerätename in Home Assistant") },
+            OutlinedTextField(s.deviceName, { s = s.copy(deviceName = it.take(40)) }, label = { Text(str(R.string.device_name_in_home_assistant)) },
                 placeholder = { Text("IPTV Player") }, singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             Button(onClick = {
                 val save = s.copy(port = port.toIntOrNull() ?: 0)
@@ -134,7 +135,7 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                     hasPassword = withContext(Dispatchers.IO) { ha.hasPassword() }
                     clearPassword = false
                 }
-            }) { Text("Speichern und verbinden") }
+            }) { Text(str(R.string.save_and_connect)) }
             Spacer(Modifier.height(24.dp))
         }
     }

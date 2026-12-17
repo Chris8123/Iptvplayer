@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,17 +33,17 @@ internal fun rememberUpdater(): AppUpdater = (LocalContext.current.applicationCo
 @Composable
 internal fun updateSummary(updater: AppUpdater): String {
     val s by updater.state.collectAsStateWithLifecycle()
-    val v = "Installiert: ${updater.currentVersion}"
+    val v = str(R.string.installed, updater.currentVersion)
     return when (val st = s) {
-        State.Idle -> "$v · OK = jetzt nach Updates suchen"
-        State.Checking -> "$v · Suche läuft …"
-        is State.UpToDate -> "$v · Aktuell"
-        is State.Available -> "$v · Version ${st.info.version} verfügbar – OK zum Installieren"
-        is State.Downloading -> "$v · Lädt ${(st.progress * 100).toInt()} % …"
-        is State.NeedsPermission -> "$v · Installation erlauben, dann erneut OK"
-        is State.Verified -> "$v · Installer wird geöffnet …"
-        is State.Ready -> "$v · Installation von ${st.info.version} gestartet"
-        is State.Failed -> "$v · ⚠ ${st.message}"
+        State.Idle -> str(R.string.ok_check_for_updates_now, v)
+        State.Checking -> str(R.string.checking, v)
+        is State.UpToDate -> str(R.string.up_to_date, v)
+        is State.Available -> str(R.string.version_available_ok_to_install, v, st.info.version)
+        is State.Downloading -> str(R.string.downloading, v, (st.progress * 100).toInt())
+        is State.NeedsPermission -> str(R.string.allow_installation_then_ok_again, v)
+        is State.Verified -> str(R.string.opening_installer, v)
+        is State.Ready -> str(R.string.installation_of_started, v, st.info.version)
+        is State.Failed -> str(R.string.text, v, st.message)
     }
 }
 
@@ -67,77 +69,75 @@ internal fun UpdateDialog(updater: AppUpdater) {
     when (val s = state) {
         is State.Available -> AlertDialog(
             onDismissRequest = updater::later,
-            title = { Text("Update auf Version ${s.info.version}") },
+            title = { Text(str(R.string.update_to_version, s.info.version)) },
             text = {
                 Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                    Text("Installiert ist ${updater.currentVersion}. Download ${"%.1f".format(s.info.apkSize.toLong() / 1_048_576.0)} MB von GitHub.",
+                    Text(str(R.string.installed_is_download_mb_from, updater.currentVersion, "%.1f".format(s.info.apkSize.toLong() / 1_048_576.0)),
                         style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
                     if (s.info.notes.isNotBlank()) Text(s.info.notes, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             },
-            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text("Jetzt installieren") } },
-            dismissButton = { TextButton(updater::later) { Text("Später") } },
+            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text(str(R.string.install_now)) } },
+            dismissButton = { TextButton(updater::later) { Text(str(R.string.later)) } },
         )
         is State.Downloading -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("Update wird geladen …") },
+            title = { Text(str(R.string.downloading_update)) },
             text = {
                 Column {
                     LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
-                    Text("${(s.progress * 100).toInt()} % – danach werden Prüfsumme und Signatur geprüft.",
+                    Text(str(R.string.then_checksum_and_signature_are, (s.progress * 100).toInt()),
                         Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(updater::cancel, Modifier.focusRequester(focus)) { Text("Abbrechen") } },
+            confirmButton = { TextButton(updater::cancel, Modifier.focusRequester(focus)) { Text(str(R.string.cancel)) } },
         )
         is State.NeedsPermission -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Installation erlauben") },
+            title = { Text(str(R.string.allow_installation)) },
             text = {
                 Text(
                     if (s.manual) {
-                        "Fire TV: Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft → " +
-                            "„IPTV Player“ einschalten. Danach hier „Installieren“ wählen."
+                        str(R.string.fire_tv_settings_my_fire)
                     } else {
-                        "Bitte im geöffneten Fenster „Dieser Quelle vertrauen“ / „Aus dieser Quelle zulassen“ für den " +
-                            "IPTV Player einschalten, zurückkehren und „Installieren“ wählen."
+                        str(R.string.in_the_window_that_opened)
                     },
                 )
             },
-            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text("Installieren") } },
-            dismissButton = { TextButton(close) { Text("Abbrechen") } },
+            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text(str(R.string.install)) } },
+            dismissButton = { TextButton(close) { Text(str(R.string.cancel)) } },
         )
         is State.Failed -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Update nicht möglich") },
+            title = { Text(str(R.string.update_not_possible)) },
             text = { Text(s.message) },
             confirmButton = {
                 if (s.info != null) {
-                    TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text("Erneut versuchen") }
+                    TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text(str(R.string.try_again)) }
                 } else {
                     TextButton(close, Modifier.focusRequester(focus)) { Text("OK") }
                 }
             },
-            dismissButton = { if (s.info != null) TextButton(close) { Text("Schließen") } },
+            dismissButton = { if (s.info != null) TextButton(close) { Text(str(R.string.close)) } },
         )
         is State.Ready -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Update ${s.info.version}") },
-            text = { Text("Der Android-Installer wurde geöffnet. Falls er geschlossen wurde, hier erneut starten.") },
-            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text("Installieren") } },
-            dismissButton = { TextButton(close) { Text("Schließen") } },
+            title = { Text(str(R.string.update, s.info.version)) },
+            text = { Text(str(R.string.the_android_installer_was_opened)) },
+            confirmButton = { TextButton({ updater.install(s.info) }, Modifier.focusRequester(focus)) { Text(str(R.string.install)) } },
+            dismissButton = { TextButton(close) { Text(str(R.string.close)) } },
         )
         is State.Verified -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("Update ${s.info.version}") },
-            text = { Text("Geprüft – der Installer wird geöffnet …") },
+            title = { Text(str(R.string.update, s.info.version)) },
+            text = { Text(str(R.string.verified_opening_the_installer)) },
             confirmButton = {},
         )
         State.Checking -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Suche nach Updates …") },
+            title = { Text(str(R.string.checking_for_updates)) },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
-            confirmButton = { TextButton(close, Modifier.focusRequester(focus)) { Text("Ausblenden") } },
+            confirmButton = { TextButton(close, Modifier.focusRequester(focus)) { Text(str(R.string.hide)) } },
         )
         State.Idle, is State.UpToDate -> LaunchedEffect(Unit) { close() }
     }

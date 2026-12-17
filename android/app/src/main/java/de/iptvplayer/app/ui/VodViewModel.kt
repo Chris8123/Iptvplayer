@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,12 +25,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import androidx.annotation.StringRes
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Section(val title: String) { LIVE("Live-TV"), MOVIES("Filme"), SERIES("Serien") }
+enum class Section(@StringRes private val titleRes: Int) {
+    LIVE(R.string.live_tv_2), MOVIES(R.string.movies), SERIES(R.string.series);
+
+    val title: String get() = str(titleRes)
+}
 
 fun Section.kind(): VodKind? = when (this) {
     Section.MOVIES -> VodKind.MOVIE

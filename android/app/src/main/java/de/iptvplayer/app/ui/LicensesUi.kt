@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,8 +50,8 @@ internal fun LicensesPage(onDone: () -> Unit) {
     BackHandler(onBack = onDone)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onDone)
-            Text("Open-Source-Lizenzen", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
+            Text(str(R.string.open_source_licences), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 4.dp))
         }
         LazyColumn(Modifier.fillMaxSize()) {

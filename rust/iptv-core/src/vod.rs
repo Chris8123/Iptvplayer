@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufReader, Read};
@@ -801,7 +802,7 @@ impl PlaylistStore {
 
     pub fn import_vod_with(&self, playlist_url: &str, limits: &FetchLimits) -> Result<VodSummary, CoreError> {
         let acc = Account::from_url(playlist_url)
-            .ok_or_else(|| CoreError::Vod { message: "Filme und Serien gibt es nur bei Xtream-Zugängen (get.php mit Benutzer und Passwort)".into() })?;
+            .ok_or_else(|| CoreError::Vod { message: t("Filme und Serien gibt es nur bei Xtream-Zugängen (get.php mit Benutzer und Passwort)", "Movies and series are only available with Xtream accounts (get.php with username and password)") })?;
         let agent = net::make_agent(limits);
         let cat_limits = FetchLimits { max_bytes: 16 * 1024 * 1024, ..*limits };
         let list_limits = FetchLimits { max_bytes: limits.max_bytes.min(MAX_LIST_BYTES), ..*limits };
@@ -904,11 +905,11 @@ impl PlaylistStore {
             summary.skipped = summary.skipped.saturating_add(skipped);
 
             if count == 0 {
-                let what = if kind == VodKind::Movie { "Filme" } else { "Serien" };
+                let what = if kind == VodKind::Movie { t("Filme", "Movies") } else { t("Serien", "Series") };
                 let msg = if skipped == 0 {
-                    format!("{what}: Der Server liefert keine Einträge")
+                    t(&format!("{what}: Der Server liefert keine Einträge"), &format!("{what}: the server returns no entries"))
                 } else {
-                    format!("{what}: {skipped} Einträge vom Server, keiner lesbar")
+                    t(&format!("{what}: {skipped} Einträge vom Server, keiner lesbar"), &format!("{what}: {skipped} entries from the server, none readable"))
                 };
                 summary.note = Some(match summary.note.take() {
                     Some(prev) => format!("{prev}; {msg}"),
@@ -1026,7 +1027,7 @@ pub fn movie_details_with(playlist_url: &str, movie_id: &str, limits: &FetchLimi
     let info = v.get("info").filter(|i| i.is_object()).unwrap_or(&empty);
     let data = v.get("movie_data").filter(|i| i.is_object()).unwrap_or(&empty);
     if info.is_null() && data.is_null() {
-        return Err(CoreError::Vod { message: "Der Server kennt diesen Film nicht (mehr)".into() });
+        return Err(CoreError::Vod { message: t("Der Server kennt diesen Film nicht (mehr)", "The server does not know this movie (any more)") });
     }
     let name = v_str(data, &["name"], MAX_NAME).unwrap_or_default();
     let ext = clean_ext(v_str(data, &["container_extension"], 8).as_deref(), "mp4");

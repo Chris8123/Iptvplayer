@@ -1,5 +1,7 @@
 package de.iptvplayer.app.update
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -68,7 +70,7 @@ class AppUpdater(private val context: Context) {
                 prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
                 if (info == null) State.UpToDate(currentVersion) else State.Available(info)
             } catch (e: Exception) {
-                State.Failed(e.message ?: "Update-Prüfung fehlgeschlagen", null)
+                State.Failed(e.message ?: str(R.string.update_check_failed), null)
             }
             val s = _state.value
             when {
@@ -113,7 +115,7 @@ class AppUpdater(private val context: Context) {
                 _state.value = State.Verified(info)
             } catch (e: Exception) {
                 apk.delete()
-                _state.value = if (cancelled) State.Available(info) else State.Failed(e.message ?: "Download fehlgeschlagen", info)
+                _state.value = if (cancelled) State.Available(info) else State.Failed(e.message ?: str(R.string.download_failed), info)
             }
         }
     }
@@ -126,14 +128,14 @@ class AppUpdater(private val context: Context) {
         @Suppress("DEPRECATION")
         val flags = PackageManager.GET_SIGNATURES or (if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0)
         @Suppress("DEPRECATION")
-        val archive = pm.getPackageArchiveInfo(apk.path, flags) ?: return "Update-Datei ist keine gültige App"
-        if (archive.packageName != context.packageName) return "Update-Datei gehört zu einer anderen App – abgelehnt"
-        val installed = packageInfo(context.packageName, flags) ?: return "Installierte App nicht lesbar"
-        if (versionCode(archive) <= versionCode(installed)) return "Update-Datei ist nicht neuer als die installierte Version"
-        if (archive.versionName != info.version) return "Versionsnummer der Datei passt nicht zum Release"
+        val archive = pm.getPackageArchiveInfo(apk.path, flags) ?: return str(R.string.update_file_is_not_a)
+        if (archive.packageName != context.packageName) return str(R.string.update_file_belongs_to_a)
+        val installed = packageInfo(context.packageName, flags) ?: return str(R.string.installed_app_not_readable)
+        if (versionCode(archive) <= versionCode(installed)) return str(R.string.update_file_is_not_newer)
+        if (archive.versionName != info.version) return str(R.string.file_version_number_does_not)
         val a = signers(archive)
         val i = signers(installed)
-        if (a.isEmpty() || a != i) return "Signatur des Updates passt nicht zur installierten App – abgelehnt"
+        if (a.isEmpty() || a != i) return str(R.string.update_signature_does_not_match)
         return null
     }
 
@@ -144,7 +146,7 @@ class AppUpdater(private val context: Context) {
             val ok = try { verified(info) } catch (_: Exception) { false }
             if (!ok) {
                 apk.delete()
-                _state.value = State.Failed("Update-Datei wurde verändert – bitte erneut laden", info)
+                _state.value = State.Failed(str(R.string.update_file_was_modified_please), info)
                 return@launch
             }
             kotlinx.coroutines.withContext(Dispatchers.Main) { launchInstaller(activity, info) }
@@ -168,7 +170,7 @@ class AppUpdater(private val context: Context) {
             _state.value = State.Ready(info)
             dialog.value = false
         } catch (_: ActivityNotFoundException) {
-            _state.value = State.Failed("Kein Installer auf diesem Gerät gefunden", info)
+            _state.value = State.Failed(str(R.string.no_installer_found_on_this), info)
         }
     }
 
