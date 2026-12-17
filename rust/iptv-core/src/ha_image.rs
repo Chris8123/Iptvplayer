@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -16,8 +17,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub const MAX_IMAGE_URL: usize = 1000;
 
-fn img_err(m: &str) -> CoreError {
-    CoreError::Network { message: format!("Bild: {m}") }
+fn img_err(m: impl AsRef<str>) -> CoreError {
+    CoreError::Network { message: format!("{}: {}", t("Bild", "Image"), m.as_ref()) }
 }
 
 pub fn check_image_url(raw: &str) -> Option<Url> {
@@ -31,14 +32,14 @@ pub fn check_image_url(raw: &str) -> Option<Url> {
 
 #[uniffi::export]
 pub fn ha_fetch_image(url: String, broker_host: String) -> Result<Vec<u8>, CoreError> {
-    let url = check_image_url(&url).ok_or_else(|| img_err("nur http(s)-Adressen ohne Zugangsdaten"))?;
+    let url = check_image_url(&url).ok_or_else(|| img_err(t("nur http(s)-Adressen ohne Zugangsdaten", "only http(s) addresses without credentials")))?;
     let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_string();
     let port = url.port_or_known_default().unwrap_or(80);
-    let unknown = || img_err("Adresse liegt nicht im Heimnetz oder ist unbekannt");
+    let unknown = || img_err(t("Adresse liegt nicht im Heimnetz oder ist unbekannt", "address is not on the home network or is unknown"));
     let addrs = resolve_home(&host, port).map_err(|_| unknown())?;
     let broker = resolve_home(broker_host.trim_start_matches('[').trim_end_matches(']'), port).map_err(|_| unknown())?;
     if !addrs.iter().all(|a| broker.iter().any(|b| b.ip() == a.ip())) {
-        return Err(img_err("nur Bilder vom Home-Assistant-/Broker-Rechner erlaubt"));
+        return Err(img_err(t("nur Bilder vom Home-Assistant-/Broker-Rechner erlaubt", "only images from the Home Assistant/broker host are allowed")));
     }
     debug_assert!(addrs.iter().all(|a| is_home_network(a.ip())));
     fetch_from(&addrs, &url)
@@ -50,7 +51,7 @@ pub(crate) fn fetch_from(addrs: &[SocketAddr], url: &Url) -> Result<Vec<u8>, Cor
         .iter()
         .take(2)
         .find_map(|a| TcpStream::connect_timeout(a, CONNECT_TIMEOUT).ok())
-        .ok_or_else(|| img_err("Server nicht erreichbar"))?;
+        .ok_or_else(|| img_err(t("Server nicht erreichbar", "server unreachable")))?;
     tcp.set_read_timeout(Some(Duration::from_secs(2))).ok();
     tcp.set_write_timeout(Some(Duration::from_secs(5))).ok();
     let host = url.host_str().unwrap_or_default();
@@ -66,44 +67,44 @@ pub(crate) fn fetch_from(addrs: &[SocketAddr], url: &Url) -> Result<Vec<u8>, Cor
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         let conf = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
-            .map_err(|_| img_err("TLS nicht verfügbar"))?
+            .map_err(|_| img_err(t("TLS nicht verfügbar", "TLS unavailable")))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         let name = rustls::pki_types::ServerName::try_from(host.trim_start_matches('[').trim_end_matches(']').to_string())
-            .map_err(|_| img_err("ungültiger Servername"))?;
-        let conn = rustls::ClientConnection::new(Arc::new(conf), name).map_err(|_| img_err("TLS konnte nicht starten"))?;
+            .map_err(|_| img_err(t("ungültiger Servername", "invalid server name")))?;
+        let conn = rustls::ClientConnection::new(Arc::new(conf), name).map_err(|_| img_err(t("TLS konnte nicht starten", "TLS could not start")))?;
         exchange(rustls::StreamOwned::new(conn, tcp), &request, deadline)?
     } else {
         exchange(tcp, &request, deadline)?
     };
     let body = parse_response(&raw)?;
     if !acceptable(&body) {
-        return Err(img_err("kein unterstütztes Bild (PNG, JPEG, GIF, WebP bis 4096 px)"));
+        return Err(img_err(t("kein unterstütztes Bild (PNG, JPEG, GIF, WebP bis 4096 px)", "unsupported image (PNG, JPEG, GIF, WebP up to 4096 px)")));
     }
     Ok(body)
 }
 
 fn exchange(mut s: impl Read + Write, request: &str, deadline: Instant) -> Result<Vec<u8>, CoreError> {
-    s.write_all(request.as_bytes()).map_err(|_| img_err("Senden fehlgeschlagen"))?;
+    s.write_all(request.as_bytes()).map_err(|_| img_err(t("Senden fehlgeschlagen", "sending failed")))?;
     let limit = MAX_HEADER_BYTES + MAX_IMAGE_BYTES + 64 * 1024;
     let mut out = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     loop {
         if Instant::now() > deadline {
-            return Err(img_err("Zeitüberschreitung"));
+            return Err(img_err(t("Zeitüberschreitung", "timed out")));
         }
         match s.read(&mut buf) {
             Ok(0) => return Ok(out),
             Ok(n) => {
                 if out.len() + n > limit {
-                    return Err(img_err("Datei zu groß (max. 2 MB)"));
+                    return Err(img_err(t("Datei zu groß (max. 2 MB)", "file too large (max. 2 MB)")));
                 }
                 out.extend_from_slice(&buf[..n]);
             }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {}
 
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(out),
-            Err(_) => return Err(img_err("Verbindung abgebrochen")),
+            Err(_) => return Err(img_err(t("Verbindung abgebrochen", "connection aborted"))),
         }
     }
 }
@@ -113,15 +114,15 @@ pub(crate) fn parse_response(raw: &[u8]) -> Result<Vec<u8>, CoreError> {
         .windows(4)
         .take(MAX_HEADER_BYTES)
         .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| img_err("ungültige Antwort"))?;
-    let head = std::str::from_utf8(&raw[..end]).map_err(|_| img_err("ungültige Antwort"))?;
+        .ok_or_else(|| img_err(t("ungültige Antwort", "invalid response")))?;
+    let head = std::str::from_utf8(&raw[..end]).map_err(|_| img_err(t("ungültige Antwort", "invalid response")))?;
     let mut lines = head.split("\r\n");
     let status = lines.next().and_then(|l| l.split(' ').nth(1)).unwrap_or("");
     match status {
         "200" => {}
-        s if s.starts_with('3') => return Err(img_err("Weiterleitungen sind gesperrt")),
-        "401" | "403" => return Err(img_err("Zugriff verweigert (Token/Freigabe prüfen)")),
-        _ => return Err(img_err("Server meldet Fehler")),
+        s if s.starts_with('3') => return Err(img_err(t("Weiterleitungen sind gesperrt", "redirects are blocked"))),
+        "401" | "403" => return Err(img_err(t("Zugriff verweigert (Token/Freigabe prüfen)", "access denied (check token/permissions)"))),
+        _ => return Err(img_err(t("Server meldet Fehler", "server reports an error"))),
     }
     let header = |name: &str| {
         lines.clone().find_map(|l| {
@@ -135,19 +136,19 @@ pub(crate) fn parse_response(raw: &[u8]) -> Result<Vec<u8>, CoreError> {
     }
     let body = match header("content-length") {
         Some(v) => {
-            let n: usize = v.parse().map_err(|_| img_err("ungültige Antwort"))?;
-            body.get(..n).ok_or_else(|| img_err("Antwort unvollständig"))?
+            let n: usize = v.parse().map_err(|_| img_err(t("ungültige Antwort", "invalid response")))?;
+            body.get(..n).ok_or_else(|| img_err(t("Antwort unvollständig", "incomplete response")))?
         }
         None => body,
     };
     if body.len() > MAX_IMAGE_BYTES {
-        return Err(img_err("Datei zu groß (max. 2 MB)"));
+        return Err(img_err(t("Datei zu groß (max. 2 MB)", "file too large (max. 2 MB)")));
     }
     Ok(body.to_vec())
 }
 
 fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, CoreError> {
-    let bad = || img_err("ungültige Antwort");
+    let bad = || img_err(t("ungültige Antwort", "invalid response"));
     let mut out = Vec::new();
     loop {
         let eol = b.windows(2).take(32).position(|w| w == b"\r\n").ok_or_else(bad)?;
@@ -158,7 +159,7 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, CoreError> {
             return Ok(out);
         }
         if size > MAX_IMAGE_BYTES - out.len() {
-            return Err(img_err("Datei zu groß (max. 2 MB)"));
+            return Err(img_err(t("Datei zu groß (max. 2 MB)", "file too large (max. 2 MB)")));
         }
         out.extend_from_slice(b.get(..size).ok_or_else(bad)?);
         b = b.get(size + 2..).ok_or_else(bad)?;

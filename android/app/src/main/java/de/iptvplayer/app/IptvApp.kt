@@ -78,7 +78,7 @@ class IptvApp : Application() {
     private fun migrateSinglePlaylist() {
         if (playlists.list().isNotEmpty()) return
         val url = secureStore.loadLegacyPlaylistUrl() ?: return
-        val entry = playlists.add("Meine Playlist", if (xtreamLogin(url) != null) PlaylistKind.XTREAM else PlaylistKind.URL)
+        val entry = playlists.add(str(R.string.my_playlist), if (xtreamLogin(url) != null) PlaylistKind.XTREAM else PlaylistKind.URL)
         val data = dataDir(entry.id)
         noBackupFilesDir.listFiles { f -> f.isFile && f.name.startsWith("playlist.db") }?.forEach { it.renameTo(File(data, it.name)) }
         val prefs = prefsDir(entry.id)
@@ -103,6 +103,7 @@ class IptvApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Lang.init(this)
         AppColors.variant = ThemeVariant.fromId(getSharedPreferences("ui", MODE_PRIVATE).getString("theme", null))
 
         Thread({ homeAssistant.restart() }, "ha-start").start()

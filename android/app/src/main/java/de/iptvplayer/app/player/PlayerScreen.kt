@@ -1,5 +1,8 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
+import de.iptvplayer.app.Lang
 import androidx.compose.runtime.mutableLongStateOf
 import kotlin.math.roundToInt
 import androidx.compose.foundation.border
@@ -215,9 +218,9 @@ fun PlayerScreen(vm: PlayerViewModel) {
         }
         ui.timeshift?.let { ts ->
             val text = if (ts.waiting || ui.paused) {
-                "⏸ Pause · Timeshift puffert ${clock(ts.bufferedSecs * 1000L)}" + if (isTv) " · OK = weiter" else ""
+                str(R.string.paused_timeshift_buffering, clock(ts.bufferedSecs * 1000L)) + if (isTv) str(R.string.ok_resume) else ""
             } else {
-                "⏱ ${clock(ts.behindSecs * 1000L)} hinter Live" + if (isTv) " · ◀ ▶ spulen · OK Pause · ☰ Zurück zu Live" else ""
+                str(R.string.behind_live, clock(ts.behindSecs * 1000L)) + if (isTv) str(R.string.seek_ok_pause_back_to) else ""
             }
             Text(text, color = Color.White, fontSize = 14.sp,
                 modifier = Modifier.align(Alignment.TopStart).padding(24.dp).background(Scrim, RoundedCornerShape(8.dp))
@@ -229,9 +232,9 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 Modifier.align(Alignment.TopEnd).padding(32.dp).background(Scrim, RoundedCornerShape(12.dp))
                     .clickable { vm.nextEpisode() }.padding(16.dp),
             ) {
-                Text("Nächste Folge in ${ui.nextUpSecs} s", color = Accent, fontWeight = FontWeight.SemiBold)
+                Text(str(R.string.next_episode_in_s, ui.nextUpSecs), color = Accent, fontWeight = FontWeight.SemiBold)
                 Text("S${next.season} E${next.number} · ${next.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (isTv) "OK = jetzt · Zurück = ausblenden" else "Tippen = jetzt", color = Color.LightGray, fontSize = 12.sp)
+                Text(if (isTv) str(R.string.ok_now_back_dismiss) else str(R.string.tap_now), color = Color.LightGray, fontSize = 12.sp)
             }
         }
 
@@ -406,7 +409,7 @@ private fun VodBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Playe
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (v.episode != null) Text(name, color = Color.LightGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (paused) Badge("❚❚ Pause")
+            if (paused) Badge(str(R.string.pause))
         }
         Spacer(Modifier.padding(3.dp))
         Box(Modifier.fillMaxWidth().size(height = 4.dp, width = 0.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x40FFFFFF))) {
@@ -418,15 +421,15 @@ private fun VodBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Playe
             if (dur > 0) Text("−${clock(dur - pos)} · ${clock(dur)}", color = Color.LightGray, fontSize = 13.sp)
         }
         if (isTv) {
-            Text("◀ ▶ spulen (halten = schneller) · OK Pause · ☰ Menü (Ton, Untertitel, Lip-Sync)" + if (v.nextEpisode != null) " · CH+ nächste Folge" else "",
+            Text(str(R.string.seek_hold_faster_ok_pause) + if (v.nextEpisode != null) str(R.string.ch_next_episode) else "",
                 color = Color.Gray, fontSize = 12.sp)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
                 SubtleText("−10 s") { vm.seekBy(-10_000) }
                 SubtleText(if (paused) "▶" else "❚❚") { vm.togglePause() }
                 SubtleText("+10 s") { vm.seekBy(10_000) }
-                if (v.nextEpisode != null) SubtleText("Nächste Folge") { vm.nextEpisode() }
-                SubtleIcon(Icons.Filled.Menu, "Menü") { vm.showOverlay(Overlay.MENU) }
+                if (v.nextEpisode != null) SubtleText(str(R.string.next_episode)) { vm.nextEpisode() }
+                SubtleIcon(Icons.Filled.Menu, str(R.string.menu)) { vm.showOverlay(Overlay.MENU) }
             }
         }
     }
@@ -481,12 +484,12 @@ private fun StatusOverlay(st: EngineState, modifier: Modifier) {
         EngineStatus.RECONNECTING -> Column(modifier.background(Scrim, RoundedCornerShape(12.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = Accent)
             Spacer(Modifier.padding(6.dp))
-            Text("Verbindung unterbrochen – Versuch ${st.attempt}", color = Color.White)
+            Text(str(R.string.connection_lost_attempt, st.attempt), color = Color.White)
             st.error?.let { Text(it, color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
         }
         EngineStatus.FAILED -> Column(modifier.background(Scrim, RoundedCornerShape(12.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(st.error ?: "Wiedergabe nicht möglich", color = Color.White)
-            Text("OK = erneut versuchen · ▲▼ = anderer Sender", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+            Text(st.error ?: str(R.string.playback_not_possible), color = Color.White)
+            Text(str(R.string.ok_try_again_other_channel), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
         }
         else -> Unit
     }
@@ -508,7 +511,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
     val ch = ui.channel ?: return
     val nn = ch.tvgId?.let { nowNext[it.lowercase()] }
     val now = rememberNow()
-    val time = remember(ui.index) { SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date()) }
+    val time = remember(ui.index) { SimpleDateFormat("HH:mm", Locale.ROOT).format(Date()) }
     val name = remember(ch.name) { displayName(ch.name) }
     val quality = resolutionLabel(engine?.player?.videoFormat)
     Column(
@@ -536,7 +539,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                 }
                 val p = nn?.current
                 if (p != null) {
-                    Text("${hhmm(p.start)}–${hhmm(p.stop)}  ${p.title}  · noch ${((p.stop - now) / 60).coerceAtLeast(0)} min",
+                    Text(str(R.string.min_left, hhmm(p.start), hhmm(p.stop), p.title, ((p.stop - now) / 60).coerceAtLeast(0)),
                         color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
                     Text(ui.group?.let { if (it.special || it.name == null) it.title else displayName(it.name).name }.orEmpty(),
@@ -547,7 +550,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
         }
         nn?.current?.let { p -> ProgrammeProgress(p, now, Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)) }
         nn?.next?.let { p ->
-            Text("Danach ${hhmm(p.start)}  ${p.title}", color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(str(R.string.next, hhmm(p.start), p.title), color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (full) {
             nn?.current?.description?.let {
@@ -555,13 +558,13 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 val delayMs = if (ui.globalDelay.enabled) ui.globalDelay.ms else ui.prefs.audioDelayMs
-                if (delayMs != 0) Badge("Lip-Sync ${signed(delayMs)} ms")
-                ui.sleepEndsAtMs?.let { Badge("Sleep ${((it - System.currentTimeMillis()) / 60_000) + 1} min") }
-                if (ui.settings.preferSoftwareDecoder) Badge("SW-Decoder")
-                engine?.audioOutput?.let { Badge("Ton: $it") }
+                if (delayMs != 0) Badge(str(R.string.lip_sync_ms, signed(delayMs)))
+                ui.sleepEndsAtMs?.let { Badge(str(R.string.sleep_min, ((it - System.currentTimeMillis()) / 60_000) + 1)) }
+                if (ui.settings.preferSoftwareDecoder) Badge(str(R.string.sw_decoder))
+                engine?.audioOutput?.let { Badge(str(R.string.audio, it)) }
             }
             if (isTv) {
-                Text("▼ EPG/Verlauf/letzte Sender · ▲ Sender · ◀ Senderliste · ▶ Letzter Sender · OK Liste · ☰ Menü",
+                Text(str(R.string.epg_history_recent_channels_channel),
                     color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
@@ -569,11 +572,11 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
         if (full || !isTv) BannerTiles(ui, vm, nowNext, now, focused = ui.overlay == Overlay.BANNER, Modifier.padding(top = 10.dp))
         if (!isTv) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                SubtleIcon(Icons.Filled.KeyboardArrowDown, "Sender runter") { vm.zap(-1) }
-                SubtleIcon(Icons.Filled.KeyboardArrowUp, "Sender hoch") { vm.zap(+1) }
-                SubtleIcon(Icons.AutoMirrored.Filled.List, "Senderliste") { vm.showOverlay(Overlay.LIST) }
-                SubtleIcon(Icons.AutoMirrored.Filled.ArrowBack, "Letzter Sender", vm::lastChannel)
-                SubtleIcon(Icons.Filled.Menu, "Menü") { vm.showOverlay(Overlay.MENU) }
+                SubtleIcon(Icons.Filled.KeyboardArrowDown, str(R.string.channel_down)) { vm.zap(-1) }
+                SubtleIcon(Icons.Filled.KeyboardArrowUp, str(R.string.channel_up)) { vm.zap(+1) }
+                SubtleIcon(Icons.AutoMirrored.Filled.List, str(R.string.channel_list)) { vm.showOverlay(Overlay.LIST) }
+                SubtleIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.last_channel), vm::lastChannel)
+                SubtleIcon(Icons.Filled.Menu, str(R.string.menu)) { vm.showOverlay(Overlay.MENU) }
             }
         }
     }
@@ -606,8 +609,8 @@ private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, 
         },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { BannerTile(onClick = { vm.showOverlay(Overlay.GUIDE) }, modifier = Modifier.focusRequester(first)) { TileLabel("📅", "EPG") } }
-        item { BannerTile(onClick = vm::showRecentList) { TileLabel("🕘", "Verlauf") } }
+        item { BannerTile(onClick = { vm.showOverlay(Overlay.GUIDE) }, modifier = Modifier.focusRequester(first)) { TileLabel("📅", str(R.string.epg)) } }
+        item { BannerTile(onClick = vm::showRecentList) { TileLabel("🕘", str(R.string.history)) } }
         items(others, key = { it.url }) { c ->
             BannerTile(onClick = { vm.playRecent(c) }) {
                 val p = c.tvgId?.let { nowNext[it.lowercase()] }?.current
@@ -616,7 +619,7 @@ private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, 
                     Spacer(Modifier.width(6.dp))
                     Text(displayName(c.name).name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(p?.title ?: "Keine Information", color = Color(0xFFCCCCCC), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(p?.title ?: str(R.string.no_information), color = Color(0xFFCCCCCC), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp))
                 if (p != null) ProgrammeProgress(p, now, Modifier.fillMaxWidth().padding(top = 4.dp))
             }
@@ -727,7 +730,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
             )
             Text("▶", color = Accent, modifier = Modifier.clickable { vm.browseGroup(+1) }.padding(8.dp))
         }
-        if (ui.listChannels.isEmpty()) Text("Keine Sender", color = Color.LightGray, modifier = Modifier.padding(12.dp))
+        if (ui.listChannels.isEmpty()) Text(str(R.string.no_channels), color = Color.LightGray, modifier = Modifier.padding(12.dp))
         LazyColumn(wrap.list(ui.listChannels.size), state = state) {
             itemsIndexed(ui.listChannels, key = { i, c -> "$i|${c.url}" }) { i, c ->
                 val playing = ui.listGroupIndex == ui.groupIndex && i == ui.index
@@ -752,35 +755,35 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
     }
 }
 
-private val ASPECT_NAMES = listOf("Einpassen", "Zoom", "Strecken")
-private val BUFFER_NAMES = listOf("Schnell umschalten", "Ausgewogen", "Maximale Stabilität")
+private fun aspectName(i: Int) = str(listOf(R.string.fit, R.string.zoom, R.string.stretch)[i])
+private fun bufferName(i: Int) = str(listOf(R.string.fast_switching, R.string.balanced, R.string.maximum_stability)[i])
 
 @Composable
 private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     val s = ui.settings
-    val sleep = ui.sleepEndsAtMs?.let { "${((it - System.currentTimeMillis()) / 60_000) + 1} min" } ?: "Aus"
+    val sleep = ui.sleepEndsAtMs?.let { "${((it - System.currentTimeMillis()) / 60_000) + 1} min" } ?: str(R.string.off)
     Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses(vm::hideOverlay)) {
-        Text("Menü", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
+        Text(str(R.string.menu), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
         LazyColumn {
             item {
-                MenuRow("Audiospur", selectedTrackName(tracks, C.TRACK_TYPE_AUDIO) ?: "Standard", Modifier.focusRequester(focus)) {
+                MenuRow(str(R.string.audio_track), selectedTrackName(tracks, C.TRACK_TYPE_AUDIO) ?: str(R.string.default_label), Modifier.focusRequester(focus)) {
                     vm.showOverlay(Overlay.AUDIO)
                 }
             }
-            item { MenuRow("Untertitel", selectedTrackName(tracks, C.TRACK_TYPE_TEXT) ?: "Aus") { vm.showOverlay(Overlay.SUBTITLES) } }
+            item { MenuRow(str(R.string.subtitles), selectedTrackName(tracks, C.TRACK_TYPE_TEXT) ?: str(R.string.off)) { vm.showOverlay(Overlay.SUBTITLES) } }
             item {
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text("Audio-Versatz (Lip-Sync)", color = Color.White)
+                        Text(str(R.string.audio_offset_lip_sync), color = Color.White)
                         val delayMs = if (ui.globalDelay.enabled) ui.globalDelay.ms else ui.prefs.audioDelayMs
                         val scope = when {
-                            ui.globalDelay.enabled -> " (alle Sender)"
-                            ui.vod != null -> " (für diesen Titel)"
-                            else -> " (dieser Sender)"
+                            ui.globalDelay.enabled -> str(R.string.all_channels)
+                            ui.vod != null -> str(R.string.for_this_title)
+                            else -> str(R.string.this_channel)
                         }
-                        Text("${signed(delayMs)} ms · + = Ton später$scope", color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text(str(R.string.ms_audio_later, signed(delayMs), scope), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                     SmallButton("−") { vm.changeAudioDelay(-1) }
                     SmallButton("0") { vm.resetAudioDelay() }
@@ -788,31 +791,31 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 }
             }
             item {
-                MenuRow("Lip-Sync gilt für", if (ui.globalDelay.enabled) "Alle Sender" else "Jeden Sender einzeln") { vm.toggleGlobalDelay() }
+                MenuRow(str(R.string.lip_sync_applies_to), if (ui.globalDelay.enabled) str(R.string.all_channels_2) else str(R.string.each_channel_separately)) { vm.toggleGlobalDelay() }
             }
             if (ui.vod == null) {
                 item {
-                    if (ui.timeshift == null) MenuRow("Pause (Timeshift)", "⏸") { vm.pauseLive() }
-                    else MenuRow("Zurück zu Live", "Timeshift beenden") { vm.goLive() }
+                    if (ui.timeshift == null) MenuRow(str(R.string.pause_timeshift), "⏸") { vm.pauseLive() }
+                    else MenuRow(str(R.string.back_to_live), str(R.string.end_timeshift)) { vm.goLive() }
                 }
-                item { MenuRow("TV-Guide", "") { vm.showOverlay(Overlay.GUIDE) } }
-                item { MenuRow("Letzter Sender", "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
-                item { MenuRow("Favorit", if (ui.prefs.favorite) "★ Ja" else "Nein") { vm.toggleFavorite() } }
+                item { MenuRow(str(R.string.tv_guide), "") { vm.showOverlay(Overlay.GUIDE) } }
+                item { MenuRow(str(R.string.last_channel), "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
+                item { MenuRow(str(R.string.favourite), if (ui.prefs.favorite) str(R.string.yes) else str(R.string.no)) { vm.toggleFavorite() } }
             } else {
-                ui.vod.nextEpisode?.let { n -> item { MenuRow("Nächste Folge", "S${n.season} E${n.number}") { vm.nextEpisode() } } }
-                item { MenuRow("10 Minuten zurück", "") { vm.seekBy(-600_000) } }
-                item { MenuRow("10 Minuten vor", "") { vm.seekBy(600_000) } }
+                ui.vod.nextEpisode?.let { n -> item { MenuRow(str(R.string.next_episode), str(R.string.s_e, n.season, n.number)) { vm.nextEpisode() } } }
+                item { MenuRow(str(R.string.n_10_minutes_back), "") { vm.seekBy(-600_000) } }
+                item { MenuRow(str(R.string.n_10_minutes_forward), "") { vm.seekBy(600_000) } }
             }
-            item { MenuRow("Bildformat", ASPECT_NAMES[s.aspectMode.toInt().coerceIn(0, 2)]) { vm.cycleAspect() } }
-            item { MenuRow("Sleep-Timer", sleep) { vm.cycleSleep() } }
-            item { MenuRow("Stream-Infos", if (ui.showStats) "An" else "Aus") { vm.toggleStats() } }
-            item { MenuRow("Decoder", if (s.preferSoftwareDecoder) "Software" else "Hardware") { vm.toggleDecoder() } }
-            item { MenuRow("Puffer", BUFFER_NAMES[s.bufferProfile.toInt().coerceIn(0, 2)]) { vm.cycleBuffer() } }
+            item { MenuRow(str(R.string.aspect_ratio), aspectName(s.aspectMode.toInt().coerceIn(0, 2))) { vm.cycleAspect() } }
+            item { MenuRow(str(R.string.sleep_timer), sleep) { vm.cycleSleep() } }
+            item { MenuRow(str(R.string.stream_info), if (ui.showStats) str(R.string.on) else str(R.string.off)) { vm.toggleStats() } }
+            item { MenuRow(str(R.string.decoder), if (s.preferSoftwareDecoder) str(R.string.software) else str(R.string.hardware)) { vm.toggleDecoder() } }
+            item { MenuRow(str(R.string.buffer), bufferName(s.bufferProfile.toInt().coerceIn(0, 2))) { vm.cycleBuffer() } }
             if (ui.vod == null) {
-                item { MenuRow("Kanalwechsel umkehren", if (s.reverseZapping) "An" else "Aus") { vm.toggleReverse() } }
-                item { MenuRow("Beim Start letzten Sender", if (s.resumeLastChannel) "An" else "Aus") { vm.toggleResume() } }
+                item { MenuRow(str(R.string.reverse_channel_zapping), if (s.reverseZapping) str(R.string.on) else str(R.string.off)) { vm.toggleReverse() } }
+                item { MenuRow(str(R.string.last_channel_on_start), if (s.resumeLastChannel) str(R.string.on) else str(R.string.off)) { vm.toggleResume() } }
             }
-            item { MenuRow("Player schließen", "") { vm.close() } }
+            item { MenuRow(str(R.string.close_player), "") { vm.close() } }
         }
     }
 }
@@ -839,9 +842,9 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 }
 
 private fun trackName(f: Format, n: Int): String {
-    val lang = f.language?.takeIf { it != "und" && it.isNotBlank() }?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.GERMANY).ifBlank { it } }
+    val lang = f.language?.takeIf { it != "und" && it.isNotBlank() }?.let { Locale.forLanguageTag(it).getDisplayLanguage(Lang.locale()).ifBlank { it } }
     val parts = listOfNotNull(
-        f.label ?: lang ?: "Spur $n",
+        f.label ?: lang ?: str(R.string.track, n),
         lang?.takeIf { f.label != null && f.label != it },
         when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null },
         f.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT),
@@ -876,18 +879,18 @@ private fun TrackOverlay(type: Int, tracks: Tracks, vm: PlayerViewModel, modifie
         }
     }
     Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses { vm.showOverlay(Overlay.MENU) }) {
-        Text(if (type == C.TRACK_TYPE_AUDIO) "Audiospur" else "Untertitel", color = Color.White,
+        Text(if (type == C.TRACK_TYPE_AUDIO) str(R.string.audio_track) else str(R.string.subtitles), color = Color.White,
             fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
         LazyColumn {
             if (type == C.TRACK_TYPE_TEXT) {
                 item {
                     val off = entries.none { it.first.isTrackSelected(it.second) }
                     OverlayRow(onClick = { vm.selectTrack(type, null, 0) }, selected = off, modifier = Modifier.focusRequester(focus)) {
-                        Text("Aus", color = Color.White)
+                        Text(str(R.string.off), color = Color.White)
                     }
                 }
             }
-            if (entries.isEmpty()) item { Text("Keine Spuren im Stream", color = Color.LightGray, modifier = Modifier.padding(12.dp)) }
+            if (entries.isEmpty()) item { Text(str(R.string.no_tracks_in_the_stream), color = Color.LightGray, modifier = Modifier.padding(12.dp)) }
             itemsIndexed(entries) { idx, (g, i, name) ->
                 val mod = if (type == C.TRACK_TYPE_AUDIO && idx == 0) Modifier.focusRequester(focus) else Modifier
                 OverlayRow(onClick = { vm.selectTrack(type, g, i) }, selected = g.isTrackSelected(i), modifier = mod) {
@@ -909,16 +912,16 @@ private fun StatsPanel(engine: PlayerEngine, modifier: Modifier) {
             val a = p.audioFormat
             lines = buildList {
                 v?.let {
-                    add("Video: ${it.width}×${it.height}" + (if (it.frameRate > 0) " @ ${"%.2f".format(Locale.ROOT, it.frameRate)} fps" else "") +
+                    add(str(R.string.video, it.width, it.height) + (if (it.frameRate > 0) " @ ${"%.2f".format(Locale.ROOT, it.frameRate)} fps" else "") +
                         " · ${it.sampleMimeType?.substringAfter('/') ?: "?"}")
-                    if (it.bitrate > 0) add("Video-Bitrate: ${it.bitrate / 1000} kbit/s")
+                    if (it.bitrate > 0) add(str(R.string.video_bitrate_kbit_s, it.bitrate / 1000))
                 }
-                engine.videoDecoderName?.let { add("Decoder: $it") }
-                a?.let { add("Audio: ${it.sampleMimeType?.substringAfter('/') ?: "?"} · ${it.channelCount} Kanäle · ${it.sampleRate} Hz") }
-                engine.audioOutput?.let { add("Tonausgabe: $it") }
-                add("Bandbreite: ${engine.bandwidthMeter.bitrateEstimate / 1000} kbit/s")
-                add("Puffer: ${"%.1f".format(Locale.ROOT, p.totalBufferedDuration / 1000.0)} s")
-                add("Verworfene Bilder: ${engine.droppedFrames} · Neuverbindungen: ${engine.reconnects}")
+                engine.videoDecoderName?.let { add(str(R.string.decoder_2, it)) }
+                a?.let { add(str(R.string.audio_channels_hz, it.sampleMimeType?.substringAfter('/') ?: "?", it.channelCount, it.sampleRate)) }
+                engine.audioOutput?.let { add(str(R.string.audio_output, it)) }
+                add(str(R.string.bandwidth_kbit_s, engine.bandwidthMeter.bitrateEstimate / 1000))
+                add(str(R.string.buffer_s, "%.1f".format(Locale.ROOT, p.totalBufferedDuration / 1000.0)))
+                add(str(R.string.dropped_frames_reconnects, engine.droppedFrames, engine.reconnects))
             }
             delay(1_000)
         }

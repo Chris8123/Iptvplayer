@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::time::Duration;
 
 use ureq::Agent;
@@ -169,13 +170,13 @@ pub fn redirect_target(current: &Url, location: &str) -> Result<Url, CoreError> 
 
 fn net_error(e: &ureq::Error, url: &Url) -> CoreError {
     let kind = match e {
-        ureq::Error::Timeout(_) => "Zeitüberschreitung",
-        ureq::Error::HostNotFound => "Server nicht gefunden",
-        ureq::Error::ConnectionFailed => "Verbindung fehlgeschlagen",
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "TLS-Fehler (Zertifikat ungültig?)",
-        ureq::Error::Io(io) if is_tls_error(io) => "TLS-Fehler (Zertifikat ungültig?)",
-        ureq::Error::Io(_) => "Verbindungsfehler",
-        _ => "Netzwerkfehler",
+        ureq::Error::Timeout(_) => t("Zeitüberschreitung", "Timed out"),
+        ureq::Error::HostNotFound => t("Server nicht gefunden", "Server not found"),
+        ureq::Error::ConnectionFailed => t("Verbindung fehlgeschlagen", "Connection failed"),
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => t("TLS-Fehler (Zertifikat ungültig?)", "TLS error (invalid certificate?)"),
+        ureq::Error::Io(io) if is_tls_error(io) => t("TLS-Fehler (Zertifikat ungültig?)", "TLS error (invalid certificate?)"),
+        ureq::Error::Io(_) => t("Verbindungsfehler", "Connection error"),
+        _ => t("Netzwerkfehler", "Network error"),
     };
     CoreError::Network { message: format!("{kind}: {}", redact_url(url.as_str())) }
 }

@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.R
+import de.iptvplayer.app.str
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -61,8 +63,8 @@ internal fun DesignPage(onDone: () -> Unit) {
     BackHandler(onBack = onDone)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück", onClick = onDone)
-            Text("Einstellungen › App › Design", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
+            Text(str(R.string.settings_app_design), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 4.dp))
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

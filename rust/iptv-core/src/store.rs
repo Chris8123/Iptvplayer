@@ -1,3 +1,4 @@
+use crate::lang::t;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -416,7 +417,7 @@ impl PlaylistStore {
         if !exists {
             let n: u32 = db.query_row("SELECT COUNT(*) FROM channel_pref", [], |r| r.get(0)).map_err(db_err)?;
             if n >= MAX_CHANNEL_PREFS {
-                return Err(CoreError::Database { message: "zu viele gespeicherte Sender-Einstellungen".into() });
+                return Err(CoreError::Database { message: t("zu viele gespeicherte Sender-Einstellungen", "too many saved channel settings") });
             }
         }
 
@@ -634,15 +635,15 @@ impl PlaylistStore {
         }
 
         match self.epg_source_url()? {
-            Some(url) => match self.import_xmltv(&[(url, false)], &ids, &wanted.by_name, &limits, now, ("Eigene EPG-Quelle", note(&reasons))) {
+            Some(url) => match self.import_xmltv(&[(url, false)], &ids, &wanted.by_name, &limits, now, (&t("Eigene EPG-Quelle", "Custom EPG source"), note(&reasons))) {
                 Ok(s) => return Ok(s),
-                Err(e) => reasons.push(format!("Eigene EPG-Quelle: {}", short_error(&e))),
+                Err(e) => reasons.push(format!("{}: {}", t("Eigene EPG-Quelle", "Custom EPG source"), short_error(&e))),
             },
             None => {
                 if reasons.is_empty() {
-                    reasons.push("Die Playlist nennt keinen Programmführer".into());
+                    reasons.push(t("Die Playlist nennt keinen Programmführer", "The playlist names no programme guide"));
                 }
-                reasons.push("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen".into());
+                reasons.push(t("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen", "Tip: choose your own EPG source in the EPG row"));
             }
         }
         Err(CoreError::Epg { message: reasons.join("; ") })
@@ -906,9 +907,9 @@ pub fn apply_group_order(groups: Vec<Group>, order: &[String]) -> Vec<Group> {
 
 fn short_error(e: &CoreError) -> String {
     match e {
-        CoreError::Network { message } => message.split(": ").next().unwrap_or("Netzwerkfehler").to_string(),
+        CoreError::Network { message } => message.split(": ").next().map(str::to_string).unwrap_or_else(|| t("Netzwerkfehler", "network error")),
         CoreError::Epg { message } => message.clone(),
-        CoreError::NotAPlaylist => "Antwort ist kein gültiges JSON/XML".into(),
+        CoreError::NotAPlaylist => t("Antwort ist kein gültiges JSON/XML", "response is not valid JSON/XML"),
         other => other.to_string(),
     }
 }
@@ -965,7 +966,7 @@ impl PlaylistStore {
         limits: &FetchLimits,
         now: i64,
     ) -> Result<EpgSummary, CoreError> {
-        let first = self.import_xmltv(sources, ids, by_name, limits, now, ("Anbieter (XMLTV)", None));
+        let first = self.import_xmltv(sources, ids, by_name, limits, now, (&t("Anbieter (XMLTV)", "Provider (XMLTV)"), None));
         let retry = matches!(&first, Err(CoreError::Http { status }) if *status == 403 || *status == 429 || *status >= 500)
             || matches!(&first, Err(CoreError::Network { .. }));
         if !retry {
@@ -973,7 +974,7 @@ impl PlaylistStore {
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
         let alt = FetchLimits { user_agent: Some(net::ALT_USER_AGENT), ..*limits };
-        self.import_xmltv(sources, ids, by_name, &alt, now, ("Anbieter (XMLTV)", Some("zweiter Versuch mit Player-Kennung".into())))
+        self.import_xmltv(sources, ids, by_name, &alt, now, (&t("Anbieter (XMLTV)", "Provider (XMLTV)"), Some(t("zweiter Versuch mit Player-Kennung", "second attempt with a player user agent"))))
             .map_err(|e| match (e, first) {
                 (e2, Err(e1)) if e2 == e1 => e1,
                 (e2, Err(e1)) => CoreError::Epg { message: format!("{}, dann {}", short_error(&e1), short_error(&e2)) },
@@ -1034,7 +1035,7 @@ impl PlaylistStore {
         let truncated_channels = jobs.len() > MAX_API_EPG_CHANNELS;
         jobs.truncate(MAX_API_EPG_CHANNELS);
         if jobs.is_empty() {
-            return Err(CoreError::Epg { message: "keine Sender mit Xtream-Stream-ID".into() });
+            return Err(CoreError::Epg { message: t("keine Sender mit Xtream-Stream-ID", "no channels with an Xtream stream ID") });
         }
         let agent = net::make_agent(limits);
         let next = AtomicUsize::new(0);
@@ -1104,27 +1105,28 @@ impl PlaylistStore {
             let message = if listings == 0 {
                 match first_err {
                     Some(e) if errs == done => e,
-                    _ => format!("{done} Sender abgefragt, der Server lieferte keine Einträge (get_simple_data_table und get_short_epg)"),
+                    _ => t(&format!("{done} Sender abgefragt, der Server lieferte keine Einträge (get_simple_data_table und get_short_epg)"), &format!("{done} channels queried, the server returned no entries (get_simple_data_table and get_short_epg)")),
                 }
             } else {
-                format!(
-                    "{done} Sender abgefragt, {listings} Einträge erhalten, davon {no_time} ohne Zeitstempel und {outside} außerhalb des Zeitfensters (−2 h bis +4 Tage)"
+                t(
+                    &format!("{done} Sender abgefragt, {listings} Einträge erhalten, davon {no_time} ohne Zeitstempel und {outside} außerhalb des Zeitfensters (−2 h bis +4 Tage)"),
+                    &format!("{done} channels queried, {listings} entries received, {no_time} without timestamp and {outside} outside the time window (−2 h to +4 days)"),
                 )
             };
             return Err(CoreError::Epg { message });
         }
         let way = if mode.into_inner() == 2 { "get_short_epg" } else { "get_simple_data_table" };
         let mut parts: Vec<String> = reasons.to_vec();
-        parts.push(format!("Programmführer über die Xtream-API ({way}) geladen: {useful} von {done} Sendern mit Sendungen"));
+        parts.push(t(&format!("Programmführer über die Xtream-API ({way}) geladen: {useful} von {done} Sendern mit Sendungen"), &format!("Programme guide loaded via the Xtream API ({way}): {useful} of {done} channels with programmes")));
         let skipped = jobs.len().saturating_sub(done);
         if skipped > 0 {
-            parts.push(format!("{skipped} Sender wegen Zeitlimit übersprungen"));
+            parts.push(t(&format!("{skipped} Sender wegen Zeitlimit übersprungen"), &format!("{skipped} channels skipped due to time limit")));
         }
         if errs > 0 {
-            parts.push(format!("{errs} Anfragen fehlgeschlagen"));
+            parts.push(t(&format!("{errs} Anfragen fehlgeschlagen"), &format!("{errs} requests failed")));
         }
         if truncated_channels {
-            parts.push(format!("nur die ersten {MAX_API_EPG_CHANNELS} Sender"));
+            parts.push(t(&format!("nur die ersten {MAX_API_EPG_CHANNELS} Sender"), &format!("only the first {MAX_API_EPG_CHANNELS} channels")));
         }
         self.save_epg(progs, now, "Xtream-API", Some(parts.join("; ")), truncated_channels)
     }
@@ -1254,10 +1256,10 @@ impl PlaylistStore {
             }
         }
         if ok_sources == 0 {
-            return Err(last_error.unwrap_or(CoreError::Epg { message: "keine Daten".into() }));
+            return Err(last_error.unwrap_or(CoreError::Epg { message: t("keine Daten", "no data") }));
         }
         if total == 0 {
-            return Err(CoreError::Epg { message: "keine Sendungen zu deinen Sendern".into() });
+            return Err(CoreError::Epg { message: t("keine Sendungen zu deinen Sendern", "no programmes for your channels") });
         }
         finish_epg(tx, total, invalid, truncated, now, source, note)
     }
@@ -1357,7 +1359,7 @@ impl PlaylistStore {
         let mut db = stage.conn()?;
         let tx = db.transaction().map_err(db_err)?;
         let summary = import_m3u(&tx, std::io::Read::take(file, limit), None, |io| CoreError::Network {
-            message: format!("Datei konnte nicht gelesen werden: {io}"),
+            message: format!("{}: {io}", t("Datei konnte nicht gelesen werden", "File could not be read")),
         })?;
         finish(tx, summary)
     }
