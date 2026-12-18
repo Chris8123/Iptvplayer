@@ -21,8 +21,8 @@ android {
 
         minSdk = 25
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.15.0"
+        versionCode = 46
+        versionName = "0.15.1"
 
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -106,6 +106,7 @@ val generateUniffiBindings by tasks.registering(Exec::class) {
 tasks.named("preBuild") { dependsOn(cargoNdkBuild, generateUniffiBindings) }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
