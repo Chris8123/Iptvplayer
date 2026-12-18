@@ -301,6 +301,8 @@
     <string name="fit">Fit</string>
     <string name="zoom">Zoom</string>
     <string name="stretch">Stretch</string>
+    <string name="ratio_16_9">16:9</string>
+    <string name="ratio_4_3">4:3</string>
     <string name="fast_switching">Fast switching</string>
     <string name="balanced">Balanced</string>
     <string name="maximum_stability">Maximum stability</string>

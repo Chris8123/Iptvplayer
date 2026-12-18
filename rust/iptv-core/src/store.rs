@@ -551,7 +551,7 @@ impl PlaylistStore {
         Ok(PlayerSettings {
             prefer_software_decoder: b("sw", d.prefer_software_decoder),
             buffer_profile: n("buffer", d.buffer_profile, 2),
-            aspect_mode: n("aspect", d.aspect_mode, 2),
+            aspect_mode: n("aspect", d.aspect_mode, 4),
             reverse_zapping: b("reverse", d.reverse_zapping),
             resume_last_channel: b("resume", d.resume_last_channel),
         })
@@ -578,7 +578,7 @@ impl PlaylistStore {
 
     pub fn set_player_settings(&self, s: PlayerSettings) -> Result<(), CoreError> {
         let json = serde_json::json!({
-            "sw": s.prefer_software_decoder, "buffer": s.buffer_profile.min(2), "aspect": s.aspect_mode.min(2),
+            "sw": s.prefer_software_decoder, "buffer": s.buffer_profile.min(2), "aspect": s.aspect_mode.min(4),
             "reverse": s.reverse_zapping, "resume": s.resume_last_channel,
         });
         self.set_setting("player", &json.to_string())

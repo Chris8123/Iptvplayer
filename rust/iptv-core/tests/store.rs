@@ -270,6 +270,13 @@ fn channel_prefs_favorites_and_settings() {
     let s = PlayerSettings { prefer_software_decoder: true, buffer_profile: 200, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true };
     store.set_player_settings(s).unwrap();
     assert_eq!(store.player_settings().unwrap().buffer_profile, 2, "Profil wird begrenzt");
+    for mode in 0..=4u8 {
+        store.set_player_settings(PlayerSettings { aspect_mode: mode, ..PlayerSettings::default() }).unwrap();
+        assert_eq!(store.player_settings().unwrap().aspect_mode, mode, "Bildformat {mode} bleibt gespeichert");
+    }
+    store.set_player_settings(PlayerSettings { aspect_mode: 99, ..PlayerSettings::default() }).unwrap();
+    assert_eq!(store.player_settings().unwrap().aspect_mode, 4, "Bildformat wird begrenzt");
+    store.set_player_settings(PlayerSettings { prefer_software_decoder: true, buffer_profile: 2, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true }).unwrap();
 
     assert_eq!(store.last_played().unwrap(), None);
     let last = LastPlayed { url: news.clone(), group: None, from_favorites: true };
