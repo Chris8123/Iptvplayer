@@ -375,4 +375,6 @@
     <string name="language_english">English</string>
     <string name="language_hint">%1$s · OK = ändern</string>
     <string name="app_name">IPTV Player</string>
+    <string name="movies_and_series">Filme und Serien</string>
+    <string name="vod_reload_failed_memory">Zu wenig Speicher zum Neuladen von Filmen und Serien</string>
 </resources>

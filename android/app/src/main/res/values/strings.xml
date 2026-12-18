@@ -375,4 +375,6 @@
     <string name="language_german">Deutsch</string>
     <string name="language_english">English</string>
     <string name="language_hint">%1$s · OK = change</string>
+    <string name="movies_and_series">Movies and series</string>
+    <string name="vod_reload_failed_memory">Not enough memory to reload movies and series</string>
 </resources>
