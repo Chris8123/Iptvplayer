@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS channel_url ON channel (url);
 -- Stream-URL: Sie bleibt bei Xtream über Neuimporte hinweg gleich.
 CREATE TABLE IF NOT EXISTS channel_pref (
     url TEXT PRIMARY KEY, favorite_at INTEGER, audio_delay_ms INTEGER NOT NULL DEFAULT 0,
-    audio_lang TEXT, subtitle_lang TEXT);
+    audio_lang TEXT, subtitle_lang TEXT, name TEXT);
 CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Catch-up: Sender (maskierte URL) mit Archiv beim Panel, Aufbewahrung in Tagen.
 CREATE TABLE IF NOT EXISTS archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);
@@ -299,6 +299,8 @@ impl PlaylistStore {
     #[uniffi::constructor]
     pub fn new(path: String) -> Result<Self, CoreError> {
         let conn = open_or_recreate(&path, SCHEMA)?;
+        let _ = conn.execute("ALTER TABLE channel_pref ADD COLUMN name TEXT", []);
+        let _ = relink_prefs(&conn, "");
         let epg_path = format!("{path}.epg");
         let epg = open_or_recreate(&epg_path, EPG_SCHEMA)?;
         let vod_path = format!("{path}.vod");
@@ -422,11 +424,12 @@ impl PlaylistStore {
         }
 
         db.execute(
-            "INSERT INTO channel_pref (url, favorite_at, audio_delay_ms, audio_lang, subtitle_lang)
-             VALUES (?1, CASE WHEN ?2 THEN ?6 END, ?3, ?4, ?5)
+            "INSERT INTO channel_pref (url, favorite_at, audio_delay_ms, audio_lang, subtitle_lang, name)
+             VALUES (?1, CASE WHEN ?2 THEN ?6 END, ?3, ?4, ?5, (SELECT name FROM channel WHERE url = ?1 LIMIT 1))
              ON CONFLICT(url) DO UPDATE SET
                favorite_at = CASE WHEN ?2 THEN COALESCE(favorite_at, ?6) END,
-               audio_delay_ms = ?3, audio_lang = ?4, subtitle_lang = ?5",
+               audio_delay_ms = ?3, audio_lang = ?4, subtitle_lang = ?5,
+               name = COALESCE((SELECT name FROM channel WHERE url = ?1 LIMIT 1), name)",
             params![url, p.favorite, p.audio_delay_ms, p.audio_lang, p.subtitle_lang, now() as i64],
         )
         .map_err(db_err)?;
@@ -1459,6 +1462,49 @@ impl Drop for Stage {
     }
 }
 
+fn url_stem(url: &str) -> &str {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let last = path.rsplit('/').next().unwrap_or(path);
+    last.rsplit_once('.').map_or(last, |(s, _)| s)
+}
+
+fn relink_prefs(c: &Connection, p: &str) -> rusqlite::Result<()> {
+    c.execute(
+        &format!(
+            "UPDATE {p}channel_pref SET name = (SELECT c.name FROM {p}channel c WHERE c.url = {p}channel_pref.url LIMIT 1)
+             WHERE name IS NULL AND EXISTS (SELECT 1 FROM {p}channel c WHERE c.url = {p}channel_pref.url)"
+        ),
+        [],
+    )?;
+    let orphans: Vec<(String, String)> = {
+        let mut st = c.prepare(&format!(
+            "SELECT url, name FROM {p}channel_pref
+             WHERE name IS NOT NULL AND url NOT IN (SELECT url FROM {p}channel)"
+        ))?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (old, name) in orphans {
+        let cands: Vec<String> = {
+            let mut st = c.prepare(&format!(
+                "SELECT DISTINCT url FROM {p}channel WHERE name = ?1 AND url NOT IN (SELECT url FROM {p}channel_pref) LIMIT 50"
+            ))?;
+            let rows = st.query_map([&name], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let pick = if cands.len() == 1 {
+            Some(&cands[0])
+        } else {
+            let stem = url_stem(&old);
+            cands.iter().find(|u| url_stem(u) == stem)
+        };
+        if let Some(new) = pick {
+            c.execute(&format!("UPDATE {p}channel_pref SET url = ?1 WHERE url = ?2"), [new, &old])?;
+        }
+    }
+    Ok(())
+}
+
 fn finish(tx: Transaction, summary: ImportSummary) -> Result<ImportSummary, CoreError> {
     tx.execute_batch(
         "DELETE FROM live.channel; DELETE FROM live.grp; DELETE FROM live.archive;
@@ -1467,6 +1513,7 @@ fn finish(tx: Transaction, summary: ImportSummary) -> Result<ImportSummary, Core
          INSERT INTO live.archive SELECT * FROM main.archive;",
     )
     .map_err(db_err)?;
+    relink_prefs(&tx, "live.").map_err(db_err)?;
     tx.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('summary', ?1)",
         [encode_summary(&summary)],
