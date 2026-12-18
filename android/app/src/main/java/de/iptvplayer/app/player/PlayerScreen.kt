@@ -6,6 +6,7 @@ import de.iptvplayer.app.Lang
 import androidx.compose.runtime.mutableLongStateOf
 import kotlin.math.roundToInt
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.items
@@ -91,7 +92,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import de.iptvplayer.app.ui.ChannelLogo
 import de.iptvplayer.app.ui.GuideScreen
@@ -180,11 +180,10 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 }
             },
     ) {
-        val resize = when (ui.settings.aspectMode.toInt()) {
-            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-        }
+        val aspect = ui.settings.aspectMode.toInt()
+        val resize = AspectMode.resizeMode(aspect)
+        val forced = AspectMode.forcedRatio(aspect)
+        val viewModifier = if (forced != null) Modifier.align(Alignment.Center).aspectRatio(forced) else Modifier.fillMaxSize()
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -201,7 +200,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 v.resizeMode = resize
             },
             onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
+            modifier = viewModifier,
         )
 
         StatusOverlay(ui.engine, Modifier.align(Alignment.Center))
@@ -755,7 +754,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
     }
 }
 
-private fun aspectName(i: Int) = str(listOf(R.string.fit, R.string.zoom, R.string.stretch)[i])
+private fun aspectName(i: Int) = str(listOf(R.string.fit, R.string.zoom, R.string.stretch, R.string.ratio_16_9, R.string.ratio_4_3)[i])
 private fun bufferName(i: Int) = str(listOf(R.string.fast_switching, R.string.balanced, R.string.maximum_stability)[i])
 
 @Composable
@@ -806,7 +805,7 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 item { MenuRow(str(R.string.n_10_minutes_back), "") { vm.seekBy(-600_000) } }
                 item { MenuRow(str(R.string.n_10_minutes_forward), "") { vm.seekBy(600_000) } }
             }
-            item { MenuRow(str(R.string.aspect_ratio), aspectName(s.aspectMode.toInt().coerceIn(0, 2))) { vm.cycleAspect() } }
+            item { MenuRow(str(R.string.aspect_ratio), aspectName(AspectMode.clamp(s.aspectMode.toInt()))) { vm.cycleAspect() } }
             item { MenuRow(str(R.string.sleep_timer), sleep) { vm.cycleSleep() } }
             item { MenuRow(str(R.string.stream_info), if (ui.showStats) str(R.string.on) else str(R.string.off)) { vm.toggleStats() } }
             item { MenuRow(str(R.string.decoder), if (s.preferSoftwareDecoder) str(R.string.software) else str(R.string.hardware)) { vm.toggleDecoder() } }

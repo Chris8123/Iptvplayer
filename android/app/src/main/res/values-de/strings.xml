@@ -300,6 +300,8 @@
     <string name="fit">Einpassen</string>
     <string name="zoom">Zoom</string>
     <string name="stretch">Strecken</string>
+    <string name="ratio_16_9">16:9</string>
+    <string name="ratio_4_3">4:3</string>
     <string name="fast_switching">Schnell umschalten</string>
     <string name="balanced">Ausgewogen</string>
     <string name="maximum_stability">Maximale Stabilität</string>
