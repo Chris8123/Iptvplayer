@@ -20,6 +20,7 @@ import de.iptvplayer.core.VodSummary
 import de.iptvplayer.core.searchMatches
 import de.iptvplayer.core.vodMovieDetails
 import de.iptvplayer.core.vodSeriesDetails
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -119,8 +120,15 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _import.update { it.copy(loading = false, summary = s ?: it.summary) }
                 VodKind.entries.forEach { reloadCategories(it) }
+            } catch (e: CancellationException) {
+                _import.update { it.copy(loading = false) }
+                throw e
             } catch (e: CoreException) {
                 _import.update { it.copy(loading = false, error = e.message) }
+            } catch (e: Exception) {
+                _import.update { it.copy(loading = false, error = e.message ?: e.javaClass.simpleName) }
+            } catch (e: OutOfMemoryError) {
+                _import.update { it.copy(loading = false, error = str(R.string.vod_reload_failed_memory)) }
             }
         }
     }

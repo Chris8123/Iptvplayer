@@ -843,7 +843,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 "vod" -> SettingsEntry(
                     str(R.string.reload_movies_and_series),
                     when {
-                        vodImport.loading -> str(R.string.loading_may_take_a_few)
+                        vodImport.loading -> str(R.string.loading_may_take_a_few, str(R.string.movies_and_series))
                         vodImport.error != null -> "⚠ ${vodImport.error}"
                         vodLine != null -> vodLine + (vodImport.summary?.note?.let { " · ⚠ $it" } ?: "")
                         else -> str(R.string.not_loaded_yet)
