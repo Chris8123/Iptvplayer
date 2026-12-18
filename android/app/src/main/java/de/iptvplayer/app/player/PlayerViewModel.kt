@@ -771,7 +771,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun cycleAspect() = updateSettings(false) { it.copy(aspectMode = ((it.aspectMode.toInt() + 1) % 3).toUByte()) }
+    fun cycleAspect() = updateSettings(false) { it.copy(aspectMode = AspectMode.next(it.aspectMode.toInt()).toUByte()) }
     fun toggleDecoder() = updateSettings(true) { it.copy(preferSoftwareDecoder = !it.preferSoftwareDecoder) }
     fun cycleBuffer() = updateSettings(true) { it.copy(bufferProfile = ((it.bufferProfile.toInt() + 1) % 3).toUByte()) }
     fun toggleReverse() = updateSettings(false) { it.copy(reverseZapping = !it.reverseZapping) }
