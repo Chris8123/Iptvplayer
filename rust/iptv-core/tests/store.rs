@@ -1038,3 +1038,35 @@ fn group_order_pure_function() {
     assert_eq!(out.iter().map(|x| x.name.clone()).collect::<Vec<_>>(), [Some("B".into()), None, Some("A".into())]);
     assert_eq!(apply_group_order(input.clone(), &[]), input);
 }
+
+#[test]
+fn favorites_survive_changed_stream_urls() {
+    use iptv_core::store::ChannelPrefs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ROUND: AtomicUsize = AtomicUsize::new(0);
+    ROUND.store(0, Ordering::SeqCst);
+    let port = server(|p| {
+        if !p.starts_with("/get.php") {
+            return not_found();
+        }
+        let r = ROUND.load(Ordering::SeqCst);
+        ok(&format!(
+            "#EXTM3U\n#EXTINF:-1 group-title=\"A\",Eins\nhttp://h.example/live/1.ts?token=r{r}\n#EXTINF:-1 group-title=\"A\",Zwei\nhttp://h.example/live/2.ts?token=r{r}\n"
+        ))
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path.clone()).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php");
+    store.import_with(&url, &limits()).unwrap();
+    for c in store.channels(Some("A".into()), 0, 10).unwrap() {
+        store.set_channel_prefs(c.url, ChannelPrefs { favorite: true, ..Default::default() }).unwrap();
+    }
+    assert_eq!(store.favorites().unwrap().len(), 2);
+    ROUND.store(1, Ordering::SeqCst);
+    store.import_with(&url, &limits()).unwrap();
+    let favs = store.favorites().unwrap();
+    assert_eq!(favs.len(), 2, "Favoriten nach Neuimport mit geänderten URLs");
+    assert!(favs.iter().all(|c| c.url.contains("r1")));
+    let again = PlaylistStore::new(path).unwrap();
+    assert_eq!(again.favorites().unwrap().len(), 2);
+}
