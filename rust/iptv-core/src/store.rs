@@ -609,48 +609,7 @@ impl PlaylistStore {
     }
 
     pub fn import_epg(&self, playlist_url: String, hidden_groups: Vec<String>) -> Result<EpgSummary, CoreError> {
-        let wanted = self.epg_wanted(&hidden_groups)?;
-        let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
-        let limits = FetchLimits { total_timeout: std::time::Duration::from_secs(1200), ..FetchLimits::default() };
-        let now = now() as i64;
-        let acc = Account::from_url(&playlist_url);
-        let mut reasons: Vec<String> = Vec::new();
-        let custom = self.epg_source_url()?;
-        let custom_label = t("Eigene EPG-Quelle", "Custom EPG source");
-        if let Some(url) = &custom {
-            match self.import_xmltv(&[(url.clone(), false)], &ids, &wanted.by_name, &limits, now, (&custom_label, None)) {
-                Ok(s) => return Ok(s),
-                Err(e) => reasons.push(format!("{custom_label}: {}", short_error(&e))),
-            }
-        }
-
-        let (label, provider): (&str, Vec<(String, bool)>) = match &acc {
-            Some(a) => ("xmltv.php", vec![(a.xmltv_url(), false)]),
-
-            None => ("Playlist-EPG", self.summary()?.map(|s| s.epg_urls.into_iter().take(4).map(|u| (u, true)).collect()).unwrap_or_default()),
-        };
-        if !provider.is_empty() {
-            match self.xmltv_with_retry(&provider, &ids, &wanted.by_name, &limits, now) {
-                Ok(s) => return Ok(s),
-                Err(e) => reasons.push(format!("{label}: {}", short_error(&e))),
-            }
-        }
-
-        if let Some(acc) = &acc {
-            let api_limits = FetchLimits { total_timeout: std::time::Duration::from_secs(30), ..FetchLimits::default() };
-            match self.import_epg_api(acc, &wanted.keys, &api_limits, now, &reasons) {
-                Ok(s) => return Ok(s),
-                Err(e) => reasons.push(format!("API: {}", short_error(&e))),
-            }
-        }
-
-        if custom.is_none() {
-            if reasons.is_empty() {
-                reasons.push(t("Die Playlist nennt keinen Programmführer", "The playlist names no programme guide"));
-            }
-            reasons.push(t("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen", "Tip: choose your own EPG source in the EPG row"));
-        }
-        Err(CoreError::Epg { message: reasons.join("; ") })
+        self.import_epg_with_auto(playlist_url, hidden_groups, AUTO_EPG_URL)
     }
 
     pub fn archive_days(&self, urls: Vec<String>) -> Result<Vec<u32>, CoreError> {
@@ -954,6 +913,9 @@ fn row_to_programme(r: &rusqlite::Row) -> rusqlite::Result<crate::epg::Programme
     Ok(crate::epg::Programme { channel_id: r.get(0)?, start: r.get(1)?, stop: r.get(2)?, title: r.get(3)?, description: r.get(4)? })
 }
 
+const AUTO_EPG_URL: &str = "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz";
+const AUTO_EPG_MIN_CHANNELS: u64 = 20;
+
 #[derive(Default)]
 struct EpgWanted {
     keys: HashMap<String, Option<String>>,
@@ -962,6 +924,68 @@ struct EpgWanted {
 }
 
 impl PlaylistStore {
+    pub fn import_epg_with_auto(&self, playlist_url: String, hidden_groups: Vec<String>, auto_url: &str) -> Result<EpgSummary, CoreError> {
+        let wanted = self.epg_wanted(&hidden_groups)?;
+        let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
+        let limits = FetchLimits { total_timeout: std::time::Duration::from_secs(1200), ..FetchLimits::default() };
+        let now = now() as i64;
+        let acc = Account::from_url(&playlist_url);
+        let mut reasons: Vec<String> = Vec::new();
+        let custom = self.epg_source_url()?;
+        let custom_label = t("Eigene EPG-Quelle", "Custom EPG source");
+        if let Some(url) = &custom {
+            match self.import_xmltv(&[(url.clone(), false)], &ids, &wanted.by_name, &limits, now, (&custom_label, None)) {
+                Ok(s) => return Ok(s),
+                Err(e) => reasons.push(format!("{custom_label}: {}", short_error(&e))),
+            }
+        }
+
+        let (label, provider): (&str, Vec<(String, bool)>) = match &acc {
+            Some(a) => ("xmltv.php", vec![(a.xmltv_url(), false)]),
+
+            None => ("Playlist-EPG", self.summary()?.map(|s| s.epg_urls.into_iter().take(4).map(|u| (u, true)).collect()).unwrap_or_default()),
+        };
+        if !provider.is_empty() {
+            match self.xmltv_with_retry(&provider, &ids, &wanted.by_name, &limits, now) {
+                Ok(s) => return Ok(self.upgrade_sparse(s, custom.is_some(), &wanted, &limits, now, auto_url)),
+                Err(e) => reasons.push(format!("{label}: {}", short_error(&e))),
+            }
+        }
+
+        if let Some(acc) = &acc {
+            let api_limits = FetchLimits { total_timeout: std::time::Duration::from_secs(30), ..FetchLimits::default() };
+            match self.import_epg_api(acc, &wanted.keys, &api_limits, now, &reasons) {
+                Ok(s) => return Ok(self.upgrade_sparse(s, custom.is_some(), &wanted, &limits, now, auto_url)),
+                Err(e) => reasons.push(format!("API: {}", short_error(&e))),
+            }
+        }
+
+        if custom.is_none() {
+            if reasons.is_empty() {
+                reasons.push(t("Die Playlist nennt keinen Programmführer", "The playlist names no programme guide"));
+            }
+            reasons.push(t("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen", "Tip: choose your own EPG source in the EPG row"));
+        }
+        Err(CoreError::Epg { message: reasons.join("; ") })
+    }
+
+    fn upgrade_sparse(&self, s: EpgSummary, custom_set: bool, wanted: &EpgWanted, limits: &FetchLimits, now: i64, auto_url: &str) -> EpgSummary {
+        let total = wanted.keys.len() as u64;
+        if custom_set || total < AUTO_EPG_MIN_CHANNELS || s.channels * 10 >= total {
+            return s;
+        }
+        let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
+        let note = t(
+            &format!("Anbieter lieferte nur {} von {} Sendern, automatisch auf epgshare01 umgeschaltet", s.channels, total),
+            &format!("Provider delivered only {} of {} channels, switched to epgshare01 automatically", s.channels, total),
+        );
+        let label = t("epgshare01 (automatisch)", "epgshare01 (automatic)");
+        match self.import_xmltv(&[(auto_url.to_string(), false)], &ids, &wanted.by_name, limits, now, (&label, Some(note))) {
+            Ok(a) => a,
+            Err(_) => s,
+        }
+    }
+
     fn xmltv_with_retry(
         &self,
         sources: &[(String, bool)],

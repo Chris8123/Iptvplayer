@@ -743,6 +743,51 @@ fn custom_epg_source_wins_over_sparse_provider_epg() {
 }
 
 #[test]
+fn sparse_provider_epg_switches_to_auto_source() {
+    fn panel(p: &str) -> Vec<u8> {
+        if p.contains("action=get_live_categories") {
+            return ok(r#"[{"category_id":"1","category_name":"DE"}]"#);
+        }
+        if p.contains("action=get_live_streams") {
+            let items: Vec<String> =
+                (0..25).map(|i| format!(r#"{{"name":"DE: SENDER{i}","stream_id":{i},"category_id":"1","epg_channel_id":"s{i}"}}"#)).collect();
+            return ok(&format!("[{}]", items.join(",")));
+        }
+        let now = unix_now();
+        let t = iptv_core::epg::format_time_for_tests;
+        let prog = |n: usize| -> String {
+            (0..n).map(|i| format!(r#"<programme start="{}" stop="{}" channel="s{i}"><title>Sendung {i}</title></programme>"#, t(now - 60), t(now + 600))).collect()
+        };
+        if p.starts_with("/xmltv.php") {
+            return ok(&format!("<tv>{}</tv>", prog(1)));
+        }
+        if p.starts_with("/auto.xml") {
+            return ok(&format!("<tv>{}</tv>", prog(25)));
+        }
+        status(503)
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+
+    let dead = format!("http://127.0.0.1:{port}/tot.xml");
+    let s = store.import_epg_with_auto(url.clone(), vec![], &dead).unwrap();
+    assert_eq!((s.channels, s.source.as_str()), (1, "Anbieter (XMLTV)"));
+
+    let auto = format!("http://127.0.0.1:{port}/auto.xml");
+    let s = store.import_epg_with_auto(url.clone(), vec![], &auto).unwrap();
+    assert_eq!((s.channels, s.programmes), (25, 25));
+    assert_eq!(s.source, "epgshare01 (automatisch)");
+    assert!(s.note.unwrap().contains("nur 1 von 25"));
+
+    store.set_epg_source_url(Some(format!("http://127.0.0.1:{port}/tot.xml"))).unwrap();
+    let s = store.import_epg_with_auto(url, vec![], &auto).unwrap();
+    assert_eq!(s.channels, 1, "gewählte eigene Quelle: keine automatische Umschaltung");
+}
+
+#[test]
 #[ignore]
 fn real_public_epg_matches_by_name() {
     static BODY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
