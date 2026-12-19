@@ -120,7 +120,7 @@ Geprüft wird vor der Installation:
 2. Größe und **SHA-256** der APK gegen die Datei `<apk>.sha256` im selben Release,
 3. Paketname, höhere Versionsnummer und **Signatur-Zertifikat** gegen die installierte App.
 
-Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für den Luminara.
+Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für Luminara.
 Die App öffnet die Einstellung selbst; auf dem Fire TV: *Einstellungen → Mein Fire TV →
 Entwickleroptionen → Apps unbekannter Herkunft → Luminara*.
 

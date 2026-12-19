@@ -1,7 +1,7 @@
 Open-Source-Lizenzen
 ====================
 
-Der Luminara selbst: Copyright (c) 2026 Chris8123. Alle Rechte vorbehalten.
+Luminara selbst: Copyright (c) 2026 Chris8123. Alle Rechte vorbehalten.
 Er enthält die folgenden Open-Source-Bibliotheken. Deren Rechte liegen bei den
 jeweiligen Urhebern; es gelten die unten aufgeführten Lizenzen.
 
@@ -228,7 +228,7 @@ Apache License 2.0 (Apache-2.0)
    limitations under the License.
 
 
-Rust-Bibliotheken im Luminara (Rust-Kern iptv-core)
+Rust-Bibliotheken in Luminara (Rust-Kern iptv-core)
 =====================================================
 
 ------------------------------------------------------------------------------
