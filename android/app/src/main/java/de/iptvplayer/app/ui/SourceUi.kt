@@ -82,6 +82,7 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
     var pass by rememberSaveable(state.source) { mutableStateOf(login?.password.orEmpty()) }
     var file by rememberSaveable(state.source) { mutableStateOf(state.source.takeIf { it.startsWith("content://") }) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var restoring by rememberSaveable { mutableStateOf(false) }
 
     val fileName by produceState<String?>(null, file) {
         value = file?.let { withContext(Dispatchers.IO) { displayName(context, it) } }
@@ -107,6 +108,10 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
         vm.submitSource(name, kind, source)
     }
 
+    if (restoring) {
+        BackupPage(restoreOnly = true, onDone = { restoring = false }, onRestored = { vm.restart.value = true })
+        return
+    }
     if (state.canCancel) BackHandler(enabled = !state.busy) { vm.cancelSourceForm() }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
@@ -121,6 +126,14 @@ internal fun SourceScreen(state: UiState.Setup, vm: MainViewModel) {
                         Text(if (k == kind) "●" else "○", color = if (k == kind) AppColors.accent else AppColors.textDim)
                         Spacer(Modifier.width(12.dp))
                         Text(k.label(), Modifier.weight(1f))
+                    }
+                }
+                if (!state.canCancel && editing == null && !state.busy) {
+                    Spacer(Modifier.height(8.dp))
+                    FocusRow(onClick = { restoring = true }) {
+                        Text("↺", color = AppColors.accent)
+                        Spacer(Modifier.width(12.dp))
+                        Text(str(R.string.restore_from_backup), Modifier.weight(1f))
                     }
                 }
             }

@@ -756,6 +756,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             HaSettingsPage(onDone = { page = "" })
             return
         }
+        "backup" -> {
+            BackupPage(restoreOnly = false, onDone = { page = "" }, onRestored = { vm.restart.value = true })
+            return
+        }
         "licenses" -> {
             LicensesPage(onDone = { page = "app" })
             return
@@ -810,6 +814,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         ?: if (epg.error != null) str(R.string.not_loaded) else str(R.string.choose_source_reload))
                     mainEntry("vod", str(R.string.movies_series_2), vodLine ?: str(R.string.reload_2))
                     mainEntry("ha", str(R.string.smart_home), str(R.string.ha_summary, haSummary()))
+                    mainEntry("backup", str(R.string.backup_title), str(R.string.backup_menu_summary))
                     mainEntry("app", "App", str(R.string.update_licences_about_version, updater.currentVersion))
                 }
                 "playlist" -> {

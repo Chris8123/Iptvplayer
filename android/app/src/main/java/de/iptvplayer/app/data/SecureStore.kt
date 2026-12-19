@@ -29,6 +29,12 @@ class SecureStore(context: Context) {
 
     fun loadHaPassword(): String? = load(KEY_HA)
 
+    fun saveSmbTarget(json: String?) {
+        if (json.isNullOrEmpty()) prefs.edit().remove(KEY_SMB).apply() else save(KEY_SMB, json)
+    }
+
+    fun loadSmbTarget(): String? = load(KEY_SMB)
+
     private fun save(name: String, plain: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -69,6 +75,7 @@ class SecureStore(context: Context) {
         const val ALIAS = "playlist_url_key"
         const val KEY_URL = "playlist_url"
         const val KEY_HA = "ha_password"
+        const val KEY_SMB = "smb_target"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

@@ -1,4 +1,5 @@
 pub mod antenna;
+pub mod backup;
 pub mod display;
 pub mod epg;
 pub mod groups;
@@ -10,6 +11,7 @@ pub mod m3u;
 pub mod net;
 pub mod player;
 pub mod playlists;
+pub mod smb;
 pub mod sanitize;
 pub mod store;
 pub mod timeshift;
@@ -50,6 +52,8 @@ pub enum CoreError {
     Vod { message: String },
     #[error("{message}")]
     Update { message: String },
+    #[error("{message}")]
+    Backup { message: String },
 }
 
 impl From<m3u::ParseError> for CoreError {
