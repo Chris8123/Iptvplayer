@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/images/logo.png" alt="IPTV Player Logo" width="128">
+<img src="docs/images/logo.png" alt="Luminara Logo" width="128">
 
-# IPTV Player
+# Luminara
 
 **Live-TV, Programmführer, Filme und Serien für Android und Fire TV, bedienbar mit der Fernbedienung.**
 
@@ -120,9 +120,9 @@ Geprüft wird vor der Installation:
 2. Größe und **SHA-256** der APK gegen die Datei `<apk>.sha256` im selben Release,
 3. Paketname, höhere Versionsnummer und **Signatur-Zertifikat** gegen die installierte App.
 
-Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für den IPTV Player.
+Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für den Luminara.
 Die App öffnet die Einstellung selbst; auf dem Fire TV: *Einstellungen → Mein Fire TV →
-Entwickleroptionen → Apps unbekannter Herkunft → IPTV Player*.
+Entwickleroptionen → Apps unbekannter Herkunft → Luminara*.
 
 ### Neues Release veröffentlichen
 
