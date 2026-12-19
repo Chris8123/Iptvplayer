@@ -202,7 +202,7 @@ pub fn check_config(mut c: HaConfig) -> Result<HaConfig, CoreError> {
     }
     c.device_name = clean_text(c.device_name.trim(), 40);
     if c.device_name.is_empty() {
-        c.device_name = "IPTV Player".into();
+        c.device_name = "Lumivo".into();
     }
     c.username = c.username.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
     c.password = c.password.filter(|p| !p.is_empty());
@@ -466,7 +466,7 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     let device = json!({
         "identifiers": [format!("iptvplayer_{id}")],
         "name": cfg.device_name,
-        "manufacturer": "IPTV Player",
+        "manufacturer": "Lumivo",
         "model": "Android / Fire TV",
         "sw_version": env!("CARGO_PKG_VERSION"),
     });
