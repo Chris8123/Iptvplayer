@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/logo.png" alt="IPTV Player Logo" width="128">
+
 # IPTV Player
 
 **Live-TV, Programmführer, Filme und Serien für Android und Fire TV, bedienbar mit der Fernbedienung.**
