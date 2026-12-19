@@ -56,6 +56,12 @@ class AppUpdater(private val context: Context) {
 
     fun checkOnStart() {
         cleanupInstalled()
+        val pending = _state.value
+        if (pending is State.Available && prefs.getString("dismissed", null) != pending.info.version) {
+            dialog.value = true
+            return
+        }
+        if (_state.value !is State.Idle && _state.value !is State.UpToDate && _state.value !is State.Failed) return
         val last = prefs.getLong("last_check", 0)
         if (System.currentTimeMillis() - last < CHECK_INTERVAL_MS && last <= System.currentTimeMillis()) return
         check(fromStart = true)
@@ -189,7 +195,7 @@ class AppUpdater(private val context: Context) {
     }
 
     companion object {
-        private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val CHECK_INTERVAL_MS = 30 * 60 * 1000L
 
         @Suppress("DEPRECATION")
         private fun versionCode(p: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
