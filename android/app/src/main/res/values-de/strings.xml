@@ -93,7 +93,7 @@
     <string name="reload">Erneut laden</string>
     <string name="select_epg_source">EPG-Quelle wählen …</string>
     <string name="epg_source">EPG-Quelle</string>
-    <string name="your_provider_s_programme_guide">Zuerst wird immer der Programmführer deines Anbieters versucht. Liefert der nichts, wird diese Quelle genutzt. Sender werden über die EPG-ID oder den Namen zugeordnet.</string>
+    <string name="your_provider_s_programme_guide">Eine gewählte Quelle wird zuerst genutzt. Nur wenn sie fehlschlägt, wird der Programmführer deines Anbieters versucht. Sender werden über die EPG-ID oder den Namen zugeordnet.</string>
     <string name="provider_only">Nur Anbieter</string>
     <string name="no_additional_source">keine zusätzliche Quelle</string>
     <string name="public_sources_state_no_licence">Öffentliche Quellen nennen keine Lizenz: nur privat nutzen.</string>
