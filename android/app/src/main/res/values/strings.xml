@@ -379,4 +379,59 @@
     <string name="language_hint">%1$s · OK = change</string>
     <string name="movies_and_series">Movies and series</string>
     <string name="vod_reload_failed_memory">Not enough memory to reload movies and series</string>
+    <string name="backup_title">Backup</string>
+    <string name="backup_menu_summary">Save or restore playlists, favourites and settings</string>
+    <string name="restore_from_backup">Restore from backup</string>
+    <string name="backup_export_file">Back up to file</string>
+    <string name="backup_export_file_hint">Device storage or USB drive, encrypted with a password</string>
+    <string name="backup_export_smb">Back up to Samba share</string>
+    <string name="backup_import_file">Restore from file</string>
+    <string name="backup_import_file_hint">Pick a .fvbak file from storage or a USB drive</string>
+    <string name="backup_import_smb">Restore from Samba share</string>
+    <string name="backup_to_share">To %1$s</string>
+    <string name="backup_from_share">From %1$s</string>
+    <string name="backup_smb_not_set">Set up the network share first (opens the form)</string>
+    <string name="backup_smb_setup">Set up Samba share</string>
+    <string name="backup_smb_setup_hint">Server, share, folder and login. Saved encrypted in the Android Keystore.</string>
+    <string name="backup_contents">Included: playlist logins, favourites, hidden groups, group order, recently watched, continue watching, player and guide settings, design, language and Home Assistant settings. Not included: channel lists and guide data (reloaded after restoring) and playlists that point to a file on this device.</string>
+    <string name="backup_choose">Choose backup</string>
+    <string name="backup_password_title_export">Backup password</string>
+    <string name="backup_password_title_import">Enter backup password</string>
+    <string name="backup_password_hint_export">The backup contains your logins and is encrypted with this password. The password is not saved anywhere. Without it the backup cannot be restored.</string>
+    <string name="backup_password_hint_replace">Restoring replaces all playlists, favourites and settings currently in this app.</string>
+    <string name="backup_password_hint_import">Enter the password you chose when you made the backup.</string>
+    <string name="backup_password">Password</string>
+    <string name="backup_password_repeat">Repeat password</string>
+    <string name="backup_password_show">Show password</string>
+    <string name="backup_password_short">At least %1$d characters</string>
+    <string name="backup_password_mismatch">The passwords do not match</string>
+    <string name="backup_start_export">Back up</string>
+    <string name="backup_start_import">Restore</string>
+    <string name="backup_working_export">Collecting, encrypting and saving the backup …</string>
+    <string name="backup_working_import">Decrypting and restoring …</string>
+    <string name="backup_reading">Reading …</string>
+    <string name="backup_done_file">Backup saved.</string>
+    <string name="backup_done_app_folder">Backup saved in the app folder:
+%1$s
+Copy it from there with a file manager or over USB.</string>
+    <string name="backup_done_smb">Backup saved to the share as %1$s and verified by reading it back.</string>
+    <string name="backup_skipped_file_playlists">%1$d playlist(s) that point to a file on this device are not included.</string>
+    <string name="backup_done_restore">Restored: %1$d playlist(s). The app restarts and reloads the channel lists.</string>
+    <string name="backup_restart">Restart now</string>
+    <string name="backup_failed">The backup failed.</string>
+    <string name="backup_file_unreadable">The file could not be read or is too large for a backup.</string>
+    <string name="backup_no_file_picker">This device has no file picker (common on Fire TV). Use a Samba share, or copy the .fvbak file into the app folder: %1$s</string>
+    <string name="backup_smb_none">No backups (.fvbak) found in this share folder.</string>
+    <string name="backup_smb_info">Uses SMB 2/3 with mandatory signing. SMB 1 and guest access are not supported. The backup file is encrypted separately with your backup password.</string>
+    <string name="backup_smb_host">Server (name or IP)</string>
+    <string name="backup_smb_port">Port (empty = 445)</string>
+    <string name="backup_smb_share">Share name</string>
+    <string name="backup_smb_folder">Folder in the share (optional)</string>
+    <string name="backup_smb_password_saved">Password (saved)</string>
+    <string name="backup_smb_domain">Domain (optional)</string>
+    <string name="backup_smb_save_test">Save and test connection</string>
+    <string name="backup_smb_remove">Remove saved share</string>
+    <string name="backup_smb_ok">Connection works. Share saved.</string>
+    <string name="backup_smb_testing">Connecting …</string>
+    <string name="backup_smb_bad_port">Invalid port</string>
 </resources>

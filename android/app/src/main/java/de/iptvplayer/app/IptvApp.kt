@@ -44,7 +44,7 @@ class IptvApp : Application() {
     }
 
     fun dataDir(id: UInt?) = File(noBackupFilesDir, "playlists/${id ?: 0u}").apply { mkdirs() }
-    private fun prefsDir(id: UInt?) = File(filesDir, "playlists/${id ?: 0u}").apply { mkdirs() }
+    fun prefsDir(id: UInt?) = File(filesDir, "playlists/${id ?: 0u}").apply { mkdirs() }
 
     val playlistStore: PlaylistStore get() = session().store
 

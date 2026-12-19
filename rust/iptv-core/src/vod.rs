@@ -434,7 +434,7 @@ fn valid_key(key: &str) -> bool {
     matches!(p, "m" | "s" | "e") && !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn sanitize_item(it: &VodItem) -> Option<VodItem> {
+pub(crate) fn sanitize_item(it: &VodItem) -> Option<VodItem> {
     if it.id.is_empty() || it.id.len() > 20 || !it.id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -451,7 +451,7 @@ fn sanitize_item(it: &VodItem) -> Option<VodItem> {
     })
 }
 
-fn sanitize_episode(e: &Episode) -> Option<Episode> {
+pub(crate) fn sanitize_episode(e: &Episode) -> Option<Episode> {
     if e.id.is_empty() || e.id.len() > 20 || !e.id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
