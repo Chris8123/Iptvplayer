@@ -113,7 +113,7 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/* \
               --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Luminara $VERSION" --generate-notes
+              --title "Lumivo $VERSION" --generate-notes
           fi
 
       - name: Keystore sicher entfernen

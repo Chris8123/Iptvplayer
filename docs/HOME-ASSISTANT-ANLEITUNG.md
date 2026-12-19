@@ -1,4 +1,4 @@
-# Luminara mit Home Assistant verbinden (ab 0.7.0)
+# Lumivo mit Home Assistant verbinden (ab 0.7.0)
 
 Die App verbindet sich mit deinem MQTT-Broker (Mosquitto-Add-on, bei dir schon eingerichtet).
 Home Assistant legt das Gerät danach **automatisch** an (MQTT Discovery). In der App wird kein Port geöffnet.
@@ -42,7 +42,7 @@ Ohne TLS sind Passwort und Befehle im WLAN mitlesbar. Mit dem Mosquitto-Add-on:
 
 ## 4. Was in Home Assistant erscheint
 
-Gerät **„Luminara“** (bzw. dein Gerätename) unter Einstellungen → Geräte → MQTT:
+Gerät **„Lumivo“** (bzw. dein Gerätename) unter Einstellungen → Geräte → MQTT:
 
 | Entität | Funktion |
 |---|---|
@@ -143,7 +143,7 @@ einem Mediaplayer zusammengefasst. Das kommt in die `configuration.yaml`, danach
 ```yaml
 media_player:
   - platform: universal
-    name: Luminara
+    name: Lumivo
     unique_id: iptvplayer_universal
     state_template: >-
       {% set s = states('sensor.iptvplayer_status') %}

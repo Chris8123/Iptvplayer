@@ -121,7 +121,7 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                     singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             }
             OutlinedTextField(s.deviceName, { s = s.copy(deviceName = it.take(40)) }, label = { Text(str(R.string.device_name_in_home_assistant)) },
-                placeholder = { Text("Luminara") }, singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
+                placeholder = { Text("Lumivo") }, singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             Button(onClick = {
                 val save = s.copy(port = port.toIntOrNull() ?: 0)
                 val pw = when {
