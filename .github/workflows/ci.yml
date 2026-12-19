@@ -52,4 +52,4 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Debug-APK bauen
         working-directory: android
-        run: ./gradlew --no-daemon --max-workers=2 assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 assembleDebug lintVitalRelease
