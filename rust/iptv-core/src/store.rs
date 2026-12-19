@@ -68,7 +68,7 @@ pub const MAX_REMINDERS: u32 = 200;
 
 const REMINDER_GRACE_SECS: i64 = 15 * 60;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct Reminder {
     pub url: String,
     pub channel: String,
@@ -142,7 +142,7 @@ pub struct ChannelPrefs {
     pub subtitle_lang: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct PlayerSettings {
     pub prefer_software_decoder: bool,
 
@@ -161,14 +161,14 @@ impl Default for PlayerSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct GlobalAudioDelay {
     pub enabled: bool,
 
     pub ms: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct LastPlayed {
     pub url: String,
 

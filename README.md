@@ -58,6 +58,9 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 - Steuerung, Status-, Fortschritts- und Anbieter-Sensoren, Sehdauer pro Tag, Lieblingssender
 - Hinweise als Pop-up im Bild (auch mit Bild), Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
 
+**Sicherung**
+- Playlist-Zugänge, Favoriten, Gruppen, Zuletzt gesehen, Weiterschauen und Einstellungen als **verschlüsselte Datei** (`.fvbak`, Argon2id + XChaCha20-Poly1305, Passwort wird nie gespeichert) in eine Datei oder auf eine **Samba-Freigabe** (SMB 2/3, signiert) sichern; beim ersten Start oder in den Einstellungen wiederherstellen
+
 **Sonstiges**
 - Selbst-Update über GitHub Releases mit Prüfsumme und Signaturvergleich
 - Keine Werbung, kein Tracking, kein Konto

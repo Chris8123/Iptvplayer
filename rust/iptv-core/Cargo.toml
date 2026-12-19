@@ -1,6 +1,6 @@
 [package]
 name = "iptv-core"
-version = "0.14.0"
+version = "0.16.0"
 edition = "2021"
 license-file = "../../LICENSE"
 publish = false
@@ -28,6 +28,11 @@ percent-encoding = "2.3"
 quick-xml = "0.42"
 flate2 = "1"
 base64 = "0.22"
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.4"
+zeroize = "1.9.2"
+smb = { version = "0.13.0", default-features = false, features = ["sign", "encrypt", "single_threaded"] }
 
 [dev-dependencies]
 rcgen = "0.14"
