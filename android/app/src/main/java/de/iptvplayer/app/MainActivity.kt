@@ -22,11 +22,15 @@ class MainActivity : ComponentActivity() {
     private val playerViewModel: PlayerViewModel by viewModels()
     private val vodViewModel: VodViewModel by viewModels()
 
+    override fun onStart() {
+        super.onStart()
+        (application as IptvApp).updater.checkOnStart()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         bindHomeAssistant(viewModel, playerViewModel)
-        if (savedInstanceState == null) (application as IptvApp).updater.checkOnStart()
 
         lifecycleScope.launch {
             viewModel.restart.first { it }
