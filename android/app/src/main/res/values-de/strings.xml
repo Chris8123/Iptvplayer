@@ -137,7 +137,7 @@
     <string name="design">Design</string>
     <string name="designs">%1$s · %2$s Designs</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen</string>
-    <string name="about_iptv_player">Über IPTV Player</string>
+    <string name="about_iptv_player">Über Lumivo</string>
     <string name="version_design_by_c_strunk">Version %1$s · Design by C. Strunk</string>
     <string name="active_playlist">Aktive Playlist</string>
     <string name="use_this_playlist">Diese Playlist verwenden</string>
@@ -173,8 +173,8 @@
     <string name="downloading_update">Update wird geladen …</string>
     <string name="then_checksum_and_signature_are">%1$s %% – danach werden Prüfsumme und Signatur geprüft.</string>
     <string name="allow_installation">Installation erlauben</string>
-    <string name="fire_tv_settings_my_fire">Fire TV: Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft → „IPTV Player“ einschalten. Danach hier „Installieren“ wählen.</string>
-    <string name="in_the_window_that_opened">Bitte im geöffneten Fenster „Dieser Quelle vertrauen“ / „Aus dieser Quelle zulassen“ für den IPTV Player einschalten, zurückkehren und „Installieren“ wählen.</string>
+    <string name="fire_tv_settings_my_fire">Fire TV: Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft → „Lumivo“ einschalten. Danach hier „Installieren“ wählen.</string>
+    <string name="in_the_window_that_opened">Bitte im geöffneten Fenster „Dieser Quelle vertrauen“ / „Aus dieser Quelle zulassen“ für den Lumivo einschalten, zurückkehren und „Installieren“ wählen.</string>
     <string name="install">Installieren</string>
     <string name="update_not_possible">Update nicht möglich</string>
     <string name="try_again">Erneut versuchen</string>
@@ -376,7 +376,7 @@
     <string name="language_german">Deutsch</string>
     <string name="language_english">English</string>
     <string name="language_hint">%1$s · OK = ändern</string>
-    <string name="app_name">IPTV Player</string>
+    <string name="app_name">Lumivo</string>
     <string name="movies_and_series">Filme und Serien</string>
     <string name="vod_reload_failed_memory">Zu wenig Speicher zum Neuladen von Filmen und Serien</string>
 </resources>

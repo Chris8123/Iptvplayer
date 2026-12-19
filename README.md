@@ -1,6 +1,8 @@
 <div align="center">
 
-# IPTV Player
+<img src="docs/images/logo.png" alt="Lumivo Logo" width="128">
+
+# Lumivo
 
 **Live-TV, Programmführer, Filme und Serien für Android und Fire TV, bedienbar mit der Fernbedienung.**
 
@@ -118,9 +120,9 @@ Geprüft wird vor der Installation:
 2. Größe und **SHA-256** der APK gegen die Datei `<apk>.sha256` im selben Release,
 3. Paketname, höhere Versionsnummer und **Signatur-Zertifikat** gegen die installierte App.
 
-Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für den IPTV Player.
+Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“ für Lumivo.
 Die App öffnet die Einstellung selbst; auf dem Fire TV: *Einstellungen → Mein Fire TV →
-Entwickleroptionen → Apps unbekannter Herkunft → IPTV Player*.
+Entwickleroptionen → Apps unbekannter Herkunft → Lumivo*.
 
 ### Neues Release veröffentlichen
 

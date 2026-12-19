@@ -1,7 +1,7 @@
 Open-Source-Lizenzen
 ====================
 
-Der IPTV Player selbst: Copyright (c) 2026 Chris8123. Alle Rechte vorbehalten.
+Lumivo selbst: Copyright (c) 2026 Chris8123. Alle Rechte vorbehalten.
 Er enthält die folgenden Open-Source-Bibliotheken. Deren Rechte liegen bei den
 jeweiligen Urhebern; es gelten die unten aufgeführten Lizenzen.
 
@@ -228,7 +228,7 @@ Apache License 2.0 (Apache-2.0)
    limitations under the License.
 
 
-Rust-Bibliotheken im IPTV Player (Rust-Kern iptv-core)
+Rust-Bibliotheken in Lumivo (Rust-Kern iptv-core)
 =====================================================
 
 ------------------------------------------------------------------------------
