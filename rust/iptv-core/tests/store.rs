@@ -698,9 +698,48 @@ fn api_diagnostics_and_custom_source_by_name() {
     let nn = store.now_next(vec!["ard.panel".into(), "~zdf".into()], now).unwrap();
     assert_eq!(nn[0].current.as_ref().unwrap().title, "Tagesschau");
     assert_eq!(nn[1].current.as_ref().unwrap().title, "heute");
-    assert!(s.note.unwrap().contains("xmltv.php"));
+    assert!(s.note.is_none());
     store.set_epg_source_url(None).unwrap();
     assert_eq!(store.epg_source_url().unwrap(), None);
+}
+
+#[test]
+fn custom_epg_source_wins_over_sparse_provider_epg() {
+    fn panel(p: &str) -> Vec<u8> {
+        if let Some(r) = panel_lists(p) {
+            return r;
+        }
+        let now = unix_now();
+        let t = iptv_core::epg::format_time_for_tests;
+        if p.starts_with("/xmltv.php") {
+            return ok(&format!(
+                r#"<tv><channel id="ard.panel"><display-name>ARD</display-name></channel><programme start="{}" stop="{}" channel="ard.panel"><title>Anbieter</title></programme></tv>"#,
+                t(now - 60),
+                t(now + 600)
+            ));
+        }
+        if p.starts_with("/fremd.xml") {
+            return ok(&format!(
+                r#"<tv><channel id="Das.Erste.de"><display-name>Das Erste</display-name></channel><channel id="ZDF.de"><display-name>ZDF</display-name></channel>
+                <programme start="{a}" stop="{b}" channel="Das.Erste.de"><title>Tagesschau</title></programme>
+                <programme start="{a}" stop="{b}" channel="ZDF.de"><title>heute</title></programme></tv>"#,
+                a = t(now - 60),
+                b = t(now + 600)
+            ));
+        }
+        status(503)
+    }
+    let port = server(panel);
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    let url = format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts");
+    store.import_with(&url, &limits()).unwrap();
+    let s = store.import_epg(url.clone(), vec![]).unwrap();
+    assert_eq!((s.programmes, s.channels), (1, 1));
+    store.set_epg_source_url(Some(format!("http://127.0.0.1:{port}/fremd.xml"))).unwrap();
+    let s = store.import_epg(url, vec![]).unwrap();
+    assert_eq!(s.source, "Eigene EPG-Quelle");
+    assert_eq!((s.programmes, s.channels), (2, 2));
 }
 
 #[test]

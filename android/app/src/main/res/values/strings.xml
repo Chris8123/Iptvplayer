@@ -94,7 +94,7 @@
     <string name="reload">Reload</string>
     <string name="select_epg_source">Select EPG source …</string>
     <string name="epg_source">EPG source</string>
-    <string name="your_provider_s_programme_guide">Your provider\'s programme guide is always tried first. If it delivers nothing, this source is used. Channels are matched by EPG ID or name.</string>
+    <string name="your_provider_s_programme_guide">A chosen source is used first. Only if it fails, your provider\'s programme guide is tried. Channels are matched by EPG ID or name.</string>
     <string name="provider_only">Provider only</string>
     <string name="no_additional_source">no additional source</string>
     <string name="public_sources_state_no_licence">Public sources state no licence: private use only.</string>

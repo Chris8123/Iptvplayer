@@ -615,7 +615,14 @@ impl PlaylistStore {
         let now = now() as i64;
         let acc = Account::from_url(&playlist_url);
         let mut reasons: Vec<String> = Vec::new();
-        let note = |r: &[String]| (!r.is_empty()).then(|| r.join("; "));
+        let custom = self.epg_source_url()?;
+        let custom_label = t("Eigene EPG-Quelle", "Custom EPG source");
+        if let Some(url) = &custom {
+            match self.import_xmltv(&[(url.clone(), false)], &ids, &wanted.by_name, &limits, now, (&custom_label, None)) {
+                Ok(s) => return Ok(s),
+                Err(e) => reasons.push(format!("{custom_label}: {}", short_error(&e))),
+            }
+        }
 
         let (label, provider): (&str, Vec<(String, bool)>) = match &acc {
             Some(a) => ("xmltv.php", vec![(a.xmltv_url(), false)]),
@@ -637,17 +644,11 @@ impl PlaylistStore {
             }
         }
 
-        match self.epg_source_url()? {
-            Some(url) => match self.import_xmltv(&[(url, false)], &ids, &wanted.by_name, &limits, now, (&t("Eigene EPG-Quelle", "Custom EPG source"), note(&reasons))) {
-                Ok(s) => return Ok(s),
-                Err(e) => reasons.push(format!("{}: {}", t("Eigene EPG-Quelle", "Custom EPG source"), short_error(&e))),
-            },
-            None => {
-                if reasons.is_empty() {
-                    reasons.push(t("Die Playlist nennt keinen Programmführer", "The playlist names no programme guide"));
-                }
-                reasons.push(t("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen", "Tip: choose your own EPG source in the EPG row"));
+        if custom.is_none() {
+            if reasons.is_empty() {
+                reasons.push(t("Die Playlist nennt keinen Programmführer", "The playlist names no programme guide"));
             }
+            reasons.push(t("Tipp: In der EPG-Zeile eine eigene EPG-Quelle wählen", "Tip: choose your own EPG source in the EPG row"));
         }
         Err(CoreError::Epg { message: reasons.join("; ") })
     }
