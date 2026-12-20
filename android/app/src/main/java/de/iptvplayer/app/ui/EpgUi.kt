@@ -64,7 +64,6 @@ import androidx.compose.ui.platform.LocalContext
 import de.iptvplayer.app.IptvApp
 import de.iptvplayer.core.Channel
 import de.iptvplayer.core.Reminder
-import de.iptvplayer.core.displayName
 import kotlinx.coroutines.launch
 import de.iptvplayer.core.Programme
 import kotlinx.coroutines.Dispatchers
@@ -157,7 +156,7 @@ fun GuideScreen(
             withContext(Dispatchers.IO) {
                 runCatching {
                     if ((c.url to p.start) in reminders) store.removeReminder(c.url, p.start)
-                    else store.addReminder(Reminder(c.url, displayName(c.name).name, p.title, p.start, p.stop))
+                    else store.addReminder(Reminder(c.url, cachedDisplayName(c.name).name, p.title, p.start, p.stop))
                 }
             }
             reloadReminders()

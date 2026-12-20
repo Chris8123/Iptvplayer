@@ -21,7 +21,7 @@ import de.iptvplayer.core.HaState
 import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.WatchStats
 import de.iptvplayer.core.haFetchImage
-import de.iptvplayer.core.displayName
+import de.iptvplayer.app.ui.cachedDisplayName
 import de.iptvplayer.core.locateChannelNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -93,7 +93,7 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
             val name = when {
                 !ui.active || ui.paused || ui.engine.status != EngineStatus.PLAYING -> null
                 ui.vod != null -> ""
-                else -> ui.channel?.let { displayName(it.name).name }
+                else -> ui.channel?.let { cachedDisplayName(it.name).name }
             }
             watch.value = withContext(Dispatchers.IO) {
                 runCatching {
@@ -147,7 +147,7 @@ private fun stateOf(
     val now = System.currentTimeMillis() / 1000
     val running = current?.takeIf { now in it.start until it.stop }
     return base.copy(
-        status = status, channel = ch?.let { displayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index)?.toUInt(),
+        status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index)?.toUInt(),
         programme = current?.title, logo = ch?.logo,
         positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
     )
