@@ -87,7 +87,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 
 ## Installation
 
-1. Die neueste `iptv-player-<version>.apk` aus den [Releases](../../releases/latest) laden (die Datei `.sha256` daneben enthält die Prüfsumme).
+1. Die neueste `iptv-player-<version>.apk` aus den [Releases](../../releases/latest) laden (feste Adresse für die neueste Version: `https://github.com/Chris8123/Iptvplayer/releases/latest/download/fernvio-latest.apk`, z. B. für die App Downloader am Fire TV) (die Datei `.sha256` daneben enthält die Prüfsumme).
 2. Auf dem Gerät öffnen und die Installation bestätigen. Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“.
    Fire TV: *Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft*.
 3. Die App fragt nach deiner Quelle (M3U, Datei oder Xtream). Spätere Versionen aktualisiert die App selbst, siehe [App-Update](#app-update).

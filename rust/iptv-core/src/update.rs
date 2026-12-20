@@ -261,7 +261,7 @@ pub fn check_with(src: &Source, current_version: &str) -> Result<Option<UpdateIn
         .assets
         .iter()
         .filter(|a| a.name.ends_with(".apk") && !a.name.contains("debug") && asset_ok(src, &tag, a))
-        .min_by_key(|a| a.name.len())
+        .min_by_key(|a| (!a.name.starts_with("iptv-player-"), a.name.len()))
         .ok_or_else(|| err(t("Update: Release enthält keine APK", "Update: release contains no APK")))?;
     if apk.size == 0 || apk.size > MAX_APK_BYTES {
         return Err(err(t("Update: APK-Größe ungültig", "Update: invalid APK size")));
