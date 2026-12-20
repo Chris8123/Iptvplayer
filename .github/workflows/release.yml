@@ -102,6 +102,9 @@ jobs:
           NAME="iptv-player-$VERSION.apk"
           cp "$APK" "dist/$NAME"
           (cd dist && sha256sum "$NAME" > "$NAME.sha256" && cat "$NAME.sha256")
+          cp "$APK" dist/fernvio-latest.apk
+          (cd dist && sha256sum fernvio-latest.apk > fernvio-latest.apk.sha256 && cat fernvio-latest.apk.sha256)
+          cmp "dist/$NAME" dist/fernvio-latest.apk
 
       - name: GitHub-Release anlegen
         env:
