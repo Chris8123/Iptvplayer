@@ -1,0 +1,10 @@
+HSPLde/iptvplayer/app/**->**(**)**
+Lde/iptvplayer/app/**;
+HSPLde/iptvplayer/core/**->**(**)**
+Lde/iptvplayer/core/**;
+HSPLcom/sun/jna/**->**(**)**
+Lcom/sun/jna/**;
+HSPLandroidx/media3/exoplayer/**->**(**)**
+Landroidx/media3/exoplayer/**;
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;

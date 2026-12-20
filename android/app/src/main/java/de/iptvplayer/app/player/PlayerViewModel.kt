@@ -28,7 +28,7 @@ import de.iptvplayer.core.probeStream
 import de.iptvplayer.core.clampAudioDelay
 import de.iptvplayer.core.effectiveAudioDelay
 import de.iptvplayer.core.GlobalAudioDelay
-import de.iptvplayer.core.displayName
+import de.iptvplayer.app.ui.cachedDisplayName
 import de.iptvplayer.core.locateChannelNumber
 import de.iptvplayer.core.prepareStream
 import kotlinx.coroutines.Dispatchers
@@ -157,7 +157,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(message = str(R.string.this_programme_is_not_or)) }
                 return@launch
             }
-            val item = VodItem(VodKind.MOVIE, "0", "${displayName(ch.name).name} · ${p.title}", ch.logo, null, null, null, p.description, candidates.first())
+            val item = VodItem(VodKind.MOVIE, "0", "${cachedDisplayName(ch.name).name} · ${p.title}", ch.logo, null, null, null, p.description, candidates.first())
             startVod(VodPlayback(item, null, candidates.first(), catchup = true, prefsKey = ch.url), 0, candidates)
         }
     }
@@ -717,7 +717,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     !p.favorite
                 }.getOrNull()
             } ?: return@launch
-            val name = displayName(ch.name).name
+            val name = cachedDisplayName(ch.name).name
             _ui.update {
                 it.copy(
                     prefs = if (it.channel?.url == ch.url) it.prefs.copy(favorite = now) else it.prefs,

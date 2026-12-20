@@ -36,6 +36,7 @@ object Lang {
         app.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("lang", next.id).apply()
         choice = next
         apply()
+        applyCore()
         revision++
     }
 
@@ -49,7 +50,10 @@ object Lang {
         val locale = locale()
         val config = Configuration(app.resources.configuration).apply { setLocale(locale) }
         localized = app.createConfigurationContext(config)
-        setLanguage(locale.language)
+    }
+
+    fun applyCore() {
+        setLanguage(locale().language)
     }
 
     fun text(@StringRes id: Int, args: Array<out Any?>): String {

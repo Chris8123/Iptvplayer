@@ -101,8 +101,8 @@ import de.iptvplayer.app.ui.hhmm
 import de.iptvplayer.app.ui.rememberNow
 import de.iptvplayer.app.ui.rememberWrapFocus
 import de.iptvplayer.core.NowNext
-import de.iptvplayer.core.displayName
-import de.iptvplayer.core.vodDisplayName
+import de.iptvplayer.app.ui.cachedDisplayName
+import de.iptvplayer.app.ui.cachedVodDisplayName
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -396,7 +396,7 @@ private fun VodBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Playe
             delay(500)
         }
     }
-    val name = vodDisplayName(v.item.name).name
+    val name = cachedVodDisplayName(v.item.name).name
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC0000000))))
@@ -511,7 +511,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
     val nn = ch.tvgId?.let { nowNext[it.lowercase()] }
     val now = rememberNow()
     val time = remember(ui.index) { SimpleDateFormat("HH:mm", Locale.ROOT).format(Date()) }
-    val name = remember(ch.name) { displayName(ch.name) }
+    val name = remember(ch.name) { cachedDisplayName(ch.name) }
     val quality = resolutionLabel(engine?.player?.videoFormat)
     Column(
         modifier.fillMaxWidth()
@@ -541,7 +541,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                     Text(str(R.string.min_left, hhmm(p.start), hhmm(p.stop), p.title, ((p.stop - now) / 60).coerceAtLeast(0)),
                         color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text(ui.group?.let { if (it.special || it.name == null) it.title else displayName(it.name).name }.orEmpty(),
+                    Text(ui.group?.let { if (it.special || it.name == null) it.title else cachedDisplayName(it.name).name }.orEmpty(),
                         color = Color.LightGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -616,7 +616,7 @@ private fun BannerTiles(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<String, 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ChannelLogo(c.logo, c.name, 28.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text(displayName(c.name).name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(cachedDisplayName(c.name).name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(p?.title ?: str(R.string.no_information), color = Color(0xFFCCCCCC), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp))

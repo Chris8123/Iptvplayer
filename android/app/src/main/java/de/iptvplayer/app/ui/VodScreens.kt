@@ -95,8 +95,6 @@ import de.iptvplayer.core.VodItem
 import de.iptvplayer.core.VodKind
 import de.iptvplayer.core.VodResume
 import de.iptvplayer.core.VodSort
-import de.iptvplayer.core.displayName
-import de.iptvplayer.core.vodDisplayName
 
 @Composable
 fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
@@ -299,7 +297,7 @@ private fun categoryTitle(key: String) = when (key) {
     VOD_CONTINUE -> str(R.string.continue_watching)
     VOD_FAVORITES -> str(R.string.watchlist)
     VOD_ALL -> str(R.string.all)
-    else -> displayName(key).name
+    else -> cachedDisplayName(key).name
 }
 
 @Composable
@@ -323,7 +321,7 @@ private fun CategoryList(cats: List<de.iptvplayer.core.VodCategory>, selected: S
         item { FocusRow(onClick = { onSelect(VOD_FAVORITES) }, highlighted = selected == VOD_FAVORITES) { Text(str(R.string.watchlist_2), Modifier.weight(1f)) } }
         item { FocusRow(onClick = { onSelect(VOD_ALL) }, highlighted = selected == VOD_ALL) { Text(str(R.string.all), Modifier.weight(1f)) } }
         items(cats, key = { "c|" + it.name }) { c ->
-            val dn = remember(c.name) { displayName(c.name) }
+            val dn = remember(c.name) { cachedDisplayName(c.name) }
             FocusRow(onClick = { onSelect(c.name) }, highlighted = selected == c.name) {
                 Text(dn.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (selected == c.name) AppColors.accent else AppColors.text)
@@ -372,7 +370,7 @@ private fun ItemsPane(
 private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, progress: Float? = null, subtitle: String? = null, category: String? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val dn = remember(item.name) { vodDisplayName(item.name) }
+    val dn = remember(item.name) { cachedVodDisplayName(item.name) }
     val shape = themeShape(12)
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "posterScale")
     val elevation by animateDpAsState(if (focused) 14.dp else 0.dp, label = "posterShadow")
@@ -400,7 +398,7 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
         val meta = subtitle ?: listOfNotNull(item.year?.toString(), item.rating?.let { "★ %.1f".format(it) }).joinToString(" · ")
         if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, maxLines = 1)
         category?.let { c ->
-            val d = remember(c) { displayName(c) }
+            val d = remember(c) { cachedDisplayName(c) }
             Text("📁 " + listOfNotNull(d.country, d.name).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
                 color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -474,7 +472,7 @@ private fun VodDetailScreen(item: VodItem, vm: VodViewModel, player: PlayerViewM
     }
     val info: VodDetails? = movie?.info ?: series?.info
     val rawName = info?.name?.takeIf { it.isNotBlank() } ?: item.name
-    val dn = remember(rawName) { vodDisplayName(rawName) }
+    val dn = remember(rawName) { cachedVodDisplayName(rawName) }
 
     val poster = item.poster ?: info?.poster
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {

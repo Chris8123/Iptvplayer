@@ -68,6 +68,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +91,6 @@ import de.iptvplayer.app.player.PlayerScreen
 import de.iptvplayer.app.player.PlayerViewModel
 import de.iptvplayer.app.player.title
 import de.iptvplayer.core.DisplayName
-import de.iptvplayer.core.displayName
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.size
@@ -134,7 +135,7 @@ private fun LineupGroup.key() = if (favorites) FAV_KEY else if (recent) RECENT_K
 @Composable
 fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, mediaVm: de.iptvplayer.app.media.MediaViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val playerUi by player.ui.collectAsStateWithLifecycle()
+    val playerActive by remember(player) { player.ui.map { it.active }.distinctUntilChanged() }.collectAsStateWithLifecycle(player.ui.value.active)
     val resume by vm.resume.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { vm.startupRefreshDone.await(); vodVm.checkOnStart() }
@@ -153,7 +154,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
         is de.iptvplayer.app.media.Active.Player -> { de.iptvplayer.app.player.MediaPlayerScreen(mediaVm, m); return }
         null -> Unit
     }
-    if (playerUi.active) {
+    if (playerActive) {
         PlayerScreen(player)
         DisposableEffect(Unit) {
             onDispose {
@@ -234,7 +235,7 @@ private fun ChannelsScreen(
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
     val favToggle = { c: Channel ->
-        vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, displayName(c.name).name) else str(R.string.removed_from_favourites_2, displayName(c.name).name) }
+        vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, cachedDisplayName(c.name).name) else str(R.string.removed_from_favourites_2, cachedDisplayName(c.name).name) }
     }
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.tickNowNext() } }
 
@@ -375,7 +376,7 @@ private fun FavoritesEditor(vm: MainViewModel, onDone: () -> Unit) {
         if (items.isEmpty()) Text(str(R.string.no_favourites), color = AppColors.textDim)
         LazyColumn(Modifier.fillMaxSize()) {
             items(items, key = { it.url }) { c ->
-                val dn = remember(c.name) { displayName(c.name) }
+                val dn = remember(c.name) { cachedDisplayName(c.name) }
                 val isMoving = moving == c.url
                 FocusRow(
                     onClick = { selected = if (c.url in selected) selected - c.url else selected + c.url },
@@ -457,7 +458,7 @@ internal fun FocusRow(
 }
 
 private fun displayGroup(g: LineupGroup): DisplayName =
-    if (g.special) DisplayName(g.title, null, emptyList()) else displayName(g.name ?: NO_GROUP)
+    if (g.special) DisplayName(g.title, null, emptyList()) else cachedDisplayName(g.name ?: NO_GROUP)
 
 @Composable
 internal fun Chip(text: String, color: Color = AppColors.textDim) {
@@ -521,7 +522,7 @@ private fun ChannelList(
     LazyColumn(modifier.then(wrap.list(channels.size)), state = listState) {
         itemsIndexed(channels) { i, c ->
             val active = i == playing
-            val dn = remember(c.name) { displayName(c.name) }
+            val dn = remember(c.name) { cachedDisplayName(c.name) }
             FocusRow(
                 onClick = { onPlay(i) },
                 onLongClick = { onFavorite(c) },
