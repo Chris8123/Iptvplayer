@@ -10,3 +10,6 @@ panic = "unwind"
 
 strip = false
 overflow-checks = true
+
+[patch.crates-io]
+kbkdf = { path = "vendor/kbkdf" }
