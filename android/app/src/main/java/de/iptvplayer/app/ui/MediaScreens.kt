@@ -469,23 +469,18 @@ private fun SmbSourceForm(vm: MediaViewModel, onDone: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val (exit, exitActions) = rememberTextFieldExit()
-    val fieldMod = Modifier.fillMaxWidth().then(exit)
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(str(R.string.media_smb_hint), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
-        OutlinedTextField(name, { name = it.take(80) }, label = { Text(str(R.string.media_name)) }, singleLine = true, keyboardActions = exitActions, modifier = fieldMod.focusRequester(first))
-        OutlinedTextField(host, { host = it.take(253) }, label = { Text(str(R.string.backup_smb_host)) }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text(str(R.string.backup_smb_port)) }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(share, { share = it.take(80) }, label = { Text(str(R.string.backup_smb_share)) }, singleLine = true, keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(folder, { folder = it.take(200) }, label = { Text(str(R.string.backup_smb_folder)) }, singleLine = true, keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(user, { user = it.take(128) }, label = { Text(str(R.string.username)) }, singleLine = true, keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(pass, { pass = it.take(256) }, label = { Text(str(R.string.password)) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = fieldMod)
-        OutlinedTextField(domain, { domain = it.take(128) }, label = { Text(str(R.string.backup_smb_domain)) }, singleLine = true, keyboardActions = exitActions, modifier = fieldMod)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(str(R.string.media_smb_hint), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+        FieldRow(str(R.string.media_name), name, Modifier.focusRequester(first), max = 80) { name = it }
+        FieldRow(str(R.string.backup_smb_host), host, max = 253, keyboard = KeyboardType.Uri) { host = it }
+        FieldRow(str(R.string.backup_smb_port), port, placeholder = "445", max = 5, keyboard = KeyboardType.Number) { port = it.filter(Char::isDigit) }
+        FieldRow(str(R.string.backup_smb_share), share, max = 80) { share = it }
+        FieldRow(str(R.string.backup_smb_folder), folder, max = 200) { folder = it }
+        FieldRow(str(R.string.username), user, max = 128) { user = it }
+        FieldRow(str(R.string.password), pass, secret = true, max = 256, keyboard = KeyboardType.Password) { pass = it }
+        FieldRow(str(R.string.backup_smb_domain), domain, max = 128) { domain = it }
         error?.let { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodyMedium) }
         if (busy) Text(str(R.string.media_connecting), color = AppColors.accent)
         else Button(onClick = {
@@ -507,4 +502,49 @@ private fun SmbSourceForm(vm: MediaViewModel, onDone: () -> Unit) {
         }) { Text(str(R.string.media_save_test)) }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+internal fun FieldRow(
+    label: String, value: String, modifier: Modifier = Modifier, secret: Boolean = false, placeholder: String = "", max: Int = 200,
+    keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    val shown = when {
+        value.isEmpty() -> placeholder.ifEmpty { "–" }
+        secret -> "•".repeat(value.length.coerceAtMost(16))
+        else -> value
+    }
+    FocusRow(onClick = { editing = true }, modifier = modifier) {
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
+            Text(
+                shown, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (value.isEmpty()) AppColors.textDim else AppColors.text,
+            )
+        }
+    }
+    if (editing) FieldEditDialog(label, value, secret, max, keyboard, onDismiss = { editing = false }) { onChange(it.take(max)); editing = false }
+}
+
+@Composable
+private fun FieldEditDialog(title: String, initial: String, secret: Boolean, max: Int, keyboard: KeyboardType, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                text, { text = it.take(max) }, singleLine = true,
+                visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onConfirm(text.trim().takeIf { !secret } ?: text) }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text.trim().takeIf { !secret } ?: text) }) { Text(str(R.string.done)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(str(R.string.cancel)) } },
+    )
 }
