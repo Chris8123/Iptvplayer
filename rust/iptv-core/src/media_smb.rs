@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
 
 use smb::{Directory, FileCreateArgs, FileDirectoryInformation, GetLen, ReadAt};
 
 use crate::lang::t;
 use crate::media::{kind_of, split_path, valid_item_name, MediaEntry, MediaKind, MAX_IMAGE_BYTES};
-use crate::smb::{connect, map_smb, Session, SmbTarget};
+use crate::smb::{connect, map_smb, panic_error, Session, SmbTarget};
 use crate::CoreError;
 
 const MAX_LISTED: usize = 20_000;
@@ -76,7 +75,7 @@ impl Worker {
             if !valid_item_name(&name) || is_noise(&name) || entry.file_attributes.hidden() || entry.file_attributes.system() {
                 continue;
             }
-            let modified = std::time::SystemTime::from(entry.last_write_time).duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let modified = (*entry.last_write_time / 10_000_000).saturating_sub(11_644_473_600);
             if entry.file_attributes.directory() {
                 out.push(MediaEntry { name, size: 0, modified, kind: MediaKind::Folder });
             } else {
@@ -170,7 +169,8 @@ impl SmbBrowser {
     fn call<R: Send + 'static>(&self, f: impl FnOnce(&mut Worker) -> Result<R, CoreError> + Send + 'static) -> Result<R, CoreError> {
         let (rtx, rrx) = channel();
         let job: Job = Box::new(move |w| {
-            let _ = rtx.send(f(w));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(w))).unwrap_or_else(|p| Err(panic_error(p)));
+            let _ = rtx.send(r);
         });
         self.tx.lock().map_err(|_| fail("Interner Fehler", "Internal error"))?.send(job).map_err(|_| fail("Die Verbindung wurde beendet", "The connection was closed"))?;
         rrx.recv().map_err(|_| fail("Die Verbindung wurde beendet", "The connection was closed"))?

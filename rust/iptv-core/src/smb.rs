@@ -49,24 +49,41 @@ pub(crate) fn map_smb(e: smb::Error) -> CoreError {
         _ => None,
     };
     let is = |s: Status| status == Some(s as u32);
-    if is(Status::LogonFailure) {
-        return fail("Anmeldung an der Freigabe fehlgeschlagen (Benutzer oder Passwort falsch)", "Sign-in to the share failed (wrong user or password)");
+    let unsigned = matches!(&e, smb::Error::InvalidMessage(m) if m.contains("signed"));
+    if is(Status::LogonFailure) || unsigned {
+        return fail(
+            "Anmeldung fehlgeschlagen: Benutzer oder Passwort falsch. Bei Home Assistant gelten die Zugangsdaten aus der Samba-Add-on-Konfiguration, nicht das Home-Assistant-Login",
+            "Sign-in failed: wrong user or password. With Home Assistant use the credentials from the Samba add-on configuration, not the Home Assistant login",
+        );
     }
     if is(Status::BadNetworkName) {
-        return fail("Die Freigabe wurde auf dem Server nicht gefunden", "The share was not found on the server");
+        return fail(
+            "Die Freigabe wurde auf dem Server nicht gefunden. Nur den Freigabenamen eintragen, z. B. share, media oder backup",
+            "The share was not found on the server. Enter only the share name, e.g. share, media or backup",
+        );
     }
     if is(Status::AccessDenied) {
         return fail("Zugriff auf die Freigabe oder den Ordner verweigert", "Access to the share or folder was denied");
     }
     if is(Status::ObjectNameNotFound) || is(Status::ObjectPathNotFound) {
-        return fail("Datei oder Ordner nicht gefunden", "File or folder not found");
+        return fail(
+            "Datei oder Ordner nicht gefunden. Das Feld „Ordner in der Freigabe“ leer lassen, wenn es keinen Unterordner gibt",
+            "File or folder not found. Leave the “Folder in the share” field empty if there is no subfolder",
+        );
     }
     if matches!(e, smb::Error::TransportError(_)) || matches!(e, smb::Error::IoError(_)) {
         return fail("Der Server ist nicht erreichbar (Adresse, Port, Netzwerk prüfen)", "The server is unreachable (check address, port and network)");
     }
+    let dbg = format!("{e:?}");
+    let variant: String = dbg.chars().take_while(|c| c.is_alphanumeric()).take(40).collect();
+    let code = status.map(|c| format!(" 0x{c:08X}")).unwrap_or_default();
+    let detail = match &e {
+        smb::Error::InvalidMessage(m) => format!(": {}", crate::sanitize::clean_text(m, 80)),
+        _ => String::new(),
+    };
     fail(
-        "Die Verbindung zum Server ist fehlgeschlagen. Unterstützt werden nur SMB 2/3 mit Signierung (kein SMB 1, kein Gastzugang)",
-        "The connection to the server failed. Only SMB 2/3 with signing is supported (no SMB 1, no guest access)",
+        &format!("Die Verbindung zum Server ist fehlgeschlagen (SMB 2/3 mit Signierung nötig, kein SMB 1, kein Gastzugang). Technisch: {variant}{code}{detail}"),
+        &format!("The connection to the server failed (needs SMB 2/3 with signing, no SMB 1, no guest access). Technical: {variant}{code}{detail}"),
     )
 }
 
@@ -154,7 +171,20 @@ impl Session {
     }
 }
 
+pub(crate) fn panic_error(p: Box<dyn std::any::Any + Send>) -> CoreError {
+    let detail = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+    let detail = crate::sanitize::clean_text(&detail, 120);
+    fail(
+        &format!("Interner Fehler im SMB-Modul: {detail}"),
+        &format!("Internal error in the SMB module: {detail}"),
+    )
+}
+
 pub(crate) fn connect(target: &SmbTarget) -> Result<Session, CoreError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| connect_inner(target))).unwrap_or_else(|p| Err(panic_error(p)))
+}
+
+fn connect_inner(target: &SmbTarget) -> Result<Session, CoreError> {
     let host = target.host.trim();
     if !valid_host(host) {
         return Err(fail("Ungültiger Servername", "Invalid server name"));
