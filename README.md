@@ -58,6 +58,13 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 - Steuerung, Status-, Fortschritts- und Anbieter-Sensoren, Sehdauer pro Tag, Lieblingssender
 - Hinweise als Pop-up im Bild (auch mit Bild), Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
 
+**Medien (Fotos, Videos, Musik)**
+- Eigener Reiter *Medien*: Quellen sind ein Ordner (Systemauswahl), Gerätespeicher und USB-Laufwerke direkt oder eine **Netzwerkfreigabe (Samba/SMB)** im Heimnetz; Zugangsdaten verschlüsselt im Keystore
+- Dateibrowser mit Ordnern und **Vorschaubildern** (Fotos, RAW-Vorschau, Videobilder, Cover), Raster oder Liste, Sortierung, Position im Ordner wird beim Zurückgehen gemerkt
+- **Bilder**: JPEG, PNG, GIF (animiert), WebP, BMP, HEIC/HEIF und AVIF (je nach Gerät), TIFF, ICO, TGA, QOI, PNM, HDR sowie RAW (DNG, CR2/CR3, NEF, ARW, ORF, RW2, RAF u. a. über die eingebettete Vorschau); Zoom, Verschieben, Drehen, Diashow, Details
+- **Video und Audio**: MP4, MKV, WebM, AVI, MOV, TS, FLV, MPEG, OGG, MP3, FLAC, WAV, AAC, M4A, Opus u. a. (Umfang von Media3 und den Decodern des Geräts); Audiospur, Untertitel (eingebettet und Dateien neben dem Video: SRT, VTT, ASS/SSA, TTML), Geschwindigkeit, Bildgröße, Wiederholen, Zufall, Warteschlange, **Wiedergabelisten**, **Position wird gemerkt**, Zuletzt wiedergegeben
+- Bedienung mit der Fernbedienung: ◀▶ spulen (wird bei Dauerdruck schneller), OK Pause und Leiste, Medientasten
+
 **Sicherung**
 - Playlist-Zugänge, Favoriten, Gruppen, Zuletzt gesehen, Weiterschauen und Einstellungen als **verschlüsselte Datei** (`.fvbak`, Argon2id + XChaCha20-Poly1305, Passwort wird nie gespeichert) in eine Datei oder auf eine **Samba-Freigabe** (SMB 2/3, signiert) sichern; beim ersten Start oder in den Einstellungen wiederherstellen
 

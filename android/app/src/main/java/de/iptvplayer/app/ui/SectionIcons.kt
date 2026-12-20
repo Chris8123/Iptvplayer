@@ -47,6 +47,7 @@ object SectionIcons {
         Section.LIVE -> Live
         Section.MOVIES -> Movies
         Section.SERIES -> Series
+        Section.MEDIA -> MediaIcons.Media
     }
 
     private fun PathBuilder.roundRect(l: Float, t: Float, r: Float, b: Float, rad: Float = 2f) {

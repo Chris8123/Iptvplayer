@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val playerViewModel: PlayerViewModel by viewModels()
     private val vodViewModel: VodViewModel by viewModels()
+    private val mediaViewModel: de.iptvplayer.app.media.MediaViewModel by viewModels()
 
     override fun onStart() {
         super.onStart()
@@ -40,7 +41,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 androidx.compose.foundation.layout.Box {
-                    AppRoot(viewModel, playerViewModel, vodViewModel)
+                    AppRoot(viewModel, playerViewModel, vodViewModel, mediaViewModel)
                     NoticeOverlay((application as IptvApp).homeAssistant)
                 }
             }
