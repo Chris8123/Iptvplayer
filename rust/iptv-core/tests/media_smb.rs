@@ -51,3 +51,24 @@ fn rejects_without_server() {
     let t = SmbTarget { host: "8.8.8.8".into(), port: 445, share: "s".into(), folder: String::new(), username: "u".into(), password: "p".into(), domain: String::new() };
     assert!(SmbBrowser::connect(t).is_err());
 }
+
+#[test]
+#[ignore]
+fn error_messages_are_specific() {
+    let base = target().unwrap();
+    let run = |f: &dyn Fn(&mut SmbTarget)| {
+        let mut t = base.clone();
+        f(&mut t);
+        SmbBrowser::connect(t).and_then(|b| b.list(String::new()).map(|v| v.len())).unwrap_err().to_string()
+    };
+    let folder = run(&|t| t.folder = "share".into());
+    assert!(folder.contains("Ordner") || folder.contains("folder"), "{folder}");
+    let pass = run(&|t| t.password = "qx7-wrong-pw".into());
+    assert!(pass.contains("Anmeldung") || pass.contains("Sign-in"), "{pass}");
+    assert!(!pass.contains("qx7-wrong-pw"));
+    let share = run(&|t| t.share = "nope".into());
+    assert!(share.contains("Freigabe") || share.contains("share"), "{share}");
+    let mut ok = base.clone();
+    ok.username = base.username.to_uppercase();
+    assert!(SmbBrowser::connect(ok).unwrap().list(String::new()).is_ok());
+}

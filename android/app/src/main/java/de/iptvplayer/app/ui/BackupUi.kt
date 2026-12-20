@@ -112,7 +112,7 @@ private fun message(e: Throwable): String = when (e) {
     is CoreException -> e.message ?: str(R.string.backup_failed)
     is StoreException -> e.message ?: str(R.string.backup_failed)
     is OutOfMemoryError -> str(R.string.not_enough_memory_for_this)
-    else -> str(R.string.backup_failed)
+    else -> str(R.string.backup_failed) + " (" + e.javaClass.simpleName + (e.message?.let { ": " + it.take(100) } ?: "") + ")"
 }
 
 @Composable

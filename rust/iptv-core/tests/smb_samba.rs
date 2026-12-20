@@ -35,9 +35,9 @@ fn write_list_read_roundtrip_against_real_samba() {
 fn wrong_password_wrong_share_and_unreachable_are_clean_errors() {
     let t = target().expect("FERNVIO_SMB_* nicht gesetzt");
     let mut bad = t.clone();
-    bad.password = "falsch".into();
+    bad.password = "qx7-wrong-pw".into();
     let e = smb_test(bad).unwrap_err().to_string();
-    assert!(!e.contains("falsch"), "Passwort im Fehlertext: {e}");
+    assert!(!e.contains("qx7-wrong-pw"), "Passwort im Fehlertext: {e}");
     assert!(e.len() < 200 && !e.contains('\u{1b}'), "Fehlertext zu lang oder mit Steuerzeichen: {e}");
     let mut bad = t.clone();
     bad.share = "gibtsnicht".into();
