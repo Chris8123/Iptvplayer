@@ -111,6 +111,25 @@ fn finds_newer_release_and_downloads_verified_apk() {
 }
 
 #[test]
+fn versioned_apk_is_preferred_over_fixed_name_copy() {
+    let port = server(Arc::new(move |p, port| match p {
+        "/api" => ok(format!(
+            r#"{{"tag_name":"v0.8.0","assets":[
+            {{"name":"fernvio-latest.apk","browser_download_url":"http://127.0.0.1:{port}/dl/v0.8.0/fernvio-latest.apk","size":{n}}},
+            {{"name":"iptv-player-0.8.0.apk","browser_download_url":"http://127.0.0.1:{port}/dl/v0.8.0/iptv-player-0.8.0.apk","size":{n}}},
+            {{"name":"fernvio-latest.apk.sha256","browser_download_url":"http://127.0.0.1:{port}/dl/v0.8.0/fernvio-latest.apk.sha256","size":90}},
+            {{"name":"iptv-player-0.8.0.apk.sha256","browser_download_url":"http://127.0.0.1:{port}/dl/v0.8.0/iptv-player-0.8.0.apk.sha256","size":90}}]}}"#,
+            n = APK.len()
+        )
+        .as_bytes()),
+        p if p.ends_with("iptv-player-0.8.0.apk.sha256") => ok(format!("{}  iptv-player-0.8.0.apk\n", hex(APK)).as_bytes()),
+        _ => not_found(),
+    }));
+    let info = check_with(&src(port), "0.7.1").unwrap().unwrap();
+    assert!(info.apk_url.ends_with("/iptv-player-0.8.0.apk"), "{}", info.apk_url);
+}
+
+#[test]
 fn same_or_older_version_is_no_update() {
     let port = github_like("v0.7.1", APK, APK);
     assert_eq!(check_with(&src(port), "0.7.1").unwrap(), None);
