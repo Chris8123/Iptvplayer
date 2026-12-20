@@ -37,6 +37,7 @@ import de.iptvplayer.core.PlayerSettings
 import de.iptvplayer.core.StreamSource
 import de.iptvplayer.core.streamRedirectAllowed
 import de.iptvplayer.core.streamUrlAllowed
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -107,6 +108,13 @@ class PlayerEngine(
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> {
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                if (addresses.any(::isDeviceLocal)) throw java.net.UnknownHostException(BLOCKED_TARGET)
+                return addresses
+            }
+        })
 
         .addNetworkInterceptor { chain ->
             val req = chain.request()
@@ -399,6 +407,14 @@ internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (enco
 }
 
 @OptIn(UnstableApi::class)
+internal fun isDeviceLocal(a: java.net.InetAddress): Boolean {
+    if (a.isLoopbackAddress || a.isLinkLocalAddress || a.isAnyLocalAddress || a.isMulticastAddress) return true
+    val b = a.address
+    if (b.size == 4) return b[0].toInt() == 0 || b.all { it.toInt() == -1 }
+    val compat = b.copyOfRange(0, 12).all { it.toInt() == 0 } && !b.copyOfRange(12, 16).all { it.toInt() == 0 }
+    return compat && isDeviceLocal(java.net.InetAddress.getByAddress(b.copyOfRange(12, 16)))
+}
+
 private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File) : DataSource {
     private val file = FileDataSource()
     private var current: DataSource? = null
