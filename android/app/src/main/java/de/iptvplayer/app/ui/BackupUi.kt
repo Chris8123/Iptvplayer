@@ -434,8 +434,6 @@ private fun SmbForm(manager: BackupManager, current: SmbTarget?, scope: Coroutin
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var ok by remember { mutableStateOf(false) }
-    val (exit, exitActions) = rememberTextFieldExit()
-    val fieldMod = Modifier.fillMaxWidth().then(exit)
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 
@@ -444,24 +442,18 @@ private fun SmbForm(manager: BackupManager, current: SmbTarget?, scope: Coroutin
             HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = { if (!busy) onBack() })
             Text(str(R.string.backup_smb_setup), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(str(R.string.backup_smb_info), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
-            OutlinedTextField(host, { host = it.take(253) }, label = { Text(str(R.string.backup_smb_host)) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), keyboardActions = exitActions, modifier = fieldMod.focusRequester(first))
-            OutlinedTextField(port, { v -> port = v.filter(Char::isDigit).take(5) }, label = { Text(str(R.string.backup_smb_port)) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = exitActions, modifier = fieldMod)
-            OutlinedTextField(share, { share = it.take(80) }, label = { Text(str(R.string.backup_smb_share)) }, singleLine = true,
-                keyboardActions = exitActions, modifier = fieldMod)
-            OutlinedTextField(folder, { folder = it.take(200) }, label = { Text(str(R.string.backup_smb_folder)) }, singleLine = true,
-                keyboardActions = exitActions, modifier = fieldMod)
-            OutlinedTextField(user, { user = it.take(128) }, label = { Text(str(R.string.username)) }, singleLine = true,
-                keyboardActions = exitActions, modifier = fieldMod)
-            OutlinedTextField(pass, { pass = it.take(256) },
-                label = { Text(if (current != null && pass.isEmpty()) str(R.string.backup_smb_password_saved) else str(R.string.password)) },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), keyboardActions = exitActions, modifier = fieldMod)
-            OutlinedTextField(domain, { domain = it.take(128) }, label = { Text(str(R.string.backup_smb_domain)) }, singleLine = true,
-                keyboardActions = exitActions, modifier = fieldMod)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(str(R.string.backup_smb_info), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+            FieldRow(str(R.string.backup_smb_host), host, Modifier.focusRequester(first), max = 253, keyboard = KeyboardType.Uri) { host = it }
+            FieldRow(str(R.string.backup_smb_port), port, placeholder = "445", max = 5, keyboard = KeyboardType.Number) { port = it.filter(Char::isDigit) }
+            FieldRow(str(R.string.backup_smb_share), share, max = 80) { share = it }
+            FieldRow(str(R.string.backup_smb_folder), folder, max = 200) { folder = it }
+            FieldRow(str(R.string.username), user, max = 128) { user = it }
+            FieldRow(
+                str(R.string.password), pass, secret = true, max = 256, keyboard = KeyboardType.Password,
+                placeholder = if (current != null) str(R.string.backup_smb_password_saved) else "",
+            ) { pass = it }
+            FieldRow(str(R.string.backup_smb_domain), domain, max = 128) { domain = it }
             error?.let { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodyMedium) }
             if (ok) Text("✓ " + str(R.string.backup_smb_ok), color = AppColors.accent)
             if (busy) {
