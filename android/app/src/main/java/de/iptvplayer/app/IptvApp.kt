@@ -106,6 +106,9 @@ class IptvApp : Application() {
         Lang.init(this)
         AppColors.variant = ThemeVariant.fromId(getSharedPreferences("ui", MODE_PRIVATE).getString("theme", null))
 
-        Thread({ homeAssistant.restart() }, "ha-start").start()
+        Thread({
+            Lang.applyCore()
+            homeAssistant.restart()
+        }, "core-start").start()
     }
 }
