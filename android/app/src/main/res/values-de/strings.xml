@@ -426,7 +426,7 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="backup_smb_host">Server (Name oder IP)</string>
     <string name="backup_smb_port">Port (leer = 445)</string>
     <string name="backup_smb_share">Name der Freigabe</string>
-    <string name="backup_smb_folder">Ordner in der Freigabe (optional)</string>
+    <string name="backup_smb_folder">Unterordner in der Freigabe (leer lassen, wenn es keinen gibt)</string>
     <string name="backup_smb_password_saved">Passwort (gespeichert)</string>
     <string name="backup_smb_domain">Domäne (optional)</string>
     <string name="backup_smb_save_test">Speichern und Verbindung testen</string>

@@ -426,7 +426,7 @@ Copy it from there with a file manager or over USB.</string>
     <string name="backup_smb_host">Server (name or IP)</string>
     <string name="backup_smb_port">Port (empty = 445)</string>
     <string name="backup_smb_share">Share name</string>
-    <string name="backup_smb_folder">Folder in the share (optional)</string>
+    <string name="backup_smb_folder">Subfolder in the share (leave empty if there is none)</string>
     <string name="backup_smb_password_saved">Password (saved)</string>
     <string name="backup_smb_domain">Domain (optional)</string>
     <string name="backup_smb_save_test">Save and test connection</string>

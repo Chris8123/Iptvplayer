@@ -288,7 +288,7 @@ class MediaViewModel(app: Application) : AndroidViewModel(app) {
     fun describe(e: Throwable): String = when (e) {
         is CoreException -> e.message ?: str(R.string.media_error_generic)
         is SecurityException -> str(R.string.media_permission_denied)
-        else -> str(R.string.media_error_generic)
+        else -> str(R.string.media_error_generic) + " (" + e.javaClass.simpleName + (e.message?.let { ": " + it.take(100) } ?: "") + ")"
     }
 
     override fun onCleared() {
