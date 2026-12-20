@@ -48,14 +48,57 @@ pub fn fetch(raw_url: &str, limits: &FetchLimits) -> Result<Vec<u8>, CoreError> 
 }
 
 pub fn make_agent(limits: &FetchLimits) -> Agent {
-    Agent::config_builder()
+    agent_with_resolver(limits, ureq::unversioned::resolver::DefaultResolver::default())
+}
+
+pub(crate) fn agent_with_resolver(limits: &FetchLimits, resolver: impl ureq::unversioned::resolver::Resolver) -> Agent {
+    let config = Agent::config_builder()
         .max_redirects(0)
+        .proxy(None)
         .http_status_as_error(false)
         .timeout_connect(Some(limits.connect_timeout))
         .timeout_global(Some(limits.total_timeout))
         .user_agent(limits.user_agent.unwrap_or(USER_AGENT))
-        .build()
-        .into()
+        .build();
+    let connector = ureq::unversioned::transport::DefaultConnector::default();
+    if limits.block_local {
+        Agent::with_parts(config, connector, NoLocalResolver(resolver))
+    } else {
+        Agent::with_parts(config, connector, resolver)
+    }
+}
+
+#[derive(Debug)]
+struct LocalAddressBlocked;
+
+impl std::fmt::Display for LocalAddressBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("local address blocked")
+    }
+}
+
+impl std::error::Error for LocalAddressBlocked {}
+
+#[derive(Debug)]
+struct NoLocalResolver<R>(R);
+
+impl<R: ureq::unversioned::resolver::Resolver> ureq::unversioned::resolver::Resolver for NoLocalResolver<R> {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let addrs = self.0.resolve(uri, config, timeout)?;
+        if addrs.iter().any(|a| is_local_ip(a.ip())) {
+            return Err(ureq::Error::Other(Box::new(LocalAddressBlocked)));
+        }
+        Ok(addrs)
+    }
+}
+
+fn is_blocked_error(e: &ureq::Error) -> bool {
+    matches!(e, ureq::Error::Other(inner) if inner.is::<LocalAddressBlocked>())
 }
 
 pub fn fetch_with(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result<Vec<u8>, CoreError> {
@@ -98,7 +141,7 @@ pub(crate) fn open(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result
         let resp = agent
             .get(url.as_str())
             .call()
-            .map_err(|e| net_error(&e, &url))?;
+            .map_err(|e| if is_blocked_error(&e) { CoreError::BlockedHost } else { net_error(&e, &url) })?;
         let status = resp.status().as_u16();
         if (300..400).contains(&status) {
             let location = resp
@@ -141,15 +184,20 @@ pub fn is_local_target(url: &Url) -> bool {
     }
 }
 
-fn is_local_ip(ip: std::net::IpAddr) -> bool {
+pub fn is_local_ip(ip: std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast(),
+        IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0 || v4.is_multicast() || v4.is_broadcast()
+        }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_local_ip(IpAddr::V4(v4));
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                return true;
             }
-            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
+            match v6.to_ipv4() {
+                Some(v4) => is_local_ip(IpAddr::V4(v4)),
+                None => false,
+            }
         }
     }
 }
@@ -206,5 +254,59 @@ mod tests {
         for u in ["http://192.168.1.10/logo.png", "https://cdn.example/x.png", "http://10.0.0.5/x"] {
             assert!(!is_local_target(&Url::parse(u).unwrap()), "{u}");
         }
+        for u in ["http://[::7f00:1]/x", "http://[::a9fe:a9fe]/x", "http://0.1.2.3/x", "http://[::ffff:169.254.169.254]/x"] {
+            assert!(is_local_target(&Url::parse(u).unwrap()), "{u}");
+        }
+        assert!(!is_local_ip("::808:808".parse().unwrap()));
+        assert!(!is_local_ip("2001:4860::8888".parse().unwrap()));
+    }
+
+    #[derive(Debug)]
+    struct FixedResolver(std::net::SocketAddr);
+
+    impl ureq::unversioned::resolver::Resolver for FixedResolver {
+        fn resolve(
+            &self,
+            _uri: &ureq::http::Uri,
+            _config: &ureq::config::Config,
+            _timeout: ureq::unversioned::transport::NextTimeout,
+        ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+            let mut v = self.empty();
+            v.push(self.0);
+            Ok(v)
+        }
+    }
+
+    fn one_shot_server() -> (std::net::SocketAddr, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = hit.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            }
+        });
+        (addr, hit)
+    }
+
+    #[test]
+    fn hostname_resolving_to_device_is_blocked_before_connect() {
+        let (addr, hit) = one_shot_server();
+        let blocked = FetchLimits { block_local: true, connect_timeout: Duration::from_secs(2), total_timeout: Duration::from_secs(5), ..FetchLimits::default() };
+        let agent = agent_with_resolver(&blocked, FixedResolver(addr));
+        let url = format!("http://logo.evil.example:{}/x.png", addr.port());
+        assert_eq!(open(&agent, &url, &blocked).err(), Some(CoreError::BlockedHost));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!hit.load(std::sync::atomic::Ordering::SeqCst));
+
+        let open_limits = FetchLimits { block_local: false, ..blocked };
+        let agent = agent_with_resolver(&open_limits, FixedResolver(addr));
+        let body = fetch_with(&agent, &url, &open_limits).unwrap();
+        assert_eq!(body, b"ok");
     }
 }
