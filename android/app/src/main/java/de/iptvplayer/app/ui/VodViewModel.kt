@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class Section(@StringRes private val titleRes: Int) {
-    LIVE(R.string.live_tv_2), MOVIES(R.string.movies), SERIES(R.string.series);
+    LIVE(R.string.live_tv_2), MOVIES(R.string.movies), SERIES(R.string.series), MEDIA(R.string.media_tab);
 
     val title: String get() = str(titleRes)
 }
@@ -41,7 +41,7 @@ enum class Section(@StringRes private val titleRes: Int) {
 fun Section.kind(): VodKind? = when (this) {
     Section.MOVIES -> VodKind.MOVIE
     Section.SERIES -> VodKind.SERIES
-    Section.LIVE -> null
+    Section.LIVE, Section.MEDIA -> null
 }
 
 const val VOD_CONTINUE = "\u0000continue"

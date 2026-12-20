@@ -35,6 +35,12 @@ class SecureStore(context: Context) {
 
     fun loadSmbTarget(): String? = load(KEY_SMB)
 
+    fun saveMediaSources(json: String?) {
+        if (json.isNullOrEmpty()) prefs.edit().remove(KEY_MEDIA).apply() else save(KEY_MEDIA, json)
+    }
+
+    fun loadMediaSources(): String? = load(KEY_MEDIA)
+
     private fun save(name: String, plain: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -76,6 +82,7 @@ class SecureStore(context: Context) {
         const val KEY_URL = "playlist_url"
         const val KEY_HA = "ha_password"
         const val KEY_SMB = "smb_target"
+        const val KEY_MEDIA = "media_sources"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

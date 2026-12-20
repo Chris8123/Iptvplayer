@@ -43,7 +43,7 @@ fn fail(de: &str, en: &str) -> CoreError {
     CoreError::Backup { message: t(de, en) }
 }
 
-fn map_smb(e: smb::Error) -> CoreError {
+pub(crate) fn map_smb(e: smb::Error) -> CoreError {
     let status = match &e {
         smb::Error::ReceivedErrorMessage(s, _) | smb::Error::UnexpectedMessageStatus(s) => Some(*s),
         _ => None,
@@ -124,13 +124,22 @@ fn resolve_local(host: &str, port: u16) -> Result<String, CoreError> {
         .unwrap_or_else(|| host.to_string()))
 }
 
-struct Session {
-    client: Client,
-    root: String,
-    folders: Vec<String>,
+pub(crate) struct Session {
+    pub(crate) client: Client,
+    pub(crate) root: String,
+    pub(crate) folders: Vec<String>,
 }
 
 impl Session {
+    pub(crate) fn path_in(&self, extra: &[String]) -> Result<UncPath, CoreError> {
+        let mut p = self.root.clone();
+        for f in self.folders.iter().chain(extra) {
+            p.push('\\');
+            p.push_str(f);
+        }
+        UncPath::from_str(&p).map_err(map_smb)
+    }
+
     fn path(&self, name: Option<&str>) -> Result<UncPath, CoreError> {
         let mut p = self.root.clone();
         for f in &self.folders {
@@ -145,7 +154,7 @@ impl Session {
     }
 }
 
-fn connect(target: &SmbTarget) -> Result<Session, CoreError> {
+pub(crate) fn connect(target: &SmbTarget) -> Result<Session, CoreError> {
     let host = target.host.trim();
     if !valid_host(host) {
         return Err(fail("Ungültiger Servername", "Invalid server name"));
