@@ -132,7 +132,7 @@ fun buildLineup(visible: List<Group>, favoritesCount: Int, recentCount: Int): Li
 private fun LineupGroup.key() = if (favorites) FAV_KEY else if (recent) RECENT_KEY else groupKey(name)
 
 @Composable
-fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
+fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, mediaVm: de.iptvplayer.app.media.MediaViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playerUi by player.ui.collectAsStateWithLifecycle()
     val resume by vm.resume.collectAsStateWithLifecycle()
@@ -147,6 +147,12 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
         }
     }
     ReminderDialog(vm, player)
+    val mediaActive by mediaVm.active.collectAsStateWithLifecycle()
+    when (val m = mediaActive) {
+        is de.iptvplayer.app.media.Active.Viewer -> { ImageViewerScreen(mediaVm, m); return }
+        is de.iptvplayer.app.media.Active.Player -> { de.iptvplayer.app.player.MediaPlayerScreen(mediaVm, m); return }
+        null -> Unit
+    }
     if (playerUi.active) {
         PlayerScreen(player)
         DisposableEffect(Unit) {
@@ -189,6 +195,8 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel) {
                 if (settings) {
                     BackHandler { vm.settingsOpen.value = false }
                     SettingsScreen(s, vm, vodVm, onClose = { vm.settingsOpen.value = false })
+                } else if (section == Section.MEDIA) {
+                    MediaSection(mediaVm, tabs, openSettings, onLeave = { vodVm.showSection(Section.LIVE) })
                 } else when (val kind = section.kind()) {
                     null -> ChannelsScreen(s, vm, player, tabs, openSettings)
                     else -> {

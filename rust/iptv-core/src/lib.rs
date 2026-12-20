@@ -7,6 +7,9 @@ pub mod ha;
 pub mod ha_image;
 pub mod lang;
 pub mod logos;
+pub mod media;
+pub mod media_smb;
+pub mod media_state;
 pub mod m3u;
 pub mod net;
 pub mod player;
@@ -54,6 +57,8 @@ pub enum CoreError {
     Update { message: String },
     #[error("{message}")]
     Backup { message: String },
+    #[error("{message}")]
+    Media { message: String },
 }
 
 impl From<m3u::ParseError> for CoreError {
