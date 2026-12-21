@@ -479,7 +479,14 @@ private fun LifecycleEffect(vm: PlayerViewModel) {
 @Composable
 private fun StatusOverlay(st: EngineState, modifier: Modifier) {
     when (st.status) {
-        EngineStatus.CONNECTING -> CircularProgressIndicator(modifier, color = Accent)
+        EngineStatus.CONNECTING -> {
+            var visible by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(800)
+                visible = true
+            }
+            if (visible) CircularProgressIndicator(modifier, color = Accent)
+        }
         EngineStatus.RECONNECTING -> Column(modifier.background(Scrim, RoundedCornerShape(12.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = Accent)
             Spacer(Modifier.padding(6.dp))

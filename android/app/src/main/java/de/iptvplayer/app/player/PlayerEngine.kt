@@ -406,7 +406,6 @@ internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (enco
     }
 }
 
-@OptIn(UnstableApi::class)
 internal fun isDeviceLocal(a: java.net.InetAddress): Boolean {
     if (a.isLoopbackAddress || a.isLinkLocalAddress || a.isAnyLocalAddress || a.isMulticastAddress) return true
     val b = a.address
@@ -415,6 +414,7 @@ internal fun isDeviceLocal(a: java.net.InetAddress): Boolean {
     return compat && isDeviceLocal(java.net.InetAddress.getByAddress(b.copyOfRange(12, 16)))
 }
 
+@OptIn(UnstableApi::class)
 private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File) : DataSource {
     private val file = FileDataSource()
     private var current: DataSource? = null
