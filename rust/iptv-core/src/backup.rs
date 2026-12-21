@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::lang::t;
+use crate::lang::{t, tf};
 use crate::m3u::MAX_GROUP_LEN;
 use crate::playlists::{PlaylistKind, MAX_PLAYLISTS};
 use crate::sanitize::{clean_text, MAX_URL_LEN};
@@ -317,10 +317,9 @@ fn derive_key(password: &[u8], salt: &[u8], mem_kib: u32, time: u32, lanes: u32)
 
 fn check_password(password: &str) -> Result<(), CoreError> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(err(
-            &format!("Das Passwort braucht mindestens {MIN_PASSWORD_CHARS} Zeichen"),
-            &format!("The password needs at least {MIN_PASSWORD_CHARS} characters"),
-        ));
+        return Err(CoreError::Backup {
+            message: tf("Das Passwort braucht mindestens {n} Zeichen", "The password needs at least {n} characters", &[("n", &MIN_PASSWORD_CHARS)]),
+        });
     }
     if password.len() > MAX_PASSWORD_BYTES {
         return Err(err("Das Passwort ist zu lang", "The password is too long"));

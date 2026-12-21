@@ -1,4 +1,4 @@
-use crate::lang::t;
+use crate::lang::{t, tf};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -975,9 +975,10 @@ impl PlaylistStore {
             return s;
         }
         let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
-        let note = t(
-            &format!("Anbieter lieferte nur {} von {} Sendern, automatisch auf epgshare01 umgeschaltet", s.channels, total),
-            &format!("Provider delivered only {} of {} channels, switched to epgshare01 automatically", s.channels, total),
+        let note = tf(
+            "Anbieter lieferte nur {got} von {total} Sendern, automatisch auf epgshare01 umgeschaltet",
+            "Provider delivered only {got} of {total} channels, switched to epgshare01 automatically",
+            &[("got", &s.channels), ("total", &total)],
         );
         let label = t("epgshare01 (automatisch)", "epgshare01 (automatic)");
         match self.import_xmltv(&[(auto_url.to_string(), false)], &ids, &wanted.by_name, limits, now, (&label, Some(note))) {
@@ -1133,28 +1134,29 @@ impl PlaylistStore {
             let message = if listings == 0 {
                 match first_err {
                     Some(e) if errs == done => e,
-                    _ => t(&format!("{done} Sender abgefragt, der Server lieferte keine Einträge (get_simple_data_table und get_short_epg)"), &format!("{done} channels queried, the server returned no entries (get_simple_data_table and get_short_epg)")),
+                    _ => tf("{done} Sender abgefragt, der Server lieferte keine Einträge (get_simple_data_table und get_short_epg)", "{done} channels queried, the server returned no entries (get_simple_data_table and get_short_epg)", &[("done", &done)]),
                 }
             } else {
-                t(
-                    &format!("{done} Sender abgefragt, {listings} Einträge erhalten, davon {no_time} ohne Zeitstempel und {outside} außerhalb des Zeitfensters (−2 h bis +4 Tage)"),
-                    &format!("{done} channels queried, {listings} entries received, {no_time} without timestamp and {outside} outside the time window (−2 h to +4 days)"),
+                tf(
+                    "{done} Sender abgefragt, {listings} Einträge erhalten, davon {no_time} ohne Zeitstempel und {outside} außerhalb des Zeitfensters (−2 h bis +4 Tage)",
+                    "{done} channels queried, {listings} entries received, {no_time} without timestamp and {outside} outside the time window (−2 h to +4 days)",
+                    &[("done", &done), ("listings", &listings), ("no_time", &no_time), ("outside", &outside)],
                 )
             };
             return Err(CoreError::Epg { message });
         }
         let way = if mode.into_inner() == 2 { "get_short_epg" } else { "get_simple_data_table" };
         let mut parts: Vec<String> = reasons.to_vec();
-        parts.push(t(&format!("Programmführer über die Xtream-API ({way}) geladen: {useful} von {done} Sendern mit Sendungen"), &format!("Programme guide loaded via the Xtream API ({way}): {useful} of {done} channels with programmes")));
+        parts.push(tf("Programmführer über die Xtream-API ({way}) geladen: {useful} von {done} Sendern mit Sendungen", "Programme guide loaded via the Xtream API ({way}): {useful} of {done} channels with programmes", &[("way", &way), ("useful", &useful), ("done", &done)]));
         let skipped = jobs.len().saturating_sub(done);
         if skipped > 0 {
-            parts.push(t(&format!("{skipped} Sender wegen Zeitlimit übersprungen"), &format!("{skipped} channels skipped due to time limit")));
+            parts.push(tf("{skipped} Sender wegen Zeitlimit übersprungen", "{skipped} channels skipped due to time limit", &[("skipped", &skipped)]));
         }
         if errs > 0 {
-            parts.push(t(&format!("{errs} Anfragen fehlgeschlagen"), &format!("{errs} requests failed")));
+            parts.push(tf("{errs} Anfragen fehlgeschlagen", "{errs} requests failed", &[("errs", &errs)]));
         }
         if truncated_channels {
-            parts.push(t(&format!("nur die ersten {MAX_API_EPG_CHANNELS} Sender"), &format!("only the first {MAX_API_EPG_CHANNELS} channels")));
+            parts.push(tf("nur die ersten {n} Sender", "only the first {n} channels", &[("n", &MAX_API_EPG_CHANNELS)]));
         }
         self.save_epg(progs, now, "Xtream-API", Some(parts.join("; ")), truncated_channels)
     }

@@ -1,4 +1,4 @@
-use crate::lang::t;
+use crate::lang::{t, tf};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -147,7 +147,7 @@ fn check_url(src: &Source, url: &Url) -> Result<(), CoreError> {
     }
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     if !src.allowed_hosts.contains(&host) {
-        return Err(err(t(&format!("Update: Weiterleitung zu fremdem Server ({host}) blockiert"), &format!("Update: redirect to foreign server ({host}) blocked"))));
+        return Err(err(tf("Update: Weiterleitung zu fremdem Server ({host}) blockiert", "Update: redirect to foreign server ({host}) blocked", &[("host", &host)])));
     }
     Ok(())
 }
@@ -167,7 +167,7 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| err(t(&format!("Update: Server antwortete mit HTTP {status}"), &format!("Update: server answered with HTTP {status}"))))?;
+                .ok_or_else(|| err(tf("Update: Server antwortete mit HTTP {status}", "Update: server answered with HTTP {status}", &[("status", &status)])))?;
             url = url.join(loc).map_err(|_| err(t("Update: ungültige Weiterleitung", "Update: invalid redirect")))?;
             continue;
         }
@@ -178,7 +178,7 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
             return Err(err(t("Update: GitHub-Abfragegrenze erreicht, später erneut versuchen", "Update: GitHub rate limit reached, try again later")));
         }
         if !(200..300).contains(&status) {
-            return Err(err(t(&format!("Update: Server antwortete mit HTTP {status}"), &format!("Update: server answered with HTTP {status}"))));
+            return Err(err(tf("Update: Server antwortete mit HTTP {status}", "Update: server answered with HTTP {status}", &[("status", &status)])));
         }
         let len = resp
             .headers()

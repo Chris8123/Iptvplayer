@@ -9,7 +9,7 @@ use smb::{
 };
 
 use crate::backup::MAX_BACKUP_BYTES;
-use crate::lang::t;
+use crate::lang::{t, tf};
 use crate::CoreError;
 
 const CHUNK: usize = 60 * 1024;
@@ -81,10 +81,13 @@ pub(crate) fn map_smb(e: smb::Error) -> CoreError {
         smb::Error::InvalidMessage(m) => format!(": {}", crate::sanitize::clean_text(m, 80)),
         _ => String::new(),
     };
-    fail(
-        &format!("Die Verbindung zum Server ist fehlgeschlagen (SMB 2/3 mit Signierung nötig, kein SMB 1, kein Gastzugang). Technisch: {variant}{code}{detail}"),
-        &format!("The connection to the server failed (needs SMB 2/3 with signing, no SMB 1, no guest access). Technical: {variant}{code}{detail}"),
-    )
+    CoreError::Backup {
+        message: tf(
+            "Die Verbindung zum Server ist fehlgeschlagen (SMB 2/3 mit Signierung nötig, kein SMB 1, kein Gastzugang). Technisch: {tech}",
+            "The connection to the server failed (needs SMB 2/3 with signing, no SMB 1, no guest access). Technical: {tech}",
+            &[("tech", &format!("{variant}{code}{detail}"))],
+        ),
+    }
 }
 
 fn valid_host(h: &str) -> bool {
@@ -174,10 +177,7 @@ impl Session {
 pub(crate) fn panic_error(p: Box<dyn std::any::Any + Send>) -> CoreError {
     let detail = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
     let detail = crate::sanitize::clean_text(&detail, 120);
-    fail(
-        &format!("Interner Fehler im SMB-Modul: {detail}"),
-        &format!("Internal error in the SMB module: {detail}"),
-    )
+    CoreError::Backup { message: tf("Interner Fehler im SMB-Modul: {detail}", "Internal error in the SMB module: {detail}", &[("detail", &detail)]) }
 }
 
 pub(crate) fn connect(target: &SmbTarget) -> Result<Session, CoreError> {
