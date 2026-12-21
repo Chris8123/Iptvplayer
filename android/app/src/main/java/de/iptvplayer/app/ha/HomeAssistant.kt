@@ -9,6 +9,7 @@ import de.iptvplayer.core.HaClient
 import de.iptvplayer.core.HaCommand
 import de.iptvplayer.core.HaConfig
 import de.iptvplayer.core.HaListener
+import de.iptvplayer.core.HaNoticeIcon
 import de.iptvplayer.core.HaState
 import de.iptvplayer.core.HaTls
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,7 +27,20 @@ enum class HaTlsMode(@StringRes private val labelRes: Int) {
     val label: String get() = str(labelRes)
 }
 
-data class HaNotice(val title: String?, val message: String, val image: android.graphics.Bitmap?, val seconds: Int, val id: Long)
+data class HaNotice(
+    val title: String?,
+    val label: String?,
+    val message: String,
+    val image: android.graphics.Bitmap?,
+    val icon: HaNoticeIcon,
+    val countdown: HaCountdown?,
+    val seconds: Int,
+    val id: Long,
+)
+
+data class HaCountdown(val total: Int, val endsAt: Long) {
+    fun remaining(now: Long): Int = ((endsAt - now + 999) / 1000).coerceIn(0L, total.toLong()).toInt()
+}
 
 data class HaSettings(
     val enabled: Boolean = false,
@@ -57,6 +71,8 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     fun showNotice(n: HaNotice) { _notice.value = n }
 
     fun dismissNotice(id: Long) { if (_notice.value?.id == id) _notice.value = null }
+
+    fun dismissCountdown() { if (_notice.value?.countdown != null) _notice.value = null }
 
     fun settings() = HaSettings(
         enabled = prefs.getBoolean("enabled", false),
