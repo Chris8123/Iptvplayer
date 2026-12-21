@@ -770,6 +770,9 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     val s = ui.settings
     var sleepOpen by remember { mutableStateOf(false) }
+    val sleepFocus = remember { FocusRequester() }
+    var sleepRefocus by remember { mutableStateOf(0) }
+    LaunchedEffect(sleepRefocus) { if (sleepRefocus > 0) { withFrameNanos { }; runCatching { sleepFocus.requestFocus() } } }
     val sleep = ui.sleepEndsAtMs?.let { "${(it - System.currentTimeMillis() + 59_999) / 60_000} min" } ?: str(R.string.off)
     Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses(vm::hideOverlay)) {
         Text(str(R.string.menu), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
@@ -814,12 +817,13 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 item { MenuRow(str(R.string.n_10_minutes_forward), "") { vm.seekBy(600_000) } }
             }
             item { MenuRow(str(R.string.aspect_ratio), aspectName(AspectMode.clamp(s.aspectMode.toInt()))) { vm.cycleAspect() } }
-            item { MenuRow(str(R.string.sleep_timer), sleep) { sleepOpen = !sleepOpen } }
+            item { MenuRow(str(R.string.sleep_timer), sleep, Modifier.focusRequester(sleepFocus)) { sleepOpen = !sleepOpen } }
             if (sleepOpen) {
                 items(SLEEP_STEPS.toList()) { m ->
                     MenuRow("    " + if (m == 0) str(R.string.off) else str(R.string.sleep_option_min, m), if (ui.sleepEndsAtMs == null && m == 0) "✓" else "") {
                         vm.setSleep(m)
                         sleepOpen = false
+                        sleepRefocus++
                     }
                 }
             }
