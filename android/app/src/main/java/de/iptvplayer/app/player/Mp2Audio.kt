@@ -75,8 +75,8 @@ private class Mp2SoftwareDecoder(
     @Volatile var sampleRate: Int,
     @Volatile var channelCount: Int,
 ) : SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, DecoderException>(
-    arrayOfNulls<DecoderInputBuffer>(BUFFER_COUNT),
-    arrayOfNulls<SimpleDecoderOutputBuffer>(BUFFER_COUNT),
+    Array(BUFFER_COUNT) { DecoderInputBuffer.newNoDataInstance() },
+    Array(BUFFER_COUNT) { SimpleDecoderOutputBuffer { } },
 ) {
     private val core = Mp2Decoder()
 
