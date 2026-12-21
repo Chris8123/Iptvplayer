@@ -3,7 +3,6 @@ package de.iptvplayer.app.ui
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import de.iptvplayer.app.Lang
-import de.iptvplayer.app.LangChoice
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
@@ -110,9 +109,7 @@ import java.util.Locale
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
-import de.iptvplayer.app.IptvApp
 import de.iptvplayer.core.NowNext
 import kotlinx.coroutines.delay
 
@@ -769,6 +766,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             BackupPage(restoreOnly = false, onDone = { page = "" }, onRestored = { vm.restart.value = true })
             return
         }
+        "language" -> {
+            LanguagePage(onDone = { page = "app" })
+            return
+        }
         "licenses" -> {
             LicensesPage(onDone = { page = "app" })
             return
@@ -867,18 +868,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 "app" -> {
                     SettingsEntry(str(R.string.app_update), updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
                     SettingsEntry(str(R.string.design), str(R.string.designs, AppColors.variant.label, ThemeVariant.entries.size)) { page = "design" }
-                    val iptvApp = LocalContext.current.applicationContext as IptvApp
-                    SettingsEntry(
-                        str(R.string.language),
-                        str(R.string.language_hint, when (Lang.choice) {
-                            LangChoice.SYSTEM -> str(R.string.language_system)
-                            LangChoice.GERMAN -> str(R.string.language_german)
-                            LangChoice.ENGLISH -> str(R.string.language_english)
-                        }),
-                    ) {
-                        Lang.set(LangChoice.entries[(Lang.choice.ordinal + 1) % LangChoice.entries.size])
-                        Thread({ iptvApp.homeAssistant.restart() }, "ha-restart").start()
-                    }
+                    SettingsEntry(str(R.string.language), str(R.string.language_hint, Lang.choice.displayName())) { page = "language" }
                     SettingsEntry(str(R.string.open_source_licences), str(R.string.n_2026_chris8123_included_libraries_and)) { page = "licenses" }
 
                     var aboutTaps by remember { mutableIntStateOf(0) }
