@@ -114,7 +114,7 @@ private const val TIMESHIFT_KEEP_FREE = 512L * 1024 * 1024
 
 private const val NEXT_UP_SECS = 20
 
-private val SLEEP_STEPS = intArrayOf(0, 15, 30, 60, 90, 120)
+val SLEEP_STEPS = intArrayOf(0, 5, 10, 15, 30, 45, 60, 90, 120)
 private const val AUDIO_DELAY_STEP_MS = 20
 private const val DIGIT_TIMEOUT_MS = 2_000L
 private const val MAX_CHANNELS = 20_000u
@@ -782,19 +782,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleReverse() = updateSettings(false) { it.copy(reverseZapping = !it.reverseZapping) }
     fun toggleResume() = updateSettings(false) { it.copy(resumeLastChannel = !it.resumeLastChannel) }
 
-    fun cycleSleep() {
-        val s = _ui.value
-        val remainingMin = s.sleepEndsAtMs?.let { ((it - System.currentTimeMillis()) / 60_000).toInt() } ?: 0
-        val next = SLEEP_STEPS.firstOrNull { it > remainingMin } ?: 0
+    fun setSleep(minutes: Int) {
         sleepJob?.cancel()
-        if (next == 0) {
+        sleepJob = null
+        if (minutes <= 0) {
             _ui.update { it.copy(sleepEndsAtMs = null) }
             return
         }
-        val endsAt = System.currentTimeMillis() + next * 60_000L
-        _ui.update { it.copy(sleepEndsAtMs = endsAt) }
+        _ui.update { it.copy(sleepEndsAtMs = System.currentTimeMillis() + minutes * 60_000L) }
         sleepJob = viewModelScope.launch {
-            delay(next * 60_000L)
+            delay(minutes * 60_000L)
             close()
         }
     }

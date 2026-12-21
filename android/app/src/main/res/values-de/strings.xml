@@ -327,6 +327,7 @@
     <string name="n_10_minutes_back">10 Minuten zurück</string>
     <string name="n_10_minutes_forward">10 Minuten vor</string>
     <string name="aspect_ratio">Bildformat</string>
+    <string name="sleep_option_min">%1$d Min.</string>
     <string name="sleep_timer">Sleep-Timer</string>
     <string name="stream_info">Stream-Infos</string>
     <string name="decoder">Decoder</string>
