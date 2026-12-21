@@ -69,7 +69,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -191,7 +190,7 @@ fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
     val player = remember(a) {
         val ts = DefaultExtractorsFactory().setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
             .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT).setConstantBitrateSeekingEnabled(true)
-        ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+        ExoPlayer.Builder(ctx, Mp2RenderersFactory(ctx).setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory(ctx, session::browserFor), ts))
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
