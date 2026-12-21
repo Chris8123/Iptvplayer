@@ -189,6 +189,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val trackListener = object : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
             _tracks.value = tracks
+            val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+            if (audio.isNotEmpty() && audio.none { it.isSupported(false) }) {
+                val formats = audio.map { it.getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?" }.distinct().joinToString()
+                _ui.update { it.copy(message = str(R.string.no_sound_audio_format_unsupported, formats)) }
+            }
         }
     }
 

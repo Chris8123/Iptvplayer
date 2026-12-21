@@ -502,4 +502,5 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="media_zoom_out">Verkleinern</string>
     <string name="media_rotate">Drehen</string>
     <string name="media_info">Details</string>
+    <string name="no_sound_audio_format_unsupported">Kein Ton: Dieses Gerät kann das Audioformat (%1$s) nicht wiedergeben. Andere Tonspur oder Software-Decoder versuchen.</string>
 </resources>

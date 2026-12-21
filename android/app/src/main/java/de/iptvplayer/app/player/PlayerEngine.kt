@@ -22,6 +22,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
@@ -93,6 +94,7 @@ class PlayerEngine(
     private val handler = Handler(Looper.getMainLooper())
     private var source: StreamSource? = null
     private var forceHls = false
+    private var audioFallback = false
     private var attempt = 0
     private var released = false
 
@@ -256,6 +258,12 @@ class PlayerEngine(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (!audioFallback && isAudioFailure(error)) {
+                audioFallback = true
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioMimeTypes(*SAFE_AUDIO_MIME_TYPES)
+                    .build()
+            }
             if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && !forceHls && source?.isHls == false) {
                 forceHls = true
                 startSource(keepAttempt = true)
@@ -303,6 +311,10 @@ class PlayerEngine(
         }
         source = src
         forceHls = false
+        if (audioFallback) {
+            audioFallback = false
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioMimeTypes().build()
+        }
         attempt = 0
         droppedFrames = 0
         reconnects = 0
@@ -388,6 +400,15 @@ class PlayerEngine(
             }
         }
     }
+}
+
+private val SAFE_AUDIO_MIME_TYPES = arrayOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_MPEG_L2, MimeTypes.AUDIO_MPEG)
+
+internal fun isAudioFailure(e: PlaybackException): Boolean {
+    if (e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+        e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) return true
+    val mime = (e as? ExoPlaybackException)?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }?.rendererFormat?.sampleMimeType
+    return mime != null && MimeTypes.isAudio(mime)
 }
 
 internal fun audioOutputLabel(encoding: Int, channels: Int): String = when (encoding) {
