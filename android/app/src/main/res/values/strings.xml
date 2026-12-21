@@ -328,6 +328,7 @@
     <string name="n_10_minutes_back">10 minutes back</string>
     <string name="n_10_minutes_forward">10 minutes forward</string>
     <string name="aspect_ratio">Aspect ratio</string>
+    <string name="sleep_option_min">%1$d min</string>
     <string name="sleep_timer">Sleep timer</string>
     <string name="stream_info">Stream info</string>
     <string name="decoder">Decoder</string>
