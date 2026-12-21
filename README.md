@@ -45,7 +45,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 **Player**
 - Audiospur, Untertitel, **Lip-Sync** (pro Sender oder global), Bildformat, Sleep-Timer, Puffer-Profile
 - **Timeshift**: Pause und Zurückspulen bei Live-Sendern
-- Automatisches Wiederverbinden, adaptive Bitrate (HLS), Surround-Durchleitung
+- Automatisches Wiederverbinden, adaptive Bitrate (HLS), Surround-Durchleitung, MP2-Ton per eingebautem Software-Decoder
 
 **EPG und Archiv**
 - TV-Guide als Raster, Jetzt/Danach, eigene EPG-Quelle, Catch-up bei unterstützten Anbietern
@@ -87,7 +87,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 
 ## Installation
 
-1. Die neueste `iptv-player-<version>.apk` aus den [Releases](../../releases/latest) laden (feste Adresse für die neueste Version: `https://github.com/Chris8123/Iptvplayer/releases/latest/download/fernvio-latest.apk`, z. B. für die App Downloader am Fire TV) (die Datei `.sha256` daneben enthält die Prüfsumme).
+1. Die neueste APK (`iptv-player-<version>.apk`, der Dateiname bleibt aus Kompatibilitätsgründen) aus den [Releases](../../releases/latest) laden (die Datei `.sha256` daneben enthält die Prüfsumme). Feste Adresse für die neueste Version, z. B. für die App Downloader am Fire TV: `https://github.com/Chris8123/Iptvplayer/releases/latest/download/fernvio-latest.apk`.
 2. Auf dem Gerät öffnen und die Installation bestätigen. Einmalig nötig: Erlaubnis „Unbekannte Apps installieren“.
    Fire TV: *Einstellungen → Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft*.
 3. Die App fragt nach deiner Quelle (M3U, Datei oder Xtream). Spätere Versionen aktualisiert die App selbst, siehe [App-Update](#app-update).
@@ -95,7 +95,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 ## Aufbau
 
 ```
-rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, antenna
+rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, antenna, media, backup, smb, mp2, lang
   tests/                   Integrations- und Angriffstests (lokale Testserver)
   fuzz/                    cargo-fuzz-Ziele
 rust/uniffi-bindgen/       Generator für die Kotlin-Bindings
@@ -120,7 +120,7 @@ in GitHub Actions mit dem Keystore aus den Secrets.
 
 ## App-Update
 
-Die App sucht beim Start (höchstens alle 6 Stunden) und unter **Einstellungen → App → App-Update**
+Die App sucht bei jedem Öffnen (höchstens alle 30 Minuten) und unter **Einstellungen → App → App-Update**
 nach einem neueren Release in diesem Repository. Ist eines da, zeigt sie die Versionshinweise,
 lädt die APK, prüft sie und öffnet den Android-Installer. Du bestätigst die Installation einmal,
 die App wird ohne Datenverlust aktualisiert.
@@ -136,10 +136,10 @@ Entwickleroptionen → Apps unbekannter Herkunft → Fernvio*.
 
 ### Neues Release veröffentlichen
 
-1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.9.1`), per PR nach `main`.
-2. Auf GitHub *Releases → Draft a new release*, neuen Tag `v0.9.1` (Ziel `main`) anlegen, *Publish release*.
+1. In `android/app/build.gradle.kts` `versionCode` erhöhen und `versionName` setzen (z. B. `0.18.1`), per PR nach `main`.
+2. Auf GitHub *Releases → Draft a new release*, neuen Tag `v0.18.1` (Ziel `main`) anlegen, *Publish release*.
 3. Der Workflow **Release** baut und signiert die APK, prüft den Signatur-Fingerabdruck und hängt
-   `iptv-player-0.9.1.apk` + `.sha256` an das Release. Danach melden sich die installierten Apps.
+   `iptv-player-0.18.1.apk` + `.sha256` an das Release. Danach melden sich die installierten Apps.
 
 Einmalig dafür vier **Repository-Secrets** anlegen (*Settings → Secrets and variables → Actions →
 New repository secret*): `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`,
