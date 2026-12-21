@@ -73,7 +73,7 @@ Zwei Minuten vor Beginn zeigt die App einen Hinweis und sendet das Ereignis an H
 Beispiel-Automation (Benachrichtigung aufs Handy):
 
 ```yaml
-alias: IPTV Erinnerung aufs Handy
+alias: Fernvio Erinnerung aufs Handy
 triggers:
   - trigger: state
     entity_id: event.iptvplayer_reminder
