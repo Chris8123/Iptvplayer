@@ -3,7 +3,7 @@ use iptv_core::mp2::Mp2Decoder;
 const SINE: &[u8] = include_bytes!("data/sine1k.mp2");
 
 fn samples(pcm: &[u8]) -> Vec<i16> {
-    pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+    pcm.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
 }
 
 fn frames(data: &[u8]) -> Vec<&[u8]> {
