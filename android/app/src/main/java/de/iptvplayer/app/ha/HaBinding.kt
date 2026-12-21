@@ -3,6 +3,7 @@ package de.iptvplayer.app.ha
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -49,9 +50,12 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
     lifecycleScope.launch {
         repeatOnLifecycle(Lifecycle.State.STARTED) {
             var noticeJob: kotlinx.coroutines.Job? = null
+            var pendingCountdown = false
             ha.commands.collect {
+                if (it is HaCommand.DismissCountdown && pendingCountdown) noticeJob?.cancel()
                 if (it is HaCommand.Notify) {
                     noticeJob?.cancel()
+                    pendingCountdown = it.countdownSecs != null
                     noticeJob = launch { showNotice(it, app) }
                     return@collect
                 }
@@ -185,6 +189,7 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
         }
         HaCommand.PreviousChannel -> if (ui.active && ui.vod == null) player.zap(-1)
         is HaCommand.Notify -> showNotice(cmd, app)
+        HaCommand.DismissCountdown -> app.homeAssistant.dismissCountdown()
         is HaCommand.Volume -> {
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, (cmd.percent.toInt() * max + 50) / 100, 0)
@@ -193,11 +198,12 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
 }
 
 private suspend fun showNotice(cmd: HaCommand.Notify, app: IptvApp) {
+    val countdown = cmd.countdownSecs?.toInt()?.let { HaCountdown(it, SystemClock.elapsedRealtime() + it * 1000L) }
     val broker = app.homeAssistant.settings().host
     val image = cmd.imageUrl?.let { url ->
         withContext(Dispatchers.IO) { runCatching { decodeNoticeImage(haFetchImage(url, broker)) }.getOrNull() }
     }
-    app.homeAssistant.showNotice(HaNotice(cmd.title, cmd.message, image, cmd.seconds.toInt(), System.nanoTime()))
+    app.homeAssistant.showNotice(HaNotice(cmd.title, cmd.label, cmd.message, image, cmd.icon, countdown, cmd.seconds.toInt(), System.nanoTime()))
 }
 
 private fun decodeNoticeImage(bytes: ByteArray): android.graphics.Bitmap? {

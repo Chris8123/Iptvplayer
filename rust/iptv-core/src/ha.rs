@@ -58,6 +58,13 @@ impl std::fmt::Debug for HaConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HaNoticeIcon {
+    Bell,
+    Kitchen,
+    Washer,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HaCommand {
     ChannelNumber { number: u32 },
@@ -68,7 +75,16 @@ pub enum HaCommand {
     PreviousChannel,
     Volume { percent: u8 },
 
-    Notify { title: Option<String>, message: String, image_url: Option<String>, seconds: u32 },
+    Notify {
+        title: Option<String>,
+        label: Option<String>,
+        message: String,
+        image_url: Option<String>,
+        icon: HaNoticeIcon,
+        countdown_secs: Option<u32>,
+        seconds: u32,
+    },
+    DismissCountdown,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
@@ -395,25 +411,34 @@ pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaComman
 const MAX_NOTIFY_PAYLOAD: usize = 2048;
 const MAX_NOTIFY_TEXT: usize = 300;
 const NOTIFY_DEFAULT_SECS: u32 = 10;
+const MAX_COUNTDOWN_SECS: f64 = 86_400.0;
 
 fn parse_notify(text: &str) -> Option<HaCommand> {
-    let (title, message, image, seconds) = match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(serde_json::Value::Object(o)) => {
-            let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
-            let secs = o.get("seconds").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
-            (s("title"), s("message").unwrap_or_default(), s("image"), secs)
-        }
-        _ => (None, text.to_string(), None, None),
+    let o = match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(serde_json::Value::Object(o)) => o,
+        _ => serde_json::Map::from_iter([("message".to_string(), text.into())]),
     };
-    let title = title.map(|t| clean_text(&t, MAX_NAME)).filter(|t| !t.is_empty());
-    let message = clean_text(&message, MAX_NOTIFY_TEXT);
+    if o.get("dismiss").and_then(|v| v.as_bool()) == Some(true) {
+        return Some(HaCommand::DismissCountdown);
+    }
+    let string = |k: &str| o.get(k).and_then(|v| v.as_str());
+    let number = |k: &str| o.get(k).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+    let name = |k: &str| string(k).map(|t| clean_text(t, MAX_NAME)).filter(|t| !t.is_empty());
+    let title = name("title");
+    let message = clean_text(string("message").unwrap_or_default(), MAX_NOTIFY_TEXT);
 
-    let image_url = image.and_then(|u| crate::ha_image::check_image_url(&u)).map(|u| u.to_string());
+    let image_url = string("image").and_then(crate::ha_image::check_image_url).map(|u| u.to_string());
     if message.is_empty() && title.is_none() && image_url.is_none() {
         return None;
     }
-    let seconds = seconds.map_or(NOTIFY_DEFAULT_SECS, |v| v.clamp(3.0, 120.0) as u32);
-    Some(HaCommand::Notify { title, message, image_url, seconds })
+    let icon = match string("icon") {
+        Some("kitchen") => HaNoticeIcon::Kitchen,
+        Some("washer") => HaNoticeIcon::Washer,
+        _ => HaNoticeIcon::Bell,
+    };
+    let countdown_secs = number("countdown").filter(|v| *v >= 1.0).map(|v| v.min(MAX_COUNTDOWN_SECS) as u32);
+    let seconds = number("seconds").map_or(NOTIFY_DEFAULT_SECS, |v| v.clamp(3.0, 120.0) as u32);
+    Some(HaCommand::Notify { title, label: name("label"), message, image_url, icon, countdown_secs, seconds })
 }
 
 fn public_logo(raw: &str) -> Option<String> {
@@ -1135,22 +1160,41 @@ mod tests {
         let t = format!("{b}/set/notify");
         assert_eq!(
             parse_command(b, &t, "Waschmaschine fertig".as_bytes()),
-            Some(HaCommand::Notify { title: None, message: "Waschmaschine fertig".into(), image_url: None, seconds: 10 })
+            Some(HaCommand::Notify {
+                title: None,
+                label: None,
+                message: "Waschmaschine fertig".into(),
+                image_url: None,
+                icon: HaNoticeIcon::Bell,
+                countdown_secs: None,
+                seconds: 10,
+            })
         );
         let j = br#"{"title":"T\u00fcr","message":"Es klingelt\u0007","image":"http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x","seconds":999}"#;
         assert_eq!(
             parse_command(b, &t, j),
             Some(HaCommand::Notify {
                 title: Some("Tür".into()),
+                label: None,
                 message: "Es klingelt".into(),
                 image_url: Some("http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x".into()),
+                icon: HaNoticeIcon::Bell,
+                countdown_secs: None,
                 seconds: 120,
             })
         );
 
         assert_eq!(
             parse_command(b, &t, br#"{"message":"x","image":"file:///etc/passwd","seconds":-5}"#),
-            Some(HaCommand::Notify { title: None, message: "x".into(), image_url: None, seconds: 3 })
+            Some(HaCommand::Notify {
+                title: None,
+                label: None,
+                message: "x".into(),
+                image_url: None,
+                icon: HaNoticeIcon::Bell,
+                countdown_secs: None,
+                seconds: 3,
+            })
         );
         assert_eq!(parse_command(b, &t, b""), None);
         assert_eq!(parse_command(b, &t, br#"{"message":""}"#), None);
@@ -1160,5 +1204,50 @@ mod tests {
             Some(HaCommand::Notify { message, .. }) => assert_eq!(message.chars().count(), MAX_NOTIFY_TEXT),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn notify_countdown_payloads() {
+        let b = "iptvplayer/a1b2c3d4e5f6";
+        let t = format!("{b}/set/notify");
+        let parse = |j: &str| parse_command(b, &t, j.as_bytes());
+        assert_eq!(
+            parse(r#"{"title":"Alexa-Timer","label":"K\u00fcche\u202e","message":"l\u00e4uft gleich ab","icon":"kitchen","countdown":30,"seconds":30}"#),
+            Some(HaCommand::Notify {
+                title: Some("Alexa-Timer".into()),
+                label: Some("Küche".into()),
+                message: "läuft gleich ab".into(),
+                image_url: None,
+                icon: HaNoticeIcon::Kitchen,
+                countdown_secs: Some(30),
+                seconds: 30,
+            })
+        );
+        for (raw, want) in [
+            ("120", Some(120)), ("1e300", Some(86_400)), ("0", None), ("-5", None), ("0.4", None),
+            ("\"30\"", None), ("null", None), ("[30]", None), ("99999999999999999999", Some(86_400)),
+        ] {
+            match parse(&format!(r#"{{"message":"x","countdown":{raw}}}"#)) {
+                Some(HaCommand::Notify { countdown_secs, .. }) => assert_eq!(countdown_secs, want, "{raw}"),
+                other => panic!("{raw}: {other:?}"),
+            }
+        }
+        for raw in [r#""../../etc/passwd""#, r#""KITCHEN""#, "7", "null", r#"{"a":1}"#] {
+            match parse(&format!(r#"{{"message":"x","icon":{raw}}}"#)) {
+                Some(HaCommand::Notify { icon, .. }) => assert_eq!(icon, HaNoticeIcon::Bell, "{raw}"),
+                other => panic!("{raw}: {other:?}"),
+            }
+        }
+        let long = format!(r#"{{"message":"x","label":"{}"}}"#, "a".repeat(1500));
+        match parse(&long) {
+            Some(HaCommand::Notify { label: Some(l), .. }) => assert_eq!(l.chars().count(), MAX_NAME),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(parse(r#"{"dismiss":true}"#), Some(HaCommand::DismissCountdown));
+        for raw in [r#"{"dismiss":false}"#, r#"{"dismiss":"true"}"#, r#"{"dismiss":1}"#, r#"{"countdown":30}"#, r#"{"label":"x"}"#] {
+            assert_eq!(parse(raw), None, "{raw}");
+        }
+        let deep = "[".repeat(1900);
+        assert!(matches!(parse(&deep), Some(HaCommand::Notify { countdown_secs: None, .. })));
     }
 }
