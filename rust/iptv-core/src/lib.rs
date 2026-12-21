@@ -10,6 +10,7 @@ pub mod logos;
 pub mod media;
 pub mod media_smb;
 pub mod media_state;
+pub mod mp2;
 pub mod m3u;
 pub mod net;
 pub mod player;

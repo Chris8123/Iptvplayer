@@ -21,7 +21,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -143,7 +142,7 @@ class PlayerEngine(
             val all = MediaCodecUtil.getDecoderInfos(mime, secure, tunneling)
             if (preferSw) all.sortedBy { !it.softwareOnly } else all
         }
-        val renderers = object : DefaultRenderersFactory(context) {
+        val renderers = object : Mp2RenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
                 val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
                     ?: error("Kein AudioSink")
