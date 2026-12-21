@@ -122,6 +122,27 @@ actions:
             "seconds": 20} | to_json }}
 ```
 
+Ab 0.17.8 gibt es zusätzlich diese Felder:
+
+| Feld | Wirkung |
+|---|---|
+| `label` | kleine Zeile in Akzentfarbe über dem Titel, z. B. `Küche` |
+| `icon` | `bell` (Standard), `kitchen` oder `washer` |
+| `countdown` | Restzeit in Sekunden, wird als Ring live heruntergezählt |
+| `dismiss` | `true` blendet einen laufenden Countdown wieder aus, andere Hinweise bleiben stehen |
+
+Das JSON kann auch als `message` von `notify.send_message` geschickt werden, dann ist keine Geräte-ID nötig:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.iptvplayer_notify
+data:
+  message: >-
+    {{ {"title": "Alexa-Timer", "label": "Küche", "message": "läuft gleich ab",
+        "icon": "kitchen", "countdown": 120, "seconds": 10} | to_json }}
+```
+
 Die Geräte-ID steht in den Topics des Geräts unter Einstellungen → Geräte → MQTT → „MQTT-Info“.
 
 Regeln für das Bild:
