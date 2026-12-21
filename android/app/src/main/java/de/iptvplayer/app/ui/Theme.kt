@@ -77,7 +77,7 @@ enum class ThemeVariant(
     val note: String get() = str(noteRes)
 
     companion object {
-        val default = CLASSIC
+        val default = CINEMA
         fun fromId(id: String?): ThemeVariant = entries.firstOrNull { it.id == id } ?: default
     }
 }
