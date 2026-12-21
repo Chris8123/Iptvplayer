@@ -565,7 +565,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 val delayMs = if (ui.globalDelay.enabled) ui.globalDelay.ms else ui.prefs.audioDelayMs
                 if (delayMs != 0) Badge(str(R.string.lip_sync_ms, signed(delayMs)))
-                ui.sleepEndsAtMs?.let { Badge(str(R.string.sleep_min, ((it - System.currentTimeMillis()) / 60_000) + 1)) }
+                ui.sleepEndsAtMs?.let { Badge(str(R.string.sleep_min, (it - System.currentTimeMillis() + 59_999) / 60_000)) }
                 if (ui.settings.preferSoftwareDecoder) Badge(str(R.string.sw_decoder))
                 engine?.audioOutput?.let { Badge(str(R.string.audio, it)) }
             }
@@ -769,7 +769,8 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     val s = ui.settings
-    val sleep = ui.sleepEndsAtMs?.let { "${((it - System.currentTimeMillis()) / 60_000) + 1} min" } ?: str(R.string.off)
+    var sleepOpen by remember { mutableStateOf(false) }
+    val sleep = ui.sleepEndsAtMs?.let { "${(it - System.currentTimeMillis() + 59_999) / 60_000} min" } ?: str(R.string.off)
     Column(modifier.fillMaxHeight().width(400.dp).background(Scrim).padding(12.dp).backCloses(vm::hideOverlay)) {
         Text(str(R.string.menu), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
         LazyColumn {
@@ -813,7 +814,15 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 item { MenuRow(str(R.string.n_10_minutes_forward), "") { vm.seekBy(600_000) } }
             }
             item { MenuRow(str(R.string.aspect_ratio), aspectName(AspectMode.clamp(s.aspectMode.toInt()))) { vm.cycleAspect() } }
-            item { MenuRow(str(R.string.sleep_timer), sleep) { vm.cycleSleep() } }
+            item { MenuRow(str(R.string.sleep_timer), sleep) { sleepOpen = !sleepOpen } }
+            if (sleepOpen) {
+                items(SLEEP_STEPS.toList()) { m ->
+                    MenuRow("    " + if (m == 0) str(R.string.off) else str(R.string.sleep_option_min, m), if (ui.sleepEndsAtMs == null && m == 0) "✓" else "") {
+                        vm.setSleep(m)
+                        sleepOpen = false
+                    }
+                }
+            }
             item { MenuRow(str(R.string.stream_info), if (ui.showStats) str(R.string.on) else str(R.string.off)) { vm.toggleStats() } }
             item { MenuRow(str(R.string.decoder), if (s.preferSoftwareDecoder) str(R.string.software) else str(R.string.hardware)) { vm.toggleDecoder() } }
             item { MenuRow(str(R.string.buffer), bufferName(s.bufferProfile.toInt().coerceIn(0, 2))) { vm.cycleBuffer() } }
