@@ -9,8 +9,14 @@ import androidx.compose.runtime.setValue
 import de.iptvplayer.core.setLanguage
 import java.util.Locale
 
-enum class LangChoice(val id: String) {
-    SYSTEM("system"), GERMAN("de"), ENGLISH("en");
+enum class LangChoice(val id: String, val tag: String?) {
+    SYSTEM("system", null),
+    GERMAN("de", "de"),
+    ENGLISH("en", "en"),
+    TURKISH("tr", "tr"),
+    SPANISH("es", "es"),
+    RUSSIAN("ru", "ru"),
+    ALBANIAN("sq", "sq");
 
     companion object {
         fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: SYSTEM
@@ -40,10 +46,9 @@ object Lang {
         revision++
     }
 
-    fun locale(): Locale = when (choice) {
-        LangChoice.GERMAN -> Locale.GERMAN
-        LangChoice.ENGLISH -> Locale.ENGLISH
-        LangChoice.SYSTEM -> if (Locale.getDefault().language == "de") Locale.GERMAN else Locale.ENGLISH
+    fun locale(): Locale {
+        val tag = choice.tag ?: LangChoice.entries.firstOrNull { it.tag == Locale.getDefault().language }?.tag ?: "en"
+        return Locale.forLanguageTag(tag)
     }
 
     private fun apply() {

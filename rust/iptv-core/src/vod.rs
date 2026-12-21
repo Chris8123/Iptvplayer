@@ -1,4 +1,4 @@
-use crate::lang::t;
+use crate::lang::{t, tf};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufReader, Read};
@@ -907,9 +907,9 @@ impl PlaylistStore {
             if count == 0 {
                 let what = if kind == VodKind::Movie { t("Filme", "Movies") } else { t("Serien", "Series") };
                 let msg = if skipped == 0 {
-                    t(&format!("{what}: Der Server liefert keine Einträge"), &format!("{what}: the server returns no entries"))
+                    tf("{what}: Der Server liefert keine Einträge", "{what}: the server returns no entries", &[("what", &what)])
                 } else {
-                    t(&format!("{what}: {skipped} Einträge vom Server, keiner lesbar"), &format!("{what}: {skipped} entries from the server, none readable"))
+                    tf("{what}: {skipped} Einträge vom Server, keiner lesbar", "{what}: {skipped} entries from the server, none readable", &[("what", &what), ("skipped", &skipped)])
                 };
                 summary.note = Some(match summary.note.take() {
                     Some(prev) => format!("{prev}; {msg}"),

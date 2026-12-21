@@ -6,6 +6,7 @@ pub mod groups;
 pub mod ha;
 pub mod ha_image;
 pub mod lang;
+pub mod lang_tr;
 pub mod logos;
 pub mod media;
 pub mod media_smb;
@@ -25,7 +26,7 @@ pub mod xtream;
 
 pub use m3u::{Channel, Group, Playlist};
 
-use crate::lang::t;
+use crate::lang::{t, tf};
 
 uniffi::setup_scaffolding!();
 
@@ -40,9 +41,9 @@ pub enum CoreError {
     BlockedHost,
     #[error("{}", t("Zu viele Weiterleitungen", "Too many redirects"))]
     TooManyRedirects,
-    #[error("{}", t(&format!("Server antwortete mit HTTP {}", .status), &format!("Server answered with HTTP {}", .status)))]
+    #[error("{}", tf("Server antwortete mit HTTP {status}", "Server answered with HTTP {status}", &[("status", &.status)]))]
     Http { status: u16 },
-    #[error("{}", t(&format!("Playlist ist zu groß (Grenze: {} MB)", .limit_mb), &format!("Playlist is too large (limit: {} MB)", .limit_mb)))]
+    #[error("{}", tf("Playlist ist zu groß (Grenze: {mb} MB)", "Playlist is too large (limit: {mb} MB)", &[("mb", &.limit_mb)]))]
     TooLarge { limit_mb: u64 },
     #[error("{}", t("Die Daten sind keine M3U-Playlist", "The data is not an M3U playlist"))]
     NotAPlaylist,

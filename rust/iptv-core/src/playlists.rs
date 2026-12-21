@@ -1,4 +1,4 @@
-use crate::lang::t;
+use crate::lang::tf;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -87,7 +87,7 @@ impl PlaylistRegistry {
     pub fn add(&self, name: String, kind: PlaylistKind) -> Result<PlaylistEntry, StoreError> {
         let mut s = self.lock();
         if s.list.len() >= MAX_PLAYLISTS {
-            return Err(StoreError::Io { message: t(&format!("höchstens {MAX_PLAYLISTS} Playlists"), &format!("at most {MAX_PLAYLISTS} playlists")) });
+            return Err(StoreError::Io { message: tf("höchstens {n} Playlists", "at most {n} playlists", &[("n", &MAX_PLAYLISTS)]) });
         }
         let id = s.list.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         let name = clean_name(&name);

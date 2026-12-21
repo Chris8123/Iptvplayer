@@ -504,4 +504,9 @@ Copy it from there with a file manager or over USB.</string>
     <string name="media_rotate">Rotate</string>
     <string name="media_info">Details</string>
     <string name="no_sound_audio_format_unsupported">No sound: this device cannot play the audio format (%1$s). Try another audio track or the software decoder.</string>
+    <string name="language_turkish">Türkçe</string>
+    <string name="language_spanish">Español</string>
+    <string name="language_russian">Русский</string>
+    <string name="language_albanian">Shqip</string>
+    <string name="settings_app_language">Settings › App › Language</string>
 </resources>
