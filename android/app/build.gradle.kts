@@ -9,6 +9,9 @@ plugins {
 val rustDir = rootProject.projectDir.resolve("../rust")
 val jniOut = layout.buildDirectory.dir("rustJniLibs")
 val bindingsOut = layout.buildDirectory.dir("generated/uniffi")
+val emulatorAbi = providers.gradleProperty("emulatorAbi").orNull
+val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
+val buildAbis = if (emulatorAbi == "x86") listOf("x86") else releaseAbis
 
 android {
     namespace = "de.iptvplayer.app"
@@ -24,7 +27,7 @@ android {
         versionCode = 72
         versionName = "0.19.0"
 
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += buildAbis }
     }
 
     val ciKeystore = System.getenv("SIGNING_KEYSTORE_PATH")
@@ -68,7 +71,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
     workingDir = rustDir
     commandLine(
         "cargo", "ndk",
-        "-t", "arm64-v8a", "-t", "armeabi-v7a",
+        *buildAbis.flatMap { listOf("-t", it) }.toTypedArray(),
         "--platform", "25",
         "-o", jniOut.get().asFile.absolutePath,
         "build", "--release", "-p", "iptv-core",
