@@ -27,6 +27,8 @@ import de.iptvplayer.core.VodKind
 import de.iptvplayer.core.probeStream
 import de.iptvplayer.core.clampAudioDelay
 import de.iptvplayer.core.effectiveAudioDelay
+import de.iptvplayer.core.pinIsSet
+import de.iptvplayer.core.pinUnlocked
 import de.iptvplayer.core.GlobalAudioDelay
 import de.iptvplayer.app.ui.cachedDisplayName
 import de.iptvplayer.core.locateChannelNumber
@@ -74,6 +76,8 @@ data class PlayerUi(
     val listGroupIndex: Int = 0,
     val listChannels: List<Channel> = emptyList(),
     val prefs: ChannelPrefs = ChannelPrefs(false, 0, null, null),
+    val channelProtected: Boolean = false,
+    val canProtect: Boolean = false,
     val settings: PlayerSettings = PlayerSettings(false, 1u, 0u, false, false),
 
     val globalDelay: GlobalAudioDelay = GlobalAudioDelay(false, 0),
@@ -201,6 +205,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (lineup.isEmpty()) return
         viewModelScope.launch {
             val (url, settings, global) = withContext(Dispatchers.IO) {
+                _recent.value = runCatching { store.recentChannels() }.getOrDefault(emptyList())
                 Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
             }
             playlistUrl = url
@@ -521,9 +526,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val prefs = withContext(Dispatchers.IO) {
                 runCatching { store.channelPrefs(ch.url) }.getOrDefault(ChannelPrefs(false, 0, null, null))
             }
+            val (isProtected, canProtect) = withContext(Dispatchers.IO) {
+                runCatching { store.channelProtected(ch.url) }.getOrDefault(false) to (pinIsSet() && pinUnlocked())
+            }
             _ui.update {
                 it.copy(
                     groupIndex = groupIndex, channels = channels, index = idx, prefs = prefs,
+                    channelProtected = isProtected, canProtect = canProtect,
                     listGroupIndex = groupIndex, listChannels = channels,
                     overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = null, paused = false,
                 )
@@ -712,6 +721,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFavorite() = updatePrefs { it.copy(favorite = !it.favorite) }
+
+    fun toggleProtect() {
+        val ch = _ui.value.channel ?: return
+        viewModelScope.launch {
+            val (was, now) = withContext(Dispatchers.IO) {
+                runCatching {
+                    val before = store.channelProtected(ch.url)
+                    store.setChannelProtected(ch.url, !before)
+                    before to store.channelProtected(ch.url)
+                }.getOrNull()
+            } ?: return@launch
+            val name = cachedDisplayName(ch.name).name
+            _ui.update {
+                it.copy(
+                    channelProtected = now,
+                    message = when {
+                        now && was -> str(R.string.pin_channel_via_group)
+                        now -> str(R.string.pin_channel_protected, name)
+                        else -> str(R.string.pin_channel_unprotected, name)
+                    },
+                )
+            }
+        }
+    }
 
     fun toggleFavoriteOf(ch: Channel) {
         viewModelScope.launch {

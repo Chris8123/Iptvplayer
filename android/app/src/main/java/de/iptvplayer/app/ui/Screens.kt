@@ -99,6 +99,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
@@ -272,6 +273,9 @@ private fun ChannelsScreen(
         vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, cachedDisplayName(c.name).name) else str(R.string.removed_from_favourites_2, cachedDisplayName(c.name).name) }
     }
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.tickNowNext() } }
+    val pinSet by vm.pinIsSet.collectAsStateWithLifecycle()
+    val pinUnlocked by vm.pinIsUnlocked.collectAsStateWithLifecycle()
+    var pinPrompt by remember { mutableStateOf(false) }
 
     if (showGuide && selectedGroup != null) {
         BackHandler { showGuide = false }
@@ -299,7 +303,17 @@ private fun ChannelsScreen(
                 if (selectedGroup != null && (wide || phoneChannels)) {
                     HeaderIcon(Icons.Filled.DateRange, str(R.string.tv_guide)) { showGuide = true }
                 }
+                if (pinSet) {
+                    HeaderIcon(
+                        Icons.Filled.Lock,
+                        str(if (pinUnlocked) R.string.pin_lock_icon_unlocked else R.string.pin_lock_icon_locked),
+                        tint = if (pinUnlocked) AppColors.accent else AppColors.text,
+                    ) { if (pinUnlocked) vm.lockPin() else pinPrompt = true }
+                }
                 HeaderIcon(Icons.Filled.Settings, str(R.string.settings), onClick = onSettings)
+            }
+            if (pinPrompt) {
+                PinDialog(str(R.string.pin_unlock_action), listOf(str(R.string.pin_field)), { v -> pinError(vm.unlockPin(v[0])) }) { pinPrompt = false }
             }
             if (phoneChannels) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -790,6 +804,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             FavoritesEditor(vm, onDone = { page = "live" })
             return
         }
+        "pin" -> {
+            PinPage(state, vm, onDone = { page = "live" })
+            return
+        }
         "grouporder" -> {
             BackHandler { page = "live" }
             GroupOrderPage(state, vm, onDone = { page = "live" })
@@ -881,6 +899,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 "live" -> {
                     SettingsEntry(str(R.string.show_hide_groups), str(R.string.of_visible, state.groups.size - state.hidden.size, state.groups.size), Modifier.focusRequester(first)) { page = "groups" }
                     SettingsEntry(str(R.string.group_order), str(R.string.move_groups_channel_numbers_follow)) { page = "grouporder" }
+                    SettingsEntry(str(R.string.pin_title), pinSummary(vm)) { page = "pin" }
                     SettingsEntry(
                         str(R.string.manage_favourites),
                         if (state.favoritesCount > 0) str(R.string.sort_or_remove_favourites, state.favoritesCount) else str(R.string.none_yet_long_ok_on),

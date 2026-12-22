@@ -12,6 +12,7 @@ import de.iptvplayer.core.LogoCache
 import de.iptvplayer.core.PlaylistKind
 import de.iptvplayer.core.PlaylistRegistry
 import de.iptvplayer.core.PlaylistStore
+import de.iptvplayer.core.pinInit
 import de.iptvplayer.core.xtreamLogin
 import java.io.File
 
@@ -32,6 +33,7 @@ class IptvApp : Application() {
     }
 
     private fun openSession(id: UInt?): Session {
+        pinInit(File(noBackupFilesDir, "pin.json").path)
         val data = dataDir(id)
         val prefs = prefsDir(id)
         return Session(

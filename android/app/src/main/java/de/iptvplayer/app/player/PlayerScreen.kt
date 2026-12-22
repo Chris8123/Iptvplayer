@@ -811,6 +811,9 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                 item { MenuRow(str(R.string.tv_guide), "") { vm.showOverlay(Overlay.GUIDE) } }
                 item { MenuRow(str(R.string.last_channel), "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
                 item { MenuRow(str(R.string.favourite), if (ui.prefs.favorite) str(R.string.yes) else str(R.string.no)) { vm.toggleFavorite() } }
+                if (ui.canProtect) {
+                    item { MenuRow(str(R.string.pin_protect_channel), if (ui.channelProtected) str(R.string.on) else str(R.string.off)) { vm.toggleProtect() } }
+                }
             } else {
                 ui.vod.nextEpisode?.let { n -> item { MenuRow(str(R.string.next_episode), str(R.string.s_e, n.season, n.number)) { vm.nextEpisode() } } }
                 item { MenuRow(str(R.string.n_10_minutes_back), "") { vm.seekBy(-600_000) } }

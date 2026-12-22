@@ -14,6 +14,7 @@ pub mod media_state;
 pub mod mp2;
 pub mod m3u;
 pub mod net;
+pub mod pin;
 pub mod player;
 pub mod playlists;
 pub mod smb;

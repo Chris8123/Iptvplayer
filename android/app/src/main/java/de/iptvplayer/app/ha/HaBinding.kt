@@ -146,6 +146,7 @@ private fun stateOf(
             positionSecs = pos?.takeIf { dur != null }?.let { (it / 1000).toUInt() }, durationSecs = dur?.let { (it / 1000).toUInt() },
         )
     }
+    if (ui.channelProtected) return base.copy(status = status)
     val ch = ui.channel
     val current = ch?.tvgId?.let { nowNext[it.lowercase()]?.current }
     val now = System.currentTimeMillis() / 1000

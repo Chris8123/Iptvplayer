@@ -17,11 +17,18 @@ import de.iptvplayer.core.EpgSummary
 import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.PlaylistEntry
 import de.iptvplayer.core.PlaylistKind
+import de.iptvplayer.core.PinOutcome
 import de.iptvplayer.core.PlaylistStore
 import de.iptvplayer.core.Programme
 import kotlinx.coroutines.flow.first
 import de.iptvplayer.core.StoreException
 import de.iptvplayer.core.checkPlaylistUrl
+import de.iptvplayer.core.pinIsSet
+import de.iptvplayer.core.pinLock
+import de.iptvplayer.core.pinRemove
+import de.iptvplayer.core.pinSet
+import de.iptvplayer.core.pinUnlock
+import de.iptvplayer.core.pinUnlocked
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,7 +115,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val pinIsSet = MutableStateFlow(false)
+
+    val pinIsUnlocked = MutableStateFlow(false)
+
+    private fun readPin() {
+        pinIsSet.value = pinIsSet()
+        pinIsUnlocked.value = pinUnlocked()
+    }
+
+    private suspend fun reloadLists() {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                Triple(iptv.playlistStore.groups(), iptv.playlistStore.favorites().size, iptv.playlistStore.recentChannels().size)
+            }.getOrNull()
+        } ?: return
+        _state.update { s -> if (s is UiState.Ready) s.copy(groups = loaded.first, favoritesCount = loaded.second, recentCount = loaded.third) else s }
+        when (val key = selectedGroupKey.value) {
+            null -> Unit
+            FAVORITES_KEY -> selectGroup(null, favorites = true)
+            RECENT_KEY -> selectGroup(null, recent = true)
+            else -> selectGroup(key.ifEmpty { null })
+        }
+    }
+
+    private suspend fun pinCall(block: () -> PinOutcome): PinOutcome {
+        val outcome = withContext(Dispatchers.IO) { block() }
+        withContext(Dispatchers.IO) { readPin() }
+        if (outcome == PinOutcome.Ok) reloadLists()
+        return outcome
+    }
+
+    suspend fun unlockPin(pin: String) = pinCall { pinUnlock(pin) }
+
+    suspend fun setPin(pin: String, old: String?) = pinCall { pinSet(pin, old) }
+
+    suspend fun removePin(pin: String) = pinCall { pinRemove(pin) }
+
+    fun lockPin() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { pinLock(); readPin() }
+            reloadLists()
+        }
+    }
+
+    suspend fun protectedGroupKeys(): Set<String> =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.protectedGroupNames().toSet() }.getOrDefault(emptySet()) }
+
+    suspend fun setGroupProtected(group: String?, protect: Boolean): Boolean =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.setGroupProtected(group, protect) }.getOrDefault(false) }
+
     init {
+        viewModelScope.launch(Dispatchers.IO) { readPin() }
         viewModelScope.launch(Dispatchers.IO) {
             resumeLastChannel.value = runCatching { iptv.playlistStore.playerSettings().resumeLastChannel }.getOrDefault(false)
         }
