@@ -334,6 +334,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun ageHours(unix: ULong): Long = (System.currentTimeMillis() / 1000 - unix.toLong()) / 3600
 
     private suspend fun showReady(url: String, summary: ImportSummary, keepChannels: Boolean = false, checkEpg: Boolean = true) {
+        withContext(Dispatchers.IO) { readPin() }
         val (groups, hidden) = withContext(Dispatchers.IO) {
             iptv.playlistStore.groups() to iptv.groupVisibility.hiddenGroups().toSet()
         }

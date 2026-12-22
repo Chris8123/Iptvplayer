@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use iptv_core::net::FetchLimits;
-use iptv_core::pin::{pin_init, pin_reload, pin_is_set, pin_lock, pin_remove, pin_set, pin_unlock, pin_unlocked, PinOutcome};
+use iptv_core::pin::{pin_export, pin_restore, pin_init, pin_reload, pin_is_set, pin_lock, pin_remove, pin_set, pin_unlock, pin_unlocked, PinOutcome};
 use iptv_core::store::{ChannelPrefs, LastPlayed, PlaylistStore, Reminder};
 
 const M3U: &str = "#EXTM3U\n\
@@ -122,5 +122,25 @@ fn protected_content_is_invisible_until_unlocked() {
     assert_eq!(pin_set("4321".into(), None), PinOutcome::Ok);
     assert!(store.protected_group_names().unwrap().is_empty(), "alte Sperren gelten nach neuer PIN nicht");
     assert!(!store.channel_protected("http://h.example/live/2.ts".into()));
+    assert!(store.set_group_protected(Some("18+".into()), true).unwrap());
+    assert!(store.set_channel_protected("http://h.example/live/2.ts".into(), true).unwrap());
+    let data = store.export_user_data().unwrap();
+    let saved_pin = pin_export();
+    assert_eq!(data.protect_groups, vec!["18+".to_string()]);
+    assert_eq!(data.protect_channels, vec!["http://h.example/live/2.ts".to_string()]);
+    assert_eq!(pin_remove("4321".into()), PinOutcome::Ok);
+    assert!(pin_export().is_none());
+
+    let fresh = PlaylistStore::new(dir.join("fresh.db").to_string_lossy().to_string()).unwrap();
+    fresh.import_with(&url, &limits).unwrap();
+    assert!(pin_restore(saved_pin.clone()));
+    assert!(!pin_restore(saved_pin), "vorhandene PIN wird nicht überschrieben");
+    fresh.import_user_data(data).unwrap();
+    assert!(pin_is_set() && !pin_unlocked());
+    assert_eq!(fresh.groups().unwrap().len(), 2, "nach Wiederherstellung gesperrt");
+    assert!(fresh.channel_by_url("http://h.example/live/2.ts".into()).unwrap().is_none());
+    assert_eq!(pin_unlock("4321".into()), PinOutcome::Ok);
+    assert_eq!(fresh.groups().unwrap().len(), 3);
+    assert!(fresh.channel_protected("http://h.example/live/2.ts".into()));
     let _ = std::fs::remove_dir_all(&dir);
 }

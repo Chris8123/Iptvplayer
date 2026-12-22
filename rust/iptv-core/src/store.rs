@@ -1392,6 +1392,22 @@ impl PlaylistStore {
         finish_epg(tx, total, invalid, truncated, now, source, note)
     }
 
+    pub(crate) fn protection_lists(&self) -> Result<(Vec<String>, Vec<String>), CoreError> {
+        self.sync_generation();
+        let db = self.lock();
+        let groups: Vec<String> = {
+            let mut st = db.prepare("SELECT name FROM protect_group ORDER BY name").map_err(db_err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        let channels: Vec<String> = {
+            let mut st = db.prepare("SELECT url FROM protect_channel ORDER BY url").map_err(db_err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        Ok((groups, channels))
+    }
+
     fn visible_sql(&self) -> &'static str {
         if crate::pin::filtering() {
             self.sync_generation();

@@ -7,6 +7,9 @@ import de.iptvplayer.app.LangChoice
 import de.iptvplayer.app.ha.HaSettings
 import de.iptvplayer.app.ha.HaTlsMode
 import de.iptvplayer.app.ui.ThemeVariant
+import de.iptvplayer.core.pinExport
+import de.iptvplayer.core.pinInit
+import de.iptvplayer.core.pinRestore
 import de.iptvplayer.core.BackupDocument
 import de.iptvplayer.core.BackupHa
 import de.iptvplayer.core.BackupPlaylist
@@ -84,6 +87,7 @@ class BackupManager(private val app: IptvApp) {
                 deviceName = s.deviceName,
                 password = app.secureStore.loadHaPassword(),
             ),
+            pin = pinExport(),
             playlists = playlists,
         )
         return Collected(doc, entries.size - usable.size)
@@ -94,6 +98,8 @@ class BackupManager(private val app: IptvApp) {
         val oldIds = reg.list().map { it.id }
         val tooMany = oldIds.size + doc.playlists.size > MAX_PLAYLISTS
         if (tooMany) oldIds.forEach(app::deletePlaylist)
+        pinInit(File(app.noBackupFilesDir, "pin.json").path)
+        pinRestore(doc.pin)
         val created = mutableListOf<UInt>()
         val idMap = HashMap<UInt, UInt>()
         try {

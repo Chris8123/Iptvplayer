@@ -174,6 +174,37 @@ pub fn pin_reload(path: String) {
     g.mono_until = None;
 }
 
+pub(crate) fn valid_hash(h: &str) -> bool {
+    let Some((salt, key)) = h.split_once('$') else { return false };
+    matches!(B64.decode(salt), Ok(s) if (8..=64).contains(&s.len())) && matches!(B64.decode(key), Ok(k) if k.len() == 32)
+}
+
+pub(crate) fn valid_generation(g: &str) -> bool {
+    (1..=32).contains(&g.len()) && g.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+#[uniffi::export]
+pub fn pin_export() -> Option<crate::backup::BackupPin> {
+    guard().stored.as_ref().filter(|s| valid_hash(&s.hash)).map(|s| crate::backup::BackupPin { hash: s.hash.clone(), generation: s.generation.clone() })
+}
+
+#[uniffi::export]
+pub fn pin_restore(pin: Option<crate::backup::BackupPin>) -> bool {
+    let Some(pin) = pin else { return false };
+    let mut g = guard();
+    if g.stored.is_some() || !valid_hash(&pin.hash) || !valid_generation(&pin.generation) {
+        return false;
+    }
+    g.stored = Some(Stored { hash: pin.hash, generation: pin.generation, fails: 0, until: 0 });
+    g.unlocked = false;
+    if g.persist() {
+        true
+    } else {
+        g.stored = None;
+        false
+    }
+}
+
 #[uniffi::export]
 pub fn pin_is_set() -> bool {
     guard().stored.is_some()
