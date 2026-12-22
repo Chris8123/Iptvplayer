@@ -372,8 +372,11 @@ class PlayerEngine(
         runCatching { connectivity?.unregisterNetworkCallback(netCallback) }
         handler.removeCallbacksAndMessages(null)
         player.release()
-        http.dispatcher.executorService.shutdown()
-        http.connectionPool.evictAll()
+        val client = http
+        Thread {
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }.apply { isDaemon = true; name = "http-release" }.start()
     }
 
     companion object {

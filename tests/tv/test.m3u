@@ -1,0 +1,9 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="test.one" tvg-name="Testbild Eins" group-title="Test A",Testbild Eins
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+#EXTINF:-1 tvg-id="test.two" tvg-name="Testbild Zwei" group-title="Test A",Testbild Zwei
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8
+#EXTINF:-1 tvg-id="test.three" tvg-name="Testbild Drei" group-title="Test B",Testbild Drei
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8
+#EXTINF:-1 tvg-id="test.four" tvg-name="Testbild Vier" group-title="Test B",Testbild Vier
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
