@@ -48,6 +48,9 @@ import de.iptvplayer.app.str
 import de.iptvplayer.core.CatObstacle
 import de.iptvplayer.core.CatPose
 import de.iptvplayer.core.CatRun
+import de.iptvplayer.core.CatSound
+import de.iptvplayer.core.catSound
+import de.iptvplayer.core.catSoundRate
 import de.iptvplayer.core.CatView
 import kotlin.math.PI
 import kotlin.math.cos
@@ -70,13 +73,32 @@ internal fun CatRunPage(onDone: () -> Unit) {
     var view by remember { mutableStateOf(game.view()) }
     var clock by remember { mutableLongStateOf(0L) }
     val focus = remember { FocusRequester() }
+    val motion = remember { CatMotion() }
+    val sounds = remember { CatSounds() }
+    DisposableEffect(sounds) { onDispose { sounds.release() } }
     BackHandler(onBack = onDone)
     LaunchedEffect(Unit) {
         runCatching { focus.requestFocus() }
         var last = withFrameMillis { it }
         while (true) {
             val now = withFrameMillis { it }
-            view = game.tick((now - last).coerceIn(0, 250).toUInt())
+            val dt = ((now - last).coerceIn(1, 250)) / 1000f
+            val next = game.tick((now - last).coerceIn(0, 250).toUInt())
+            val vy = (next.y - motion.lastY) / dt
+            val target = (vy / 90f).coerceIn(-1f, 1f) * 14f
+            motion.pitch += (target - motion.pitch) * (dt * 14f).coerceAtMost(1f)
+            motion.squash += (0f - motion.squash) * (dt * 12f).coerceAtMost(1f)
+            if (next.pose != motion.lastPose) {
+                when (next.pose) {
+                    CatPose.JUMP -> { motion.squash = -0.14f; sounds.play(CatSound.JUMP) }
+                    CatPose.RUN -> if (motion.lastPose == CatPose.FALL || motion.lastPose == CatPose.JUMP) { motion.squash = 0.18f; sounds.play(CatSound.LAND) }
+                    CatPose.DEAD -> sounds.play(CatSound.HIT)
+                    else -> {}
+                }
+                motion.lastPose = next.pose
+            }
+            motion.lastY = next.y
+            view = next
             clock = now
             last = now
         }
@@ -95,7 +117,7 @@ internal fun CatRunPage(onDone: () -> Unit) {
             .pointerInput(Unit) { detectTapGestures { view = game.jump() } },
     ) {
         val v = view
-        Canvas(Modifier.fillMaxSize()) { drawWorld(v, clock) }
+        Canvas(Modifier.fillMaxSize()) { drawWorld(v, clock, motion) }
         Column(Modifier.align(Alignment.TopEnd).padding(24.dp), horizontalAlignment = Alignment.End) {
             Text(
                 str(R.string.cat_score_best, v.score.toString(), v.best.toString()),
@@ -118,7 +140,7 @@ internal fun CatRunPage(onDone: () -> Unit) {
     }
 }
 
-private fun DrawScope.drawWorld(v: CatView, clock: Long) {
+private fun DrawScope.drawWorld(v: CatView, clock: Long, motion: CatMotion) {
     val u = size.width / WORLD_W
     val groundY = size.height * 0.72f
 
@@ -147,7 +169,7 @@ private fun DrawScope.drawWorld(v: CatView, clock: Long) {
     translate(0f, groundY) {
         scale(u, -u, pivot = Offset.Zero) {
             v.obstacles.forEach { drawObstacle(it) }
-            drawCat(v, clock)
+            drawCat(v, clock, motion)
         }
     }
 }
@@ -185,83 +207,132 @@ private fun DrawScope.drawObstacle(o: CatObstacle) {
     }
 }
 
-private fun DrawScope.drawCat(v: CatView, clock: Long) {
+private class CatMotion {
+    var pitch = 0f
+    var squash = 0f
+    var lastY = 0f
+    var lastPose = CatPose.IDLE
+}
+
+private fun DrawScope.drawCat(v: CatView, clock: Long, m: CatMotion) {
     val dead = v.pose == CatPose.DEAD
     val t = clock / 1000f
     translate(CAT_X, v.y) {
-        val pivot = if (dead) Offset(6f, 4f) else Offset.Zero
-        rotate(if (dead) 180f else 0f, pivot = pivot) {
-            drawCatBody(v, t)
+        val sq = m.squash
+        scale(1f + sq * 0.5f, 1f - sq, pivot = Offset(6f, 0f)) {
+            if (dead) {
+                rotate(180f, pivot = Offset(6f, 4f)) { drawCatBody(v, t) }
+            } else {
+                rotate(m.pitch, pivot = Offset(6f, 4f)) { drawCatBody(v, t) }
+            }
         }
     }
+}
+
+private fun smooth(x: Float) = x * x * (3f - 2f * x)
+
+private fun DrawScope.limb(hip: Offset, foot: Offset, l1: Float, l2: Float, bendForward: Boolean, color: Color, width: Float) {
+    val dx = foot.x - hip.x
+    val dy = foot.y - hip.y
+    val d = kotlin.math.sqrt(dx * dx + dy * dy).coerceIn(0.01f, l1 + l2 - 0.02f)
+    val a = (l1 * l1 - l2 * l2 + d * d) / (2f * d)
+    val h = kotlin.math.sqrt(max(0f, l1 * l1 - a * a))
+    val ux = dx / d
+    val uy = dy / d
+    val side = if (bendForward) 1f else -1f
+    val knee = Offset(hip.x + ux * a - uy * h * side, hip.y + uy * a + ux * h * side)
+    drawLine(color, hip, knee, width, StrokeCap.Round)
+    drawLine(color, knee, foot, width * 0.85f, StrokeCap.Round)
+    drawCircle(color, width * 0.62f, Offset(foot.x + 0.35f, foot.y + 0.1f))
 }
 
 private fun DrawScope.drawCatBody(v: CatView, t: Float) {
     val air = v.pose == CatPose.JUMP || v.pose == CatPose.FALL
     val running = v.pose == CatPose.RUN
-    val phase = v.stride * 2f * PI.toFloat()
-    val bob = if (running) 0.35f * sin(phase * 2f) else 0f
+    val dead = v.pose == CatPose.DEAD
+    val cycle = v.stride
+    val p2 = 2f * PI.toFloat()
+    val bob = if (running) 0.28f * (1f - kotlin.math.abs(sin(cycle * p2 + 0.4f))) - 0.1f else 0f
+    val breathe = if (!running && !air) 0.08f * sin(t * 2.6f) else 0f
+    val bodyY = 4.6f + bob + breathe
+    val headLag = if (running) 0.35f * sin(cycle * p2 + 1.2f) else 0f
 
+    val tailBase = Offset(1.9f, bodyY + 0.7f)
     val tailPath = Path().apply {
-        moveTo(2f, 5.2f + bob)
-        val lift = when {
-            air -> 3.5f
-            running -> 2.6f + 0.6f * sin(phase)
-            else -> 3.2f + 0.8f * sin(t * 2.2f)
+        moveTo(tailBase.x, tailBase.y)
+        val rise = when {
+            air -> 3.2f + (if (v.pose == CatPose.JUMP) 0.6f else -0.4f)
+            running -> 2.2f + 0.5f * sin(cycle * p2 - 0.8f)
+            else -> 3.0f + 0.7f * sin(t * 1.8f)
         }
-        val sway = if (running) 0.8f * sin(phase + 1f) else 1.1f * sin(t * 2.4f)
-        cubicTo(-1.5f, 5.2f + bob, -2.5f + sway, 5.2f + lift, -0.8f + sway, 6.6f + lift)
+        val wag = if (running) 0.9f * sin(cycle * p2 - 1.6f) else 1.2f * sin(t * 2.1f)
+        val mid = Offset(tailBase.x - 2.2f, tailBase.y + rise * 0.2f)
+        val tip = Offset(tailBase.x - 2.6f + wag * 0.5f, tailBase.y + rise)
+        cubicTo(tailBase.x - 1f, tailBase.y - 0.2f, mid.x - 0.6f + wag * 0.3f, mid.y, tip.x, tip.y)
     }
     drawPath(tailPath, FUR_DARK, style = Stroke(1.5f, cap = StrokeCap.Round))
 
-    fun leg(hipX: Float, offset: Float, front: Boolean) {
-        val swing: Float
-        val lift: Float
-        when {
+    fun leg(hipX: Float, phaseOffset: Float, front: Boolean) {
+        val hip = Offset(hipX, bodyY - 0.5f)
+        val color = if (front) FUR else FUR_DARK
+        val foot: Offset = when {
             air -> {
-                swing = if (front) 1.0f else -1.0f
-                lift = 0.8f
+                val ext = if (v.pose == CatPose.JUMP) 1f else 0.4f
+                if (front) Offset(hipX + 2.6f * ext + 0.4f, hip.y - 2.3f + (1f - ext) * 0.3f)
+                else Offset(hipX - 2.7f * ext - 0.2f, hip.y - 2.2f + (1f - ext) * 0.3f)
             }
             running -> {
-                val a = phase + offset
-                swing = sin(a)
-                lift = max(0f, cos(a)) * 1.4f
+                val ph = ((cycle + phaseOffset) % 1f + 1f) % 1f
+                val reach = 1.9f
+                val stance = 0.55f
+                if (ph < stance) {
+                    val k = ph / stance
+                    Offset(hipX + reach * (1f - 2f * k), 0.35f)
+                } else {
+                    val k = (ph - stance) / (1f - stance)
+                    Offset(hipX - reach + 2f * reach * smooth(k), 0.35f + 1.8f * sin(k * PI.toFloat()))
+                }
             }
-            else -> {
-                swing = 0f
-                lift = 0f
-            }
+            dead -> Offset(hipX + (if (front) 1.8f else -1.8f), hip.y - 2.6f)
+            else -> Offset(hipX + 0.2f, 0.35f)
         }
-        val hipY = 3.8f + bob
-        val foot = Offset(hipX + swing * 2.4f, 0.4f + lift)
-        val kneeBend = if (front) 0.5f else -0.5f
-        val knee = Offset((hipX + foot.x) / 2f + kneeBend * 0.4f, (hipY + foot.y) / 2f + (if (air) 0f else 0.4f))
-        val col = if (front) FUR else FUR_DARK
-        drawLine(col, Offset(hipX, hipY), knee, 1.5f, StrokeCap.Round)
-        drawLine(col, knee, foot, 1.3f, StrokeCap.Round)
-        drawCircle(col, 0.85f, foot)
+        limb(hip, foot, 2.0f, 2.1f, bendForward = !front, color = color, width = 1.45f)
     }
-    leg(3.2f, PI.toFloat(), false)
-    leg(4.4f, 0f, false)
-    leg(8.4f, 0.5f * PI.toFloat() + PI.toFloat(), true)
-    leg(9.4f, 0.5f * PI.toFloat(), true)
+    leg(2.9f, 0.5f, false)
+    leg(4.1f, 0.62f, false)
+    leg(8.1f, 0.0f, true)
+    leg(9.3f, 0.12f, true)
 
-    drawOval(FUR, Offset(1.4f, 3.7f + bob), Size(9.2f, 4.2f))
-    drawOval(FUR_LIGHT, Offset(3.2f, 3.8f + bob), Size(5.4f, 1.8f))
-    drawLine(FUR_DARK, Offset(4f, 7.4f + bob), Offset(4.4f, 6.2f + bob), 0.6f, StrokeCap.Round)
-    drawLine(FUR_DARK, Offset(5.6f, 7.7f + bob), Offset(5.8f, 6.4f + bob), 0.6f, StrokeCap.Round)
-    drawLine(FUR_DARK, Offset(7.2f, 7.5f + bob), Offset(7.2f, 6.4f + bob), 0.6f, StrokeCap.Round)
+    val body = Path().apply {
+        moveTo(1.8f, bodyY - 0.2f)
+        cubicTo(1.8f, bodyY + 2.2f, 5.5f, bodyY + 2.8f + (if (running) 0.15f * sin(cycle * p2) else 0f), 9.4f, bodyY + 1.9f)
+        cubicTo(11f, bodyY + 1.3f, 11f, bodyY - 0.9f, 9.6f, bodyY - 1.1f)
+        cubicTo(6f, bodyY - 1.7f, 3f, bodyY - 1.8f, 1.8f, bodyY - 0.2f)
+        close()
+    }
+    drawPath(body, FUR)
+    val belly = Path().apply {
+        moveTo(3.4f, bodyY - 1.35f)
+        cubicTo(5f, bodyY - 1.9f, 8f, bodyY - 1.4f, 9.2f, bodyY - 0.9f)
+        cubicTo(8f, bodyY - 0.4f, 5f, bodyY - 0.6f, 3.4f, bodyY - 1.35f)
+        close()
+    }
+    drawPath(belly, FUR_LIGHT)
+    for ((sx, dy) in listOf(3.6f to 2.0f, 5.2f to 2.3f, 6.8f to 2.2f)) {
+        drawLine(FUR_DARK, Offset(sx, bodyY + dy), Offset(sx + 0.3f, bodyY + dy - 1.2f), 0.55f, StrokeCap.Round)
+    }
 
-    val head = Offset(10.6f, 7.4f + bob + (if (air && v.pose == CatPose.JUMP) 0.5f else 0f))
+    val jumpLift = if (v.pose == CatPose.JUMP) 0.5f else if (v.pose == CatPose.FALL) -0.2f else 0f
+    val head = Offset(10.9f, bodyY + 2.3f + headLag + jumpLift)
+    val earFlick = if (!running && !air && !dead && (t % 4.1f) > 3.9f) 0.35f else 0f
     val ear = Path().apply {
-        moveTo(head.x - 2.1f, head.y + 1.2f); lineTo(head.x - 1.5f, head.y + 3.6f); lineTo(head.x - 0.2f, head.y + 2.1f); close()
-        moveTo(head.x + 0.3f, head.y + 2.2f); lineTo(head.x + 1.5f, head.y + 3.6f); lineTo(head.x + 2.1f, head.y + 1.0f); close()
+        moveTo(head.x - 2.0f, head.y + 1.3f); lineTo(head.x - 1.6f + earFlick, head.y + 3.7f); lineTo(head.x - 0.2f, head.y + 2.2f); close()
+        moveTo(head.x + 0.3f, head.y + 2.3f); lineTo(head.x + 1.4f + earFlick, head.y + 3.7f); lineTo(head.x + 2.0f, head.y + 1.1f); close()
     }
     drawPath(ear, FUR)
     drawCircle(FUR, 2.5f, head)
     drawCircle(FUR_LIGHT, 1.2f, Offset(head.x + 1.2f, head.y - 0.9f))
 
-    val dead = v.pose == CatPose.DEAD
     val blink = !dead && (t % 3.2f) > 3.05f
     val eye = Offset(head.x + 0.9f, head.y + 0.5f)
     when {
@@ -272,11 +343,54 @@ private fun DrawScope.drawCatBody(v: CatView, t: Float) {
         blink -> drawLine(Color.Black, Offset(eye.x - 0.5f, eye.y), Offset(eye.x + 0.5f, eye.y), 0.3f)
         else -> {
             drawCircle(Color.White, 0.75f, eye)
-            drawCircle(Color.Black, 0.45f, Offset(eye.x + 0.2f, eye.y))
+            val look = if (air) 0.25f else 0.2f
+            drawCircle(Color.Black, 0.45f, Offset(eye.x + look, eye.y + (if (v.pose == CatPose.FALL) -0.1f else 0f)))
         }
     }
     drawCircle(Color(0xFFE57373), 0.35f, Offset(head.x + 2.4f, head.y - 0.3f))
     val wc = Color.White.copy(alpha = 0.8f)
-    drawLine(wc, Offset(head.x + 2.0f, head.y - 0.5f), Offset(head.x + 4.4f, head.y + 0.2f), 0.2f)
-    drawLine(wc, Offset(head.x + 2.0f, head.y - 0.8f), Offset(head.x + 4.4f, head.y - 1.2f), 0.2f)
+    val flutter = if (running || air) 0.25f * sin(t * 40f) else 0f
+    drawLine(wc, Offset(head.x + 2.0f, head.y - 0.5f), Offset(head.x + 4.4f, head.y + 0.2f + flutter), 0.2f)
+    drawLine(wc, Offset(head.x + 2.0f, head.y - 0.8f), Offset(head.x + 4.4f, head.y - 1.2f - flutter), 0.2f)
+}
+
+private class CatSounds {
+    private val tracks = HashMap<CatSound, android.media.AudioTrack?>()
+
+    private fun build(kind: CatSound): android.media.AudioTrack? = runCatching {
+        val pcm = catSound(kind).toShortArray()
+        val track = android.media.AudioTrack.Builder()
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            .setAudioFormat(
+                android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(catSoundRate().toInt())
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setBufferSizeInBytes(pcm.size * 2)
+            .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+            .build()
+        track.write(pcm, 0, pcm.size)
+        track
+    }.getOrNull()
+
+    fun play(kind: CatSound) {
+        runCatching {
+            val track = tracks.getOrPut(kind) { build(kind) } ?: return
+            track.stop()
+            track.reloadStaticData()
+            track.play()
+        }
+    }
+
+    fun release() {
+        tracks.values.forEach { runCatching { it?.release() } }
+        tracks.clear()
+    }
 }

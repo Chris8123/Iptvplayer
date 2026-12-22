@@ -25,6 +25,52 @@ pub enum CatPose {
     Dead,
 }
 
+pub const SOUND_RATE: u32 = 22_050;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CatSound {
+    Jump,
+    Land,
+    Hit,
+}
+
+#[uniffi::export]
+pub fn cat_sound_rate() -> u32 {
+    SOUND_RATE
+}
+
+#[uniffi::export]
+pub fn cat_sound(kind: CatSound) -> Vec<i16> {
+    let (ms, f0, f1, noise, level) = match kind {
+        CatSound::Jump => (140u32, 380.0f32, 820.0f32, 0.0f32, 0.30f32),
+        CatSound::Land => (70, 160.0, 90.0, 0.25, 0.22),
+        CatSound::Hit => (380, 260.0, 70.0, 0.45, 0.34),
+    };
+    let n = (SOUND_RATE * ms / 1000) as usize;
+    let mut phase = 0.0f32;
+    let mut rng: u32 = 0x1234_5678;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let f = f0 + (f1 - f0) * t;
+            phase += 2.0 * std::f32::consts::PI * f / SOUND_RATE as f32;
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            let white = (rng >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+            let attack = (i as f32 / 60.0).min(1.0);
+            let env = attack * (1.0 - t).powf(1.6);
+            let tone = if matches!(kind, CatSound::Hit) {
+                phase.sin().signum() * 0.6 + phase.sin() * 0.4
+            } else {
+                phase.sin()
+            };
+            let v = (tone * (1.0 - noise) + white * noise) * env * level;
+            (v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CatObstacle {
     pub x: f32,
@@ -374,6 +420,19 @@ mod tests {
         for _ in 0..2000 {
             game.jump();
             game.tick(250);
+        }
+    }
+
+    #[test]
+    fn sounds_are_short_audible_and_bounded() {
+        for kind in [CatSound::Jump, CatSound::Land, CatSound::Hit] {
+            let a = cat_sound(kind);
+            assert_eq!(a, cat_sound(kind));
+            let ms = a.len() as u32 * 1000 / cat_sound_rate();
+            assert!((60..=400).contains(&ms), "{ms}");
+            let peak = a.iter().map(|v| (*v as i32).abs()).max().unwrap();
+            assert!(peak > 3000 && peak < 16000, "{peak}");
+            assert_eq!(*a.last().unwrap(), 0);
         }
     }
 
