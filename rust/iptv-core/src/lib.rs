@@ -1,4 +1,4 @@
-pub mod antenna;
+pub mod catrun;
 pub mod backup;
 pub mod display;
 pub mod epg;

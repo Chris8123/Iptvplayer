@@ -1,0 +1,392 @@
+use crate::lang::t;
+use std::sync::Mutex;
+
+pub const WORLD_W: f32 = 160.0;
+pub const CAT_X: f32 = 22.0;
+pub const CAT_W: f32 = 12.0;
+pub const CAT_H: f32 = 10.0;
+
+const GRAVITY: f32 = 300.0;
+const JUMP_V: f32 = 110.0;
+const START_SPEED: f32 = 62.0;
+const MAX_SPEED: f32 = 150.0;
+const ACCEL: f32 = 1.6;
+const STEP_MS: u32 = 8;
+const MAX_FRAME_MS: u32 = 250;
+const RESTART_DELAY_MS: u32 = 450;
+const MAX_OBSTACLES: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CatPose {
+    Idle,
+    Run,
+    Jump,
+    Fall,
+    Dead,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CatObstacle {
+    pub x: f32,
+    pub w: f32,
+    pub h: f32,
+    pub kind: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CatView {
+    pub y: f32,
+    pub pose: CatPose,
+    pub stride: f32,
+    pub distance: f32,
+    pub score: u32,
+    pub best: u32,
+    pub new_best: bool,
+    pub obstacles: Vec<CatObstacle>,
+    pub hint: String,
+}
+
+struct State {
+    rng: u64,
+    y: f32,
+    vy: f32,
+    speed: f32,
+    distance: f32,
+    next_gap: f32,
+    obstacles: Vec<CatObstacle>,
+    started: bool,
+    dead: bool,
+    dead_ms: u32,
+    carry_ms: u32,
+    best: u32,
+    new_best: bool,
+}
+
+#[derive(uniffi::Object)]
+pub struct CatRun {
+    state: Mutex<State>,
+}
+
+#[uniffi::export]
+impl CatRun {
+    #[uniffi::constructor]
+    pub fn new(seed: u64) -> Self {
+        let mut s = State {
+            rng: seed | 1,
+            y: 0.0,
+            vy: 0.0,
+            speed: START_SPEED,
+            distance: 0.0,
+            next_gap: 0.0,
+            obstacles: Vec::new(),
+            started: false,
+            dead: false,
+            dead_ms: 0,
+            carry_ms: 0,
+            best: 0,
+            new_best: false,
+        };
+        s.reset();
+        CatRun { state: Mutex::new(s) }
+    }
+
+    pub fn jump(&self) -> CatView {
+        let mut s = self.lock();
+        if s.dead {
+            if s.dead_ms >= RESTART_DELAY_MS {
+                s.reset();
+                s.started = true;
+                s.vy = JUMP_V;
+            }
+        } else if !s.started {
+            s.started = true;
+            s.vy = JUMP_V;
+        } else if s.y <= 0.0 {
+            s.vy = JUMP_V;
+        }
+        s.view()
+    }
+
+    pub fn tick(&self, elapsed_ms: u32) -> CatView {
+        let mut s = self.lock();
+        let mut ms = s.carry_ms.saturating_add(elapsed_ms.min(MAX_FRAME_MS));
+        while ms >= STEP_MS {
+            ms -= STEP_MS;
+            s.step(STEP_MS as f32 / 1000.0);
+        }
+        s.carry_ms = ms;
+        s.view()
+    }
+
+    pub fn view(&self) -> CatView {
+        self.lock().view()
+    }
+}
+
+impl CatRun {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl State {
+    fn next_rand(&mut self) -> u64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn unit(&mut self) -> f32 {
+        (self.next_rand() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn reset(&mut self) {
+        self.y = 0.0;
+        self.vy = 0.0;
+        self.speed = START_SPEED;
+        self.distance = 0.0;
+        self.obstacles.clear();
+        self.started = false;
+        self.dead = false;
+        self.dead_ms = 0;
+        self.carry_ms = 0;
+        self.new_best = false;
+        self.next_gap = WORLD_W * 0.9;
+    }
+
+    fn score(&self) -> u32 {
+        (self.distance / 4.0) as u32
+    }
+
+    fn step(&mut self, dt: f32) {
+        if self.dead {
+            self.dead_ms = self.dead_ms.saturating_add(STEP_MS);
+            return;
+        }
+        if !self.started {
+            return;
+        }
+        self.vy -= GRAVITY * dt;
+        self.y += self.vy * dt;
+        if self.y <= 0.0 {
+            self.y = 0.0;
+            self.vy = 0.0;
+        }
+        self.speed = (self.speed + ACCEL * dt).min(MAX_SPEED);
+        let dx = self.speed * dt;
+        self.distance += dx;
+        for o in &mut self.obstacles {
+            o.x -= dx;
+        }
+        self.obstacles.retain(|o| o.x + o.w > -4.0);
+        self.next_gap -= dx;
+        if self.next_gap <= 0.0 && self.obstacles.len() < MAX_OBSTACLES {
+            self.spawn();
+        }
+        if self.hits() {
+            self.dead = true;
+            self.dead_ms = 0;
+            self.vy = 0.0;
+            let score = self.score();
+            if score > self.best {
+                self.best = score;
+                self.new_best = true;
+            }
+        }
+    }
+
+    fn spawn(&mut self) {
+        let kind = (self.next_rand() % 3) as u8;
+        let (w, h) = match kind {
+            0 => (8.0 + self.unit() * 4.0, 8.0 + self.unit() * 4.0),
+            1 => (6.0 + self.unit() * 3.0, 10.0 + self.unit() * 5.0),
+            _ => (12.0 + self.unit() * 6.0, 7.0 + self.unit() * 3.0),
+        };
+        self.obstacles.push(CatObstacle { x: WORLD_W + 4.0, w, h, kind });
+        let air_time = 2.0 * JUMP_V / GRAVITY;
+        let reach = self.speed * air_time;
+        let spread = self.unit();
+        self.next_gap = reach * (0.75 + spread * 1.1) + w + CAT_W;
+    }
+
+    fn hits(&self) -> bool {
+        let left = CAT_X + 2.0;
+        let right = CAT_X + CAT_W - 2.0;
+        let bottom = self.y;
+        self.obstacles.iter().any(|o| {
+            let o_left = o.x + 1.0;
+            let o_right = o.x + o.w - 1.0;
+            let o_top = o.h - 1.0;
+            right > o_left && left < o_right && bottom < o_top
+        })
+    }
+
+    fn view(&self) -> CatView {
+        let pose = if self.dead {
+            CatPose::Dead
+        } else if !self.started {
+            CatPose::Idle
+        } else if self.vy > 0.0 {
+            CatPose::Jump
+        } else if self.y > 0.0 {
+            CatPose::Fall
+        } else {
+            CatPose::Run
+        };
+        let hint = if self.dead {
+            t("Game over – OK = nochmal", "Game over – OK = try again")
+        } else if !self.started {
+            t("OK oder Tippen = springen", "OK or tap = jump")
+        } else {
+            String::new()
+        };
+        CatView {
+            y: self.y,
+            pose,
+            stride: self.distance / 30.0,
+            distance: self.distance,
+            score: self.score(),
+            best: self.best.max(if self.dead { 0 } else { self.score() }),
+            new_best: self.new_best,
+            obstacles: self.obstacles.clone(),
+            hint,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_ms(game: &CatRun, ms: u32) -> CatView {
+        let mut v = game.view();
+        for _ in 0..ms / 16 {
+            v = game.tick(16);
+        }
+        v
+    }
+
+    #[test]
+    fn waits_for_the_first_jump() {
+        let game = CatRun::new(1);
+        let v = run_ms(&game, 2000);
+        assert_eq!(v.pose, CatPose::Idle);
+        assert_eq!(v.distance, 0.0);
+        assert_eq!(game.jump().pose, CatPose::Jump);
+    }
+
+    #[test]
+    fn jump_has_a_sane_arc() {
+        let game = CatRun::new(2);
+        game.jump();
+        let mut peak = 0.0f32;
+        let mut ms = 0;
+        while game.view().y > 0.0 || ms == 0 {
+            let v = game.tick(8);
+            peak = peak.max(v.y);
+            ms += 8;
+            if v.pose == CatPose::Dead {
+                break;
+            }
+            assert!(ms < 2000);
+        }
+        assert!(peak > 16.0 && peak < 24.0, "{peak}");
+        assert!((600..900).contains(&ms), "{ms}");
+    }
+
+    #[test]
+    fn no_double_jump_in_the_air() {
+        let game = CatRun::new(3);
+        game.jump();
+        run_ms(&game, 200);
+        let before = game.view().y;
+        game.jump();
+        let after = game.tick(8).y;
+        assert!(after < before + 2.0);
+    }
+
+    #[test]
+    fn standing_still_eventually_dies_and_restarts() {
+        let game = CatRun::new(4);
+        game.jump();
+        let mut v = game.view();
+        while v.pose != CatPose::Dead {
+            v = game.tick(16);
+        }
+        assert_eq!(game.jump().pose, CatPose::Dead, "kurze Sperre nach dem Tod");
+        run_ms(&game, 600);
+        let again = game.jump();
+        assert_ne!(again.pose, CatPose::Dead);
+        assert_eq!(again.score, 0);
+        assert_eq!(again.best.max(1), again.best);
+    }
+
+    #[test]
+    fn a_timed_jumper_can_survive() {
+        let game = CatRun::new(5);
+        game.jump();
+        let mut survived_ms = 0u32;
+        for _ in 0..(40_000 / 8) {
+            let v = game.view();
+            let speed = (START_SPEED + ACCEL * survived_ms as f32 / 1000.0).min(MAX_SPEED);
+            let threat = v.obstacles.iter().any(|o| {
+                let d = o.x - (CAT_X + CAT_W);
+                d > 0.0 && d < speed * 0.22
+            });
+            if threat && v.y == 0.0 {
+                game.jump();
+            }
+            let v = game.tick(8);
+            if v.pose == CatPose::Dead {
+                break;
+            }
+            survived_ms += 8;
+        }
+        assert!(survived_ms > 39_000, "{survived_ms}");
+    }
+
+    #[test]
+    fn obstacles_stay_bounded_and_game_is_deterministic() {
+        let a = CatRun::new(9);
+        let b = CatRun::new(9);
+        a.jump();
+        b.jump();
+        for _ in 0..500 {
+            let va = a.tick(16);
+            let vb = b.tick(16);
+            assert_eq!(va, vb);
+            assert!(va.obstacles.len() <= MAX_OBSTACLES);
+        }
+    }
+
+    #[test]
+    fn hostile_timing_is_harmless() {
+        let game = CatRun::new(0);
+        game.jump();
+        for ms in [0, 1, u32::MAX, 7, u32::MAX, 250] {
+            let v = game.tick(ms);
+            assert!(v.y.is_finite() && v.y >= 0.0 && v.y < 40.0);
+            assert!(v.distance.is_finite());
+        }
+        for _ in 0..2000 {
+            game.jump();
+            game.tick(250);
+        }
+    }
+
+    #[test]
+    fn best_score_is_kept_across_restarts() {
+        let game = CatRun::new(11);
+        game.jump();
+        run_ms(&game, 6000);
+        let died = game.view();
+        assert_eq!(died.pose, CatPose::Dead);
+        let best = died.best;
+        run_ms(&game, 600);
+        game.jump();
+        assert!(game.view().best >= best);
+    }
+}

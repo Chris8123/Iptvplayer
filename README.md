@@ -95,7 +95,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 ## Aufbau
 
 ```
-rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, antenna, media, backup, smb, mp2, lang
+rust/iptv-core/            Rust-Kern (UniFFI): m3u, xtream, epg, vod, store (SQLite), player, update, ha, catrun, media, backup, smb, mp2, lang
   tests/                   Integrations- und Angriffstests (lokale Testserver)
   fuzz/                    cargo-fuzz-Ziele
 rust/uniffi-bindgen/       Generator für die Kotlin-Bindings

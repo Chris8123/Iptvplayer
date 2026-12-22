@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Fernvio</string>
     <string name="back">Geri</string>
-    <string name="align_the_antenna_channel">Anteni hizalayın · kanal %1$s</string>
-    <string name="turn_hold_faster_back_quit">◀ ▶ çevir (basılı tut = daha hızlı) · Geri = çık</string>
+    <string name="jump_ok_tap_back_quit">Zıpla: OK veya dokun · Geri = çık</string>
+    <string name="cat_score_best">Puan %1$s · En iyi %2$s</string>
     <string name="home_assistant_mqtt">Home Assistant (MQTT)</string>
     <string name="status">Durum: %1$s</string>
     <string name="connection_to_home_assistant">Home Assistant bağlantısı</string>
@@ -139,7 +139,7 @@
     <string name="designs">%1$s · %2$s tasarım</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · dahil edilen kitaplıklar ve lisansları</string>
     <string name="about_iptv_player">Fernvio hakkında</string>
-    <string name="version_design_by_c_strunk">Sürüm %1$s · Tasarım: C. Strunk</string>
+    <string name="version_n">Sürüm %1$s</string>
     <string name="active_playlist">Etkin oynatma listesi</string>
     <string name="use_this_playlist">Bu oynatma listesini kullan</string>
     <string name="switches_the_channel_list_the">Kanal listesini değiştirir (diğer oynatma listesinin verileri kayıtlı kalır)</string>

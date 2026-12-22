@@ -1,9 +1,6 @@
 pub static TABLE: &[(&str, [&str; 4])] = &[
-    ("Perfect reception! OK = next channel", ["Mükemmel alım! OK = sonraki kanal", "¡Recepción perfecta! OK = siguiente canal", "Отличный приём! OK = следующий канал", "Sinjal i përkryer! OK = kanali tjetër"]),
-    ("Almost … hold steady", ["Neredeyse … sabit tutun", "Casi … mantén firme", "Почти … держите ровно", "Pothuajse … mbaje të qëndrueshëm"]),
-    ("Good signal, just a little more", ["İyi sinyal, biraz daha", "Buena señal, solo un poco más", "Хороший сигнал, ещё немного", "Sinjal i mirë, edhe pak"]),
-    ("Something is there …", ["Bir şeyler var …", "Hay algo …", "Что-то есть …", "Diçka po vjen …"]),
-    ("No signal – turn the antenna", ["Sinyal yok – anteni çevirin", "Sin señal: gira la antena", "Нет сигнала – поверните антенну", "Pa sinjal – rrotullo antenën"]),
+    ("Game over – OK = try again", ["Oyun bitti – OK = tekrar dene", "Fin del juego: OK = reintentar", "Игра окончена – OK = ещё раз", "Loja mbaroi – OK = provo përsëri"]),
+    ("OK or tap = jump", ["OK veya dokun = zıpla", "OK o toca = saltar", "OK или касание = прыжок", "OK ose prek = kërce"]),
     ("The backup contains too many playlists", ["Yedek çok fazla oynatma listesi içeriyor", "La copia de seguridad contiene demasiadas listas de reproducción", "Резервная копия содержит слишком много плейлистов", "Kopja rezervë përmban shumë lista luajtjeje"]),
     ("The backup is damaged (playlist id)", ["Yedek hasarlı (oynatma listesi kimliği)", "La copia de seguridad está dañada (ID de lista)", "Резервная копия повреждена (идентификатор плейлиста)", "Kopja rezervë është e dëmtuar (ID e listës)"]),
     ("The backup contains an invalid playlist address", ["Yedek geçersiz bir oynatma listesi adresi içeriyor", "La copia de seguridad contiene una dirección de lista no válida", "Резервная копия содержит недопустимый адрес плейлиста", "Kopja rezervë përmban një adresë të pavlefshme liste"]),
