@@ -1,6 +1,6 @@
 [package]
 name = "iptv-core"
-version = "0.19.1"
+version = "0.19.3"
 edition = "2021"
 license-file = "../../LICENSE"
 publish = false
