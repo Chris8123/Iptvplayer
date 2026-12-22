@@ -186,7 +186,7 @@ private fun DrawScope.drawObstacle(o: CatObstacle) {
 }
 
 private fun DrawScope.drawCat(v: CatView, clock: Long) {
-    val dead = v.pose == CatPose.Dead
+    val dead = v.pose == CatPose.DEAD
     val t = clock / 1000f
     translate(CAT_X, v.y) {
         val pivot = if (dead) Offset(6f, 4f) else Offset.Zero
@@ -197,8 +197,8 @@ private fun DrawScope.drawCat(v: CatView, clock: Long) {
 }
 
 private fun DrawScope.drawCatBody(v: CatView, t: Float) {
-    val air = v.pose == CatPose.Jump || v.pose == CatPose.Fall
-    val running = v.pose == CatPose.Run
+    val air = v.pose == CatPose.JUMP || v.pose == CatPose.FALL
+    val running = v.pose == CatPose.RUN
     val phase = v.stride * 2f * PI.toFloat()
     val bob = if (running) 0.35f * sin(phase * 2f) else 0f
 
@@ -252,7 +252,7 @@ private fun DrawScope.drawCatBody(v: CatView, t: Float) {
     drawLine(FUR_DARK, Offset(5.6f, 7.7f + bob), Offset(5.8f, 6.4f + bob), 0.6f, StrokeCap.Round)
     drawLine(FUR_DARK, Offset(7.2f, 7.5f + bob), Offset(7.2f, 6.4f + bob), 0.6f, StrokeCap.Round)
 
-    val head = Offset(10.6f, 7.4f + bob + (if (air && v.pose == CatPose.Jump) 0.5f else 0f))
+    val head = Offset(10.6f, 7.4f + bob + (if (air && v.pose == CatPose.JUMP) 0.5f else 0f))
     val ear = Path().apply {
         moveTo(head.x - 2.1f, head.y + 1.2f); lineTo(head.x - 1.5f, head.y + 3.6f); lineTo(head.x - 0.2f, head.y + 2.1f); close()
         moveTo(head.x + 0.3f, head.y + 2.2f); lineTo(head.x + 1.5f, head.y + 3.6f); lineTo(head.x + 2.1f, head.y + 1.0f); close()
@@ -261,7 +261,7 @@ private fun DrawScope.drawCatBody(v: CatView, t: Float) {
     drawCircle(FUR, 2.5f, head)
     drawCircle(FUR_LIGHT, 1.2f, Offset(head.x + 1.2f, head.y - 0.9f))
 
-    val dead = v.pose == CatPose.Dead
+    val dead = v.pose == CatPose.DEAD
     val blink = !dead && (t % 3.2f) > 3.05f
     val eye = Offset(head.x + 0.9f, head.y + 0.5f)
     when {
