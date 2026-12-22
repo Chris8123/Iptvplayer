@@ -18,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import de.iptvplayer.app.player.longOkKey
@@ -151,6 +152,25 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
         is de.iptvplayer.app.media.Active.Player -> { de.iptvplayer.app.player.MediaPlayerScreen(mediaVm, m); return }
         null -> Unit
     }
+    val view = androidx.compose.ui.platform.LocalView.current
+    var lastInput by remember { androidx.compose.runtime.mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    var saver by remember { mutableStateOf(false) }
+    var keepAwake by remember { mutableStateOf(false) }
+    val overview = !playerActive && mediaActive == null && state is UiState.Ready
+    LaunchedEffect(playerActive, mediaActive) { lastInput = android.os.SystemClock.elapsedRealtime(); saver = false }
+    LaunchedEffect(overview) {
+        if (!overview) { saver = false; keepAwake = false; return@LaunchedEffect }
+        while (true) {
+            val idle = android.os.SystemClock.elapsedRealtime() - lastInput
+            saver = idle >= SCREENSAVER_IDLE_MS
+            keepAwake = idle < SCREENSAVER_KEEP_AWAKE_MS
+            kotlinx.coroutines.delay(2_000)
+        }
+    }
+    DisposableEffect(keepAwake) {
+        view.keepScreenOn = keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
     if (playerActive) {
         PlayerScreen(player)
         DisposableEffect(Unit) {
@@ -167,13 +187,29 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
       Box(
           Modifier.fillMaxSize().safeDrawingPadding()
 
+              .pointerInput(Unit) {
+                  awaitPointerEventScope {
+                      while (true) {
+                          val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                          lastInput = android.os.SystemClock.elapsedRealtime()
+                          if (saver) {
+                              e.changes.forEach { it.consume() }
+                              if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press) saver = false
+                          }
+                      }
+                  }
+              }
               .onPreviewKeyEvent { ev ->
+                  lastInput = android.os.SystemClock.elapsedRealtime()
+                  if (saver) {
+                      if (ev.type == KeyEventType.KeyDown) saver = false
+                      return@onPreviewKeyEvent true
+                  }
                   if (ev.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_MENU || state !is UiState.Ready) return@onPreviewKeyEvent false
                   if (ev.type == KeyEventType.KeyDown) vm.settingsOpen.value = !vm.settingsOpen.value
                   true
               },
       ) {
-        UpdateDialog(rememberUpdater())
         when (val s = state) {
             UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -204,6 +240,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
                 }
             }
         }
+        if (saver && overview) ScreenSaver()
       }
     }
 }
@@ -779,7 +816,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             return
         }
         "game" -> {
-            AntennaPage(onDone = { page = "app" })
+            CatRunPage(onDone = { page = "app" })
             return
         }
     }
@@ -872,7 +909,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     SettingsEntry(str(R.string.open_source_licences), str(R.string.n_2026_chris8123_included_libraries_and)) { page = "licenses" }
 
                     var aboutTaps by remember { mutableIntStateOf(0) }
-                    SettingsEntry(str(R.string.about_iptv_player), str(R.string.version_design_by_c_strunk, updater.currentVersion)) {
+                    SettingsEntry(str(R.string.about_iptv_player), str(R.string.version_n, updater.currentVersion)) {
                         if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
                     }
                 }

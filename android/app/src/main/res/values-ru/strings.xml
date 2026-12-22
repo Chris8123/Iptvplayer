@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Fernvio</string>
     <string name="back">Назад</string>
-    <string name="align_the_antenna_channel">Настройте антенну · канал %1$s</string>
-    <string name="turn_hold_faster_back_quit">◀ ▶ поворот (удерживать = быстрее) · Назад = выход</string>
+    <string name="jump_ok_tap_back_quit">Прыжок: OK или касание · Назад = выход</string>
+    <string name="cat_score_best">Очки %1$s · Рекорд %2$s</string>
     <string name="home_assistant_mqtt">Home Assistant (MQTT)</string>
     <string name="status">Состояние: %1$s</string>
     <string name="connection_to_home_assistant">Подключение к Home Assistant</string>
@@ -139,7 +139,7 @@
     <string name="designs">%1$s · вариантов оформления: %2$s</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · включённые библиотеки и их лицензии</string>
     <string name="about_iptv_player">О приложении Fernvio</string>
-    <string name="version_design_by_c_strunk">Версия %1$s · Дизайн: C. Strunk</string>
+    <string name="version_n">Версия %1$s</string>
     <string name="active_playlist">Активный плейлист</string>
     <string name="use_this_playlist">Использовать этот плейлист</string>
     <string name="switches_the_channel_list_the">Переключает список каналов (данные другого плейлиста сохраняются)</string>

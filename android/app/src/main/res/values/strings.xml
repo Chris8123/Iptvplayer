@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Fernvio</string>
     <string name="back">Back</string>
-    <string name="align_the_antenna_channel">Align the antenna · channel %1$s</string>
-    <string name="turn_hold_faster_back_quit">◀ ▶ turn (hold = faster) · Back = quit</string>
+    <string name="jump_ok_tap_back_quit">Jump: OK or tap · Back = quit</string>
+    <string name="cat_score_best">Score %1$s · Best %2$s</string>
     <string name="home_assistant_mqtt">Home Assistant (MQTT)</string>
     <string name="status">Status: %1$s</string>
     <string name="connection_to_home_assistant">Connection to Home Assistant</string>
@@ -139,7 +139,7 @@
     <string name="designs">%1$s · %2$s designs</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · included libraries and their licences</string>
     <string name="about_iptv_player">About Fernvio</string>
-    <string name="version_design_by_c_strunk">Version %1$s · Design by C. Strunk</string>
+    <string name="version_n">Version %1$s</string>
     <string name="active_playlist">Active playlist</string>
     <string name="use_this_playlist">Use this playlist</string>
     <string name="switches_the_channel_list_the">Switches the channel list (the other playlist\'s data stays saved)</string>
