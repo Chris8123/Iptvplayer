@@ -314,3 +314,32 @@ fn vod_perf() {
         eprintln!("Alle, {sort:?}: {} in {:?}", all.len(), t.elapsed());
     }
 }
+
+#[test]
+fn protected_vod_categories_are_invisible_until_unlocked() {
+    use iptv_core::pin::{pin_init, pin_lock, pin_set, pin_unlock, PinOutcome};
+    let (tmp, store, url) = setup();
+    pin_init(tmp.0.join("pin.json").to_string_lossy().to_string());
+    store.import_vod_with(&url, &limits()).unwrap();
+    let all = store.vod_items(VodKind::Movie, None, vec![], VodSort::Name, 0, 50).unwrap();
+    assert!(!store.set_vod_category_protected(VodKind::Movie, "DE | Action".into(), true).unwrap(), "ohne PIN keine Sperre");
+    assert_eq!(pin_set("1357".into(), None), PinOutcome::Ok);
+    assert!(store.set_vod_category_protected(VodKind::Movie, "DE | Action".into(), true).unwrap());
+    assert_eq!(store.protected_vod_categories(VodKind::Movie).unwrap(), vec!["DE | Action".to_string()]);
+    assert!(store.protected_vod_categories(VodKind::Series).unwrap().is_empty());
+    let favourite = all.iter().find(|i| i.category.as_deref() == Some("DE | Action")).unwrap().clone();
+    store.vod_set_favorite(favourite.clone(), true).unwrap();
+    assert_eq!(store.vod_items(VodKind::Movie, None, vec![], VodSort::Name, 0, 50).unwrap().len(), all.len());
+    pin_lock();
+    let shown = store.vod_items(VodKind::Movie, None, vec![], VodSort::Name, 0, 50).unwrap();
+    assert!(shown.len() < all.len() && shown.iter().all(|i| i.category.as_deref() != Some("DE | Action")));
+    assert!(store.vod_items(VodKind::Movie, Some("DE | Action".into()), vec![], VodSort::Name, 0, 50).unwrap().is_empty());
+    assert!(!store.vod_categories(VodKind::Movie).unwrap().iter().any(|c| c.name == "DE | Action"));
+    assert!(store.vod_search(VodKind::Movie, "Pate".into(), None, vec![], 50).unwrap().is_empty());
+    assert!(store.vod_search(VodKind::Movie, "Pate".into(), Some("DE | Action".into()), vec![], 50).unwrap().is_empty());
+    assert!(store.vod_favorites(VodKind::Movie).unwrap().is_empty());
+    assert!(!store.set_vod_category_protected(VodKind::Movie, "DE | Komödie".into(), true).unwrap());
+    assert_eq!(pin_unlock("1357".into()), PinOutcome::Ok);
+    assert_eq!(store.vod_favorites(VodKind::Movie).unwrap().len(), 1);
+    assert_eq!(store.vod_search(VodKind::Movie, "Pate".into(), None, vec![], 50).unwrap().len(), 1);
+}

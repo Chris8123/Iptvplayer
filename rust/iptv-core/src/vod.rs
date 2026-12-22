@@ -497,6 +497,7 @@ impl PlaylistStore {
     }
 
     pub fn vod_categories(&self, kind: VodKind) -> Result<Vec<VodCategory>, CoreError> {
+        let secret = self.hidden_vcats()?;
         let db = self.lock_vod();
         let mut st = db
             .prepare_cached(
@@ -507,7 +508,9 @@ impl PlaylistStore {
         let rows = st
             .query_map([kind.code()], |r| Ok(VodCategory { name: r.get(0)?, count: r.get::<_, i64>(1)? as u32 }))
             .map_err(db_err)?;
-        rows.collect::<Result<_, _>>().map_err(db_err)
+        let mut all: Vec<VodCategory> = rows.collect::<Result<_, _>>().map_err(db_err)?;
+        all.retain(|c| !secret.contains(&vcat_key(kind, &c.name)));
+        Ok(all)
     }
 
     pub fn vod_items(
@@ -520,9 +523,13 @@ impl PlaylistStore {
         limit: u32,
     ) -> Result<Vec<VodItem>, CoreError> {
         let order = sort.order_by();
+        let secret = self.hidden_vcats()?;
+        let mut hidden = hidden;
+        hidden.extend(secret.iter().filter_map(|k| k.strip_prefix(vcat_prefix(kind))).map(String::from));
         let db = self.lock_vod();
         let limit = limit.min(MAX_PAGE);
         let items: Vec<VodItem> = match category {
+            Some(cat) if secret.contains(&vcat_key(kind, &cat)) => Vec::new(),
             Some(cat) => {
                 let mut st = db
                     .prepare_cached(&format!(
@@ -597,9 +604,15 @@ impl PlaylistStore {
             return Ok(Vec::new());
         }
         let limit = limit.min(500) as usize;
+        let secret = self.hidden_vcats()?;
+        let mut hidden = hidden;
+        hidden.extend(secret.iter().filter_map(|k| k.strip_prefix(vcat_prefix(kind))).map(String::from));
         let db = self.lock_vod();
 
         if let Some(cat) = category {
+            if secret.contains(&vcat_key(kind, &cat)) {
+                return Ok(Vec::new());
+            }
             let mut st = db
                 .prepare_cached(&format!(
                     "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
@@ -653,6 +666,7 @@ impl PlaylistStore {
     }
 
     pub fn vod_favorites(&self, kind: VodKind) -> Result<Vec<VodItem>, CoreError> {
+        let secret = self.hidden_vcats()?;
         let db = self.lock();
         let mut st = db
             .prepare_cached("SELECT item FROM vod_pref WHERE kind = ?1 AND favorite_at IS NOT NULL ORDER BY favorite_at DESC, rowid DESC LIMIT 5000")
@@ -661,7 +675,9 @@ impl PlaylistStore {
         let mut out = Vec::new();
         for r in rows {
             if let Some(it) = serde_json::from_str::<VodItem>(&r.map_err(db_err)?).ok().and_then(|i| sanitize_item(&i)) {
-                out.push(it);
+                if !item_secret(&secret, &it) {
+                    out.push(it);
+                }
             }
         }
         Ok(out)
@@ -738,6 +754,7 @@ impl PlaylistStore {
     }
 
     pub fn vod_continue(&self, limit: u32) -> Result<Vec<VodResume>, CoreError> {
+        let secret = self.hidden_vcats()?;
         let db = self.lock();
         let mut st = db
             .prepare_cached(
@@ -756,7 +773,7 @@ impl PlaylistStore {
         for r in rows {
             let (item, ep, p, d) = r.map_err(db_err)?;
             let Some(item) = serde_json::from_str::<VodItem>(&item).ok().and_then(|i| sanitize_item(&i)) else { continue };
-            if !seen.insert((item.kind, item.id.clone())) {
+            if item_secret(&secret, &item) || !seen.insert((item.kind, item.id.clone())) {
                 continue;
             }
             let episode = ep.and_then(|e| serde_json::from_str::<Episode>(&e).ok()).and_then(|e| sanitize_episode(&e));
@@ -783,6 +800,18 @@ impl PlaylistStore {
         }
         Ok(())
     }
+}
+
+fn vcat_prefix(kind: VodKind) -> &'static str {
+    if kind == VodKind::Movie { "m:" } else { "s:" }
+}
+
+pub(crate) fn vcat_key(kind: VodKind, name: &str) -> String {
+    format!("{}{name}", vcat_prefix(kind))
+}
+
+fn item_secret(secret: &std::collections::HashSet<String>, item: &VodItem) -> bool {
+    !secret.is_empty() && item.category.as_ref().is_some_and(|c| secret.contains(&vcat_key(item.kind, c)))
 }
 
 fn trim_prefs(db: &Connection) -> Result<(), CoreError> {
