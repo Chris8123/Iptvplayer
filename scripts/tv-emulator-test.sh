@@ -30,9 +30,16 @@ tap 868 528
 sleep 45
 shot nach-import
 dump > "$out/ui-nach-import.txt" || true
+fdump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml | grep -o '<node[^>]*focused="true"[^>]*>' | grep -o 'class="[^"]*"\|bounds="[^"]*"\|text="[^"]*"' | tr '\n' ' '; echo; }
+fdump > "$out/fokus-0-start.txt"
 key KEYCODE_DPAD_DOWN
+fdump > "$out/fokus-1-nach-down-1.txt"
+shot nach-down-1
+key KEYCODE_DPAD_DOWN
+fdump > "$out/fokus-2-nach-down-2.txt"
 shot senderliste-fokus
 key KEYCODE_DPAD_RIGHT
+fdump > "$out/fokus-3-nach-right.txt"
 shot kanalliste-fokus
 key KEYCODE_DPAD_CENTER 25
 shot player-erste-wiedergabe
