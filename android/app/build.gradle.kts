@@ -21,8 +21,8 @@ android {
 
         minSdk = 25
         targetSdk = 36
-        versionCode = 70
-        versionName = "0.18.0"
+        versionCode = 71
+        versionName = "0.18.1"
 
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -55,6 +55,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
 
+    androidResources { localeFilters += listOf("en", "de", "tr", "es", "ru", "sq") }
+
     packaging { jniLibs { useLegacyPackaging = true } }
 
     sourceSets["main"].jniLibs.srcDir(jniOut)
@@ -73,6 +75,7 @@ val cargoNdkBuild by tasks.registering(Exec::class) {
     )
     inputs.dir(rustDir.resolve("iptv-core/src"))
     inputs.file(rustDir.resolve("iptv-core/Cargo.toml"))
+    inputs.files(rustDir.resolve("Cargo.toml"), rustDir.resolve("Cargo.lock"), rustDir.resolve(".cargo/config.toml"))
     outputs.dir(jniOut)
 }
 
