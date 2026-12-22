@@ -31,31 +31,34 @@ sleep 45
 shot nach-import
 dump > "$out/ui-nach-import.txt" || true
 key KEYCODE_DPAD_DOWN
-key KEYCODE_DPAD_DOWN
 shot senderliste-fokus
-key KEYCODE_DPAD_CENTER 20
+key KEYCODE_DPAD_RIGHT
+shot kanalliste-fokus
+key KEYCODE_DPAD_CENTER 25
 shot player-erste-wiedergabe
-key KEYCODE_DPAD_UP 5
+key KEYCODE_DPAD_UP 8
 shot player-nach-umschalten
 key KEYCODE_INFO 2
 shot player-info
 key KEYCODE_BACK 2
+shot player-nach-zurueck-1
 key KEYCODE_BACK 2
-shot zurueck-liste
-key KEYCODE_GUIDE 4
+shot player-nach-zurueck-2
+key KEYCODE_GUIDE 5
 shot guide
 key KEYCODE_DPAD_DOWN
 key KEYCODE_DPAD_RIGHT
 shot guide-fokus
 key KEYCODE_BACK 2
 shot nach-guide
-key KEYCODE_MENU 2
+key KEYCODE_MENU 3
 shot einstellungen
 for i in 1 2 3; do key KEYCODE_DPAD_DOWN; done
 shot einstellungen-fokus
 key KEYCODE_DPAD_CENTER 2
 shot einstellungen-untermenue
 key KEYCODE_BACK 2
+shot einstellungen-zurueck-1
 key KEYCODE_BACK 2
 shot ende
 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > "$out/focus.txt" || true
