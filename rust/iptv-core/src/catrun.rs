@@ -15,6 +15,11 @@ const STEP_MS: u32 = 8;
 const MAX_FRAME_MS: u32 = 250;
 const RESTART_DELAY_MS: u32 = 450;
 const MAX_OBSTACLES: usize = 6;
+const PEEK_MS: u32 = 3400;
+const PEEK_FIRST_SCORE: u32 = 500;
+const PEEK_EVERY: u32 = 700;
+const STRIDE_HZ_MIN: f32 = 2.6;
+const STRIDE_HZ_MAX: f32 = 5.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CatPose {
@@ -84,6 +89,8 @@ pub struct CatView {
     pub y: f32,
     pub pose: CatPose,
     pub stride: f32,
+    pub peek: f32,
+    pub peek_progress: f32,
     pub distance: f32,
     pub score: u32,
     pub best: u32,
@@ -98,6 +105,9 @@ struct State {
     vy: f32,
     speed: f32,
     distance: f32,
+    stride: f32,
+    peek_ms: u32,
+    next_peek: u32,
     next_gap: f32,
     obstacles: Vec<CatObstacle>,
     started: bool,
@@ -123,6 +133,9 @@ impl CatRun {
             vy: 0.0,
             speed: START_SPEED,
             distance: 0.0,
+            stride: 0.0,
+            peek_ms: 0,
+            next_peek: PEEK_FIRST_SCORE,
             next_gap: 0.0,
             obstacles: Vec::new(),
             started: false,
@@ -194,6 +207,9 @@ impl State {
         self.vy = 0.0;
         self.speed = START_SPEED;
         self.distance = 0.0;
+        self.stride = 0.0;
+        self.peek_ms = 0;
+        self.next_peek = PEEK_FIRST_SCORE;
         self.obstacles.clear();
         self.started = false;
         self.dead = false;
@@ -224,6 +240,19 @@ impl State {
         self.speed = (self.speed + ACCEL * dt).min(MAX_SPEED);
         let dx = self.speed * dt;
         self.distance += dx;
+        let hz = STRIDE_HZ_MIN + (STRIDE_HZ_MAX - STRIDE_HZ_MIN) * ((self.speed - START_SPEED) / (MAX_SPEED - START_SPEED)).clamp(0.0, 1.0);
+        if self.y <= 0.0 {
+            self.stride += hz * dt;
+        }
+        if self.peek_ms > 0 {
+            self.peek_ms = (self.peek_ms + STEP_MS).min(PEEK_MS + 1);
+            if self.peek_ms > PEEK_MS {
+                self.peek_ms = 0;
+            }
+        } else if self.score() >= self.next_peek {
+            self.peek_ms = 1;
+            self.next_peek = self.next_peek.saturating_add(PEEK_EVERY);
+        }
         for o in &mut self.obstacles {
             o.x -= dx;
         }
@@ -270,6 +299,22 @@ impl State {
         })
     }
 
+    fn peek_amount(&self) -> f32 {
+        if self.peek_ms == 0 {
+            return 0.0;
+        }
+        let t = self.peek_ms as f32 / PEEK_MS as f32;
+        let k = if t < 0.2 {
+            t / 0.2
+        } else if t > 0.8 {
+            (1.0 - t) / 0.2
+        } else {
+            1.0
+        };
+        let k = k.clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    }
+
     fn view(&self) -> CatView {
         let pose = if self.dead {
             CatPose::Dead
@@ -292,7 +337,9 @@ impl State {
         CatView {
             y: self.y,
             pose,
-            stride: self.distance / 30.0,
+            stride: self.stride,
+            peek: self.peek_amount(),
+            peek_progress: self.peek_ms as f32 / PEEK_MS as f32,
             distance: self.distance,
             score: self.score(),
             best: self.best.max(if self.dead { 0 } else { self.score() }),
@@ -434,6 +481,38 @@ mod tests {
             assert!(peak > 3000 && peak < 16000, "{peak}");
             assert_eq!(*a.last().unwrap(), 0);
         }
+    }
+
+    #[test]
+    fn visitor_peeks_once_around_500_points() {
+        let game = CatRun::new(21);
+        game.jump();
+        let mut seen = 0;
+        let mut was = false;
+        let mut max_amount = 0.0f32;
+        for _ in 0..(120_000 / 8) {
+            let v = game.view();
+            let speed_ok = v.obstacles.iter().any(|o| {
+                let d = o.x - (CAT_X + CAT_W);
+                d > 0.0 && d < 16.0
+            });
+            if speed_ok && v.y == 0.0 {
+                game.jump();
+            }
+            let v = game.tick(8);
+            if v.pose == CatPose::Dead {
+                break;
+            }
+            if v.peek > 0.0 && !was {
+                seen += 1;
+                assert!(v.score >= 500);
+            }
+            was = v.peek > 0.0;
+            assert!((0.0..=1.0).contains(&v.peek) && (0.0..=1.0).contains(&v.peek_progress));
+            max_amount = max_amount.max(v.peek);
+        }
+        assert!(seen >= 1, "{seen}");
+        assert!(max_amount > 0.99);
     }
 
     #[test]
