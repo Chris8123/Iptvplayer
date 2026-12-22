@@ -9,20 +9,50 @@ adb shell wm size > "$out/wm.txt"
 adb shell cmd package resolve-activity --brief -c android.intent.category.LEANBACK_LAUNCHER de.iptvplayer.app > "$out/leanback-resolve.txt" 2>&1 || true
 adb shell monkey -p de.iptvplayer.app -c android.intent.category.LEANBACK_LAUNCHER 1 > "$out/monkey.txt" 2>&1
 sleep 15
-shot() { adb exec-out screencap -p > "$out/$1.png"; }
-key() { adb shell input keyevent "$1"; sleep 1.5; }
-shot 01-start
-for i in 1 2 3 4; do key KEYCODE_DPAD_DOWN; done
-shot 02-fokus-unten
-for i in 1 2 3; do key KEYCODE_DPAD_RIGHT; done
-shot 03-fokus-rechts
-key KEYCODE_DPAD_CENTER
-shot 04-ok
+n=0
+shot() { n=$((n+1)); adb exec-out screencap -p > "$out/$(printf %02d $n)-$1.png"; }
+key() { adb shell input keyevent "$1"; sleep "${2:-1.5}"; }
+tap() { adb shell input tap "$1" "$2"; sleep 1.5; }
+shot start
+tap 1300 408
+adb shell input text "$TEST_M3U_URL"
+sleep 1
 key KEYCODE_BACK
-shot 05-zurueck
+shot url-eingegeben
+tap 868 528
+sleep 45
+shot nach-import
+key KEYCODE_DPAD_DOWN
+key KEYCODE_DPAD_DOWN
+shot senderliste-fokus
+key KEYCODE_DPAD_CENTER 20
+shot player-erste-wiedergabe
+key KEYCODE_DPAD_UP 5
+shot player-nach-umschalten
+key KEYCODE_INFO 2
+shot player-info
+key KEYCODE_BACK 2
+key KEYCODE_BACK 2
+shot zurueck-liste
+key KEYCODE_GUIDE 4
+shot guide
+key KEYCODE_DPAD_DOWN
+key KEYCODE_DPAD_RIGHT
+shot guide-fokus
+key KEYCODE_BACK 2
+shot nach-guide
+key KEYCODE_MENU 2
+shot einstellungen
+for i in 1 2 3; do key KEYCODE_DPAD_DOWN; done
+shot einstellungen-fokus
+key KEYCODE_DPAD_CENTER 2
+shot einstellungen-untermenue
+key KEYCODE_BACK 2
+key KEYCODE_BACK 2
+shot ende
 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > "$out/focus.txt" || true
 adb logcat -d -b crash > "$out/crash.txt" 2>&1 || true
 adb logcat -d -s AndroidRuntime:E > "$out/runtime.txt" 2>&1 || true
-pidof_out=$(adb shell pidof de.iptvplayer.app || true)
-echo "pid=$pidof_out" > "$out/alive.txt"
-[ -n "$pidof_out" ]
+pid=$(adb shell pidof de.iptvplayer.app || true)
+echo "pid=$pid" > "$out/alive.txt"
+[ -n "$pid" ]

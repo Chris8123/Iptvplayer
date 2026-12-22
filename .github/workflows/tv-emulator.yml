@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/tv-emulator.yml
+      - scripts/tv-emulator-test.sh
+      - tests/tv/**
 
 permissions:
   contents: read
@@ -44,6 +46,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Emulator starten und bedienen
+        env:
+          TEST_M3U_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/tv/test.m3u
         uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
         with:
           api-level: 34
