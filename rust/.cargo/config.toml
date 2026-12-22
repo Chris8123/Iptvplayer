@@ -1,0 +1,8 @@
+[target.aarch64-linux-android]
+rustflags = ["-Clink-arg=-Wl,--icf=safe", "-Clink-arg=-Wl,--pack-dyn-relocs=android"]
+
+[target.armv7-linux-androideabi]
+rustflags = ["-Clink-arg=-Wl,--icf=safe", "-Clink-arg=-Wl,--pack-dyn-relocs=android"]
+
+[env]
+CFLAGS = "-fstack-protector-strong"
