@@ -86,6 +86,18 @@ pub struct UserData {
     pub vod_prefs: Vec<BackupVodRow>,
     pub reminders: Vec<Reminder>,
     pub recent: Vec<String>,
+    #[serde(default)]
+    pub protect_groups: Vec<String>,
+    #[serde(default)]
+    pub protect_channels: Vec<String>,
+    #[serde(default)]
+    pub protect_vcats: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct BackupPin {
+    pub hash: String,
+    pub generation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -120,6 +132,8 @@ pub struct BackupDocument {
     pub theme: Option<String>,
     pub language: Option<String>,
     pub ha: Option<BackupHa>,
+    #[serde(default)]
+    pub pin: Option<BackupPin>,
     pub playlists: Vec<BackupPlaylist>,
 }
 
@@ -228,8 +242,17 @@ impl UserData {
             .filter(|n| seen.insert(n.clone()))
             .collect();
 
+        let mut seen = HashSet::new();
+        let protect_channels: Vec<String> =
+            self.protect_channels.into_iter().filter(|u| valid_url(u) && seen.insert(u.clone())).take(MAX_LIST).collect();
+        let protect_groups = clean_list(self.protect_groups);
+        let protect_vcats: Vec<String> = clean_list(self.protect_vcats).into_iter().filter(|k| k.starts_with("m:") || k.starts_with("s:")).collect();
+
         UserData {
             group_order,
+            protect_groups,
+            protect_channels,
+            protect_vcats,
             player: self.player.map(|p| PlayerSettings { buffer_profile: p.buffer_profile.min(2), aspect_mode: p.aspect_mode.min(4), ..p }),
             lipsync: self.lipsync.map(|l| GlobalAudioDelay { ms: crate::player::clamp_audio_delay(l.ms), ..l }),
             last: self.last.filter(|l| valid_url(&l.url)).map(|l| LastPlayed { group: l.group.map(|g| short(&g, MAX_GROUP_LEN)), ..l }),
@@ -301,6 +324,7 @@ impl BackupDocument {
             theme: token(self.theme, 24),
             language: token(self.language, 8),
             ha,
+            pin: self.pin.filter(|p| crate::pin::valid_hash(&p.hash) && crate::pin::valid_generation(&p.generation)),
             playlists,
         })
     }
@@ -500,7 +524,12 @@ impl PlaylistStore {
             rows.collect::<Result<_, _>>().map_err(db_err)?
         };
         drop(db);
+        let (protect_groups, protect_channels) = self.protection_lists()?;
+        let protect_vcats = self.all_vcats()?;
         Ok(UserData {
+            protect_groups,
+            protect_channels,
+            protect_vcats,
             group_order: self.group_order()?,
             player: Some(self.player_settings()?),
             lipsync: Some(self.global_audio_delay()?),
@@ -546,6 +575,20 @@ impl PlaylistStore {
                 )
                 .map_err(db_err)?;
             }
+            tx.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel; DELETE FROM protect_vcat;").map_err(db_err)?;
+            tx.execute("DELETE FROM setting WHERE key = 'protect_gen'", []).map_err(db_err)?;
+            if let Some(generation) = crate::pin::generation() {
+                for g in &data.protect_groups {
+                    tx.execute("INSERT OR IGNORE INTO protect_group (name) VALUES (?1)", [g]).map_err(db_err)?;
+                }
+                for k in &data.protect_vcats {
+                    tx.execute("INSERT OR IGNORE INTO protect_vcat (key) VALUES (?1)", [k]).map_err(db_err)?;
+                }
+                for u in &data.protect_channels {
+                    tx.execute("INSERT OR IGNORE INTO protect_channel (url) VALUES (?1)", [u]).map_err(db_err)?;
+                }
+                tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('protect_gen', ?1)", [generation]).map_err(db_err)?;
+            }
             for (i, url) in data.recent.iter().enumerate() {
                 tx.execute("INSERT OR REPLACE INTO recent (url, at) VALUES (?1, ?2)", params![url, i as i64 + 1]).map_err(db_err)?;
             }
@@ -590,6 +633,7 @@ mod tests {
             active: Some(2),
             theme: Some("cinema".into()),
             language: Some("de".into()),
+            pin: Some(BackupPin { hash: format!("{}${}", "c2FsdHNhbHRzYWx0", "A".repeat(43)), generation: "gen1".into() }),
             ha: Some(BackupHa {
                 enabled: true,
                 host: "ha.local".into(),
@@ -628,6 +672,9 @@ mod tests {
                         }],
                         reminders: vec![Reminder { url: "http://x/1".into(), channel: "Eins".into(), title: "Show".into(), start: 1_900_000_000, stop: 1_900_003_600 }],
                         recent: vec!["http://x/1".into(), "http://x/2".into()],
+                        protect_groups: vec!["18+".into()],
+                        protect_channels: vec!["http://x/2".into()],
+                        protect_vcats: vec!["m:Erotik".into()],
                     },
                 },
             ],
@@ -649,6 +696,31 @@ mod tests {
         assert_eq!(back.playlists[0].hidden_groups, vec!["Adult"]);
         expect.playlists[0].data.recent.reverse();
         assert_ne!(back, expect);
+    }
+
+    #[test]
+    fn old_backups_without_protection_still_load() {
+        let mut v = serde_json::to_value(sample()).unwrap();
+        v.as_object_mut().unwrap().remove("pin");
+        for p in v["playlists"].as_array_mut().unwrap() {
+            let d = p["data"].as_object_mut().unwrap();
+            d.remove("protect_groups");
+            d.remove("protect_channels");
+        }
+        let doc: BackupDocument = serde_json::from_value(v).unwrap();
+        let doc = doc.sanitized().unwrap();
+        assert!(doc.pin.is_none());
+        assert!(doc.playlists[0].data.protect_groups.is_empty());
+    }
+
+    #[test]
+    fn hostile_pin_data_is_dropped() {
+        let mut doc = sample();
+        doc.pin = Some(BackupPin { hash: "nicht$gültig".into(), generation: "g".into() });
+        doc.playlists[0].data.protect_channels = vec!["".into(), "http://x/a\nb".into(), "http://x/ok".into()];
+        let doc = doc.sanitized().unwrap();
+        assert!(doc.pin.is_none());
+        assert_eq!(doc.playlists[0].data.protect_channels, vec!["http://x/ok"]);
     }
 
     #[test]

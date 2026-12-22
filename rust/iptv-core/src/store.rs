@@ -49,9 +49,17 @@ CREATE TABLE IF NOT EXISTS recent (url TEXT PRIMARY KEY, at INTEGER NOT NULL);
 -- Sehdauer (Home Assistant): lokaler Kalendertag (Tage seit 1970), Sendername ('' = Film/Serie).
 CREATE TABLE IF NOT EXISTS watch_time (day INTEGER NOT NULL, channel TEXT NOT NULL, secs INTEGER NOT NULL,
     PRIMARY KEY (day, channel));
+CREATE TABLE IF NOT EXISTS protect_group (name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS protect_channel (url TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS protect_vcat (key TEXT PRIMARY KEY);
 ";
 
+const VISIBLE: &str = "c.url NOT IN (SELECT url FROM protect_channel)
+    AND NOT EXISTS (SELECT 1 FROM channel c2 JOIN grp g2 ON g2.id = c2.grp
+                    JOIN protect_group pg ON pg.name = COALESCE(g2.name, '') WHERE c2.url = c.url)";
+
 pub const WATCH_DAYS: i64 = 30;
+const MAX_PROTECTED: u32 = 20_000;
 pub const MAX_GROUP_ORDER: usize = 20_000;
 
 const MAX_WATCH_STEP: u32 = 120;
@@ -326,9 +334,12 @@ impl PlaylistStore {
     }
 
     pub fn groups(&self) -> Result<Vec<Group>, CoreError> {
+        let visible = self.visible_sql();
         let db = self.lock();
         let mut st = db
-            .prepare("SELECT g.name, COUNT(c.id) FROM grp g JOIN channel c ON c.grp = g.id GROUP BY g.id ORDER BY g.id")
+            .prepare(&format!(
+                "SELECT g.name, COUNT(c.id) FROM grp g JOIN channel c ON c.grp = g.id WHERE {visible} GROUP BY g.id ORDER BY g.id"
+            ))
             .map_err(db_err)?;
         let rows = st
             .query_map([], |r| Ok(Group { name: r.get(0)?, channel_count: r.get(1)? }))
@@ -364,13 +375,14 @@ impl PlaylistStore {
     }
 
     pub fn channels(&self, group: Option<String>, offset: u32, limit: u32) -> Result<Vec<Channel>, CoreError> {
+        let visible = self.visible_sql();
         let db = self.lock();
         let mut st = db
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
                  FROM grp g CROSS JOIN channel c ON c.grp = g.id
-                 WHERE g.name IS ?1 ORDER BY g.id, c.id LIMIT ?2 OFFSET ?3",
-            )
+                 WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT ?2 OFFSET ?3"
+            ))
             .map_err(db_err)?;
         let rows = st.query_map(params![group, limit.min(MAX_PAGE), offset], channel_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
@@ -472,15 +484,16 @@ impl PlaylistStore {
     }
 
     pub fn favorites(&self) -> Result<Vec<Channel>, CoreError> {
+        let visible = self.visible_sql();
         let db = self.lock();
         let mut st = db
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
                  FROM channel_pref p
                  JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = p.url)
                  JOIN grp g ON g.id = c.grp
-                 WHERE p.favorite_at IS NOT NULL ORDER BY p.favorite_at, p.rowid LIMIT ?1",
-            )
+                 WHERE p.favorite_at IS NOT NULL AND {visible} ORDER BY p.favorite_at, p.rowid LIMIT ?1"
+            ))
             .map_err(db_err)?;
         let rows = st.query_map([MAX_PAGE], channel_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
@@ -508,25 +521,29 @@ impl PlaylistStore {
     }
 
     pub fn recent_channels(&self) -> Result<Vec<Channel>, CoreError> {
+        let visible = self.visible_sql();
         let db = self.lock();
         let mut st = db
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
                  FROM recent r
                  JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = r.url)
                  JOIN grp g ON g.id = c.grp
-                 ORDER BY r.at DESC LIMIT ?1",
-            )
+                 WHERE {visible} ORDER BY r.at DESC LIMIT ?1"
+            ))
             .map_err(db_err)?;
         let rows = st.query_map([MAX_RECENT], channel_row).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     pub fn channel_by_url(&self, url: String) -> Result<Option<Channel>, CoreError> {
+        let visible = self.visible_sql();
         self.lock()
             .query_row(
-                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
-                 FROM channel c JOIN grp g ON g.id = c.grp WHERE c.url = ?1 ORDER BY c.id LIMIT 1",
+                &format!(
+                    "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                     FROM channel c JOIN grp g ON g.id = c.grp WHERE c.url = ?1 AND {visible} ORDER BY c.id LIMIT 1"
+                ),
                 [url],
                 channel_row,
             )
@@ -590,14 +607,15 @@ impl PlaylistStore {
             .query_row("SELECT value FROM setting WHERE key = 'last'", [], |r| r.get(0))
             .optional()
             .map_err(db_err)?;
-        Ok(json.and_then(|j| {
+        let last = json.and_then(|j| {
             let v: serde_json::Value = serde_json::from_str(&j).ok()?;
             Some(LastPlayed {
                 url: v.get("url")?.as_str()?.to_string(),
                 group: v.get("group").and_then(|g| g.as_str()).map(String::from),
                 from_favorites: v.get("fav").and_then(|f| f.as_bool()).unwrap_or(false),
             })
-        }))
+        });
+        Ok(last.filter(|l| !self.is_hidden_now(&l.url)))
     }
 
     pub fn set_last_played(&self, last: LastPlayed) -> Result<(), CoreError> {
@@ -747,9 +765,12 @@ impl PlaylistStore {
         if q.is_empty() {
             return Ok(None);
         }
+        let visible = self.visible_sql();
         let db = self.lock();
         let mut st = db
-            .prepare_cached("SELECT c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 ORDER BY g.id, c.id LIMIT ?2")
+            .prepare_cached(&format!(
+                "SELECT c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT ?2"
+            ))
             .map_err(db_err)?;
         let mut best: Option<(u8, ChannelPosition)> = None;
         for (gi, g) in groups.iter().enumerate().take(5000) {
@@ -799,24 +820,29 @@ impl PlaylistStore {
     }
 
     pub fn reminders(&self) -> Result<Vec<Reminder>, CoreError> {
-        let db = self.lock();
-        let mut st = db.prepare_cached("SELECT url, channel, title, start, stop FROM reminder ORDER BY start LIMIT ?1").map_err(db_err)?;
-        let rows = st
-            .query_map([MAX_REMINDERS], |x| Ok(Reminder { url: x.get(0)?, channel: x.get(1)?, title: x.get(2)?, start: x.get(3)?, stop: x.get(4)? }))
-            .map_err(db_err)?;
-        rows.collect::<Result<_, _>>().map_err(db_err)
+        let all = self.all_reminders()?;
+        if !crate::pin::filtering() {
+            return Ok(all);
+        }
+        Ok(all.into_iter().filter(|r| !self.is_hidden_now(&r.url)).collect())
     }
 
     pub fn take_due_reminders(&self, now_unix: i64, lead_secs: u32) -> Result<Vec<Reminder>, CoreError> {
         let limit = now_unix.saturating_add(i64::from(lead_secs.min(3600)));
         let due: Vec<Reminder> = self.reminders()?.into_iter().filter(|r| r.start <= limit).collect();
         let db = self.lock();
-        db.execute("DELETE FROM reminder WHERE start <= ?1", [limit]).map_err(db_err)?;
+        for r in &due {
+            db.execute("DELETE FROM reminder WHERE url = ?1 AND start = ?2", params![r.url, r.start]).map_err(db_err)?;
+        }
+        db.execute("DELETE FROM reminder WHERE start < ?1", [now_unix - REMINDER_GRACE_SECS]).map_err(db_err)?;
         Ok(due.into_iter().filter(|r| r.start >= now_unix - REMINDER_GRACE_SECS).collect())
     }
 
     pub fn add_watch_time(&self, day: i64, channel: String, secs: u32) -> Result<(), CoreError> {
         let channel = crate::sanitize::clean_text(&channel, 100);
+        if crate::pin::generation().is_some() && self.name_is_protected(&channel)? {
+            return Ok(());
+        }
         let db = self.lock();
         db.execute(
             "INSERT INTO watch_time (day, channel, secs) VALUES (?1, ?2, ?3)
@@ -831,20 +857,129 @@ impl PlaylistStore {
     }
 
     pub fn watch_stats(&self, day: i64) -> Result<WatchStats, CoreError> {
+        let hidden_names: Vec<String> = if crate::pin::filtering() { self.protected_names()? } else { Vec::new() };
         let db = self.lock();
         let today: i64 = db
             .query_row("SELECT COALESCE(SUM(secs), 0) FROM watch_time WHERE day = ?1", [day], |r| r.get(0))
             .map_err(db_err)?;
-        let favourite = db
-            .query_row(
+        let mut st = db
+            .prepare(
                 "SELECT channel FROM watch_time WHERE channel <> '' AND day > ?1 - ?2
-                 GROUP BY channel ORDER BY SUM(secs) DESC, channel LIMIT 1",
-                rusqlite::params![day, WATCH_DAYS],
-                |r| r.get(0),
+                 GROUP BY channel ORDER BY SUM(secs) DESC, channel LIMIT 50",
+            )
+            .map_err(db_err)?;
+        let names: Vec<String> = st
+            .query_map(rusqlite::params![day, WATCH_DAYS], |r| r.get(0))
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        let favourite = names.into_iter().find(|n| !hidden_names.contains(n));
+        Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
+    }
+
+    pub fn vod_category_protected(&self, kind: crate::vod::VodKind, name: Option<String>) -> bool {
+        let Some(name) = name else { return false };
+        self.lock()
+            .query_row("SELECT 1 FROM protect_vcat WHERE key = ?1", [crate::vod::vcat_key(kind, &name)], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_vod_category_protected(&self, kind: crate::vod::VodKind, name: String, protect: bool) -> Result<bool, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(false);
+        }
+        let key = crate::vod::vcat_key(kind, &crate::sanitize::clean_text(&name, crate::m3u::MAX_GROUP_LEN));
+        let db = self.lock();
+        if protect {
+            let n: u32 = db.query_row("SELECT COUNT(*) FROM protect_vcat", [], |r| r.get(0)).map_err(db_err)?;
+            if n >= MAX_PROTECTED {
+                return Ok(false);
+            }
+            db.execute("INSERT OR IGNORE INTO protect_vcat (key) VALUES (?1)", [key]).map_err(db_err)?;
+        } else {
+            db.execute("DELETE FROM protect_vcat WHERE key = ?1", [key]).map_err(db_err)?;
+        }
+        Ok(true)
+    }
+
+    pub fn protected_vod_categories(&self, kind: crate::vod::VodKind) -> Result<Vec<String>, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(Vec::new());
+        }
+        let prefix = if kind == crate::vod::VodKind::Movie { "m:" } else { "s:" };
+        Ok(self.all_vcats()?.into_iter().filter_map(|k| k.strip_prefix(prefix).map(String::from)).collect())
+    }
+
+    pub fn group_protected(&self, name: Option<String>) -> bool {
+        self.lock()
+            .query_row("SELECT 1 FROM protect_group WHERE name = ?1", [name.unwrap_or_default()], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn channel_protected(&self, url: String) -> bool {
+        self.lock()
+            .query_row(
+                "SELECT 1 FROM protect_channel WHERE url = ?1 UNION ALL
+                 SELECT 1 FROM channel c2 JOIN grp g2 ON g2.id = c2.grp JOIN protect_group pg ON pg.name = COALESCE(g2.name, '')
+                 WHERE c2.url = ?1 LIMIT 1",
+                [url],
+                |_| Ok(()),
             )
             .optional()
-            .map_err(db_err)?;
-        Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_group_protected(&self, name: Option<String>, protect: bool) -> Result<bool, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(false);
+        }
+        let key = crate::sanitize::clean_text(&name.unwrap_or_default(), crate::m3u::MAX_GROUP_LEN);
+        let db = self.lock();
+        if protect {
+            let n: u32 = db.query_row("SELECT COUNT(*) FROM protect_group", [], |r| r.get(0)).map_err(db_err)?;
+            if n >= MAX_PROTECTED {
+                return Ok(false);
+            }
+            db.execute("INSERT OR IGNORE INTO protect_group (name) VALUES (?1)", [key]).map_err(db_err)?;
+        } else {
+            db.execute("DELETE FROM protect_group WHERE name = ?1", [key]).map_err(db_err)?;
+        }
+        Ok(true)
+    }
+
+    pub fn set_channel_protected(&self, url: String, protect: bool) -> Result<bool, CoreError> {
+        if !self.may_edit_protection() || url.is_empty() || url.len() > crate::sanitize::MAX_URL_LEN {
+            return Ok(false);
+        }
+        let db = self.lock();
+        if protect {
+            let n: u32 = db.query_row("SELECT COUNT(*) FROM protect_channel", [], |r| r.get(0)).map_err(db_err)?;
+            if n >= MAX_PROTECTED {
+                return Ok(false);
+            }
+            db.execute("INSERT OR IGNORE INTO protect_channel (url) VALUES (?1)", [url]).map_err(db_err)?;
+        } else {
+            db.execute("DELETE FROM protect_channel WHERE url = ?1", [url]).map_err(db_err)?;
+        }
+        Ok(true)
+    }
+
+    pub fn protected_group_names(&self) -> Result<Vec<String>, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(Vec::new());
+        }
+        let db = self.lock();
+        let mut st = db.prepare("SELECT name FROM protect_group ORDER BY name").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     pub fn clear(&self) -> Result<(), CoreError> {
@@ -1292,6 +1427,112 @@ impl PlaylistStore {
             return Err(CoreError::Epg { message: t("keine Sendungen zu deinen Sendern", "no programmes for your channels") });
         }
         finish_epg(tx, total, invalid, truncated, now, source, note)
+    }
+
+    pub(crate) fn protection_lists(&self) -> Result<(Vec<String>, Vec<String>), CoreError> {
+        self.sync_generation();
+        let db = self.lock();
+        let groups: Vec<String> = {
+            let mut st = db.prepare("SELECT name FROM protect_group ORDER BY name").map_err(db_err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        let channels: Vec<String> = {
+            let mut st = db.prepare("SELECT url FROM protect_channel ORDER BY url").map_err(db_err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        Ok((groups, channels))
+    }
+
+    pub(crate) fn hidden_vcats(&self) -> Result<std::collections::HashSet<String>, CoreError> {
+        if !crate::pin::filtering() {
+            return Ok(Default::default());
+        }
+        self.sync_generation();
+        Ok(self.all_vcats()?.into_iter().collect())
+    }
+
+    pub(crate) fn all_vcats(&self) -> Result<Vec<String>, CoreError> {
+        let db = self.lock();
+        let mut st = db.prepare("SELECT key FROM protect_vcat ORDER BY key").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    fn visible_sql(&self) -> &'static str {
+        if crate::pin::filtering() {
+            self.sync_generation();
+            VISIBLE
+        } else {
+            "1"
+        }
+    }
+
+    fn sync_generation(&self) {
+        let Some(current) = crate::pin::generation() else { return };
+        let db = self.lock();
+        let stored: Option<String> =
+            db.query_row("SELECT value FROM setting WHERE key = 'protect_gen'", [], |r| r.get(0)).optional().ok().flatten();
+        if stored.as_deref() == Some(current.as_str()) {
+            return;
+        }
+        let _ = db.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel; DELETE FROM protect_vcat;");
+        let _ = db.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('protect_gen', ?1)", [current]);
+    }
+
+    fn may_edit_protection(&self) -> bool {
+        if !crate::pin::is_unlocked_and_set() {
+            return false;
+        }
+        self.sync_generation();
+        true
+    }
+
+    fn is_hidden_now(&self, url: &str) -> bool {
+        if !crate::pin::filtering() {
+            return false;
+        }
+        self.sync_generation();
+        self.lock()
+            .query_row(
+                "SELECT 1 FROM protect_channel WHERE url = ?1 UNION ALL
+                 SELECT 1 FROM channel c2 JOIN grp g2 ON g2.id = c2.grp JOIN protect_group pg ON pg.name = COALESCE(g2.name, '')
+                 WHERE c2.url = ?1 LIMIT 1",
+                [url],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|r| r.is_some())
+            .unwrap_or(true)
+    }
+
+    fn protected_names(&self) -> Result<Vec<String>, CoreError> {
+        self.sync_generation();
+        let db = self.lock();
+        let mut st = db
+            .prepare(&format!("SELECT DISTINCT c.name FROM channel c WHERE NOT ({VISIBLE}) LIMIT 5000"))
+            .map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    fn name_is_protected(&self, name: &str) -> Result<bool, CoreError> {
+        self.sync_generation();
+        let db = self.lock();
+        db.query_row(&format!("SELECT 1 FROM channel c WHERE c.name = ?1 AND NOT ({VISIBLE}) LIMIT 1"), [name], |_| Ok(()))
+            .optional()
+            .map(|r| r.is_some())
+            .map_err(db_err)
+    }
+
+    fn all_reminders(&self) -> Result<Vec<Reminder>, CoreError> {
+        let db = self.lock();
+        let mut st = db.prepare_cached("SELECT url, channel, title, start, stop FROM reminder ORDER BY start LIMIT ?1").map_err(db_err)?;
+        let rows = st
+            .query_map([MAX_REMINDERS], |x| Ok(Reminder { url: x.get(0)?, channel: x.get(1)?, title: x.get(2)?, start: x.get(3)?, stop: x.get(4)? }))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
     pub(crate) fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {

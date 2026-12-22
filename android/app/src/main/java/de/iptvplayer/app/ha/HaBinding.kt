@@ -137,6 +137,7 @@ private fun stateOf(
         ui.engine.status == EngineStatus.IDLE -> "idle"
         else -> "buffering"
     }
+    if (ui.channelProtected) return base.copy(status = status)
     val vod = ui.vod
     if (vod != null) {
         val dur = exo?.duration?.takeIf { it > 0 }
