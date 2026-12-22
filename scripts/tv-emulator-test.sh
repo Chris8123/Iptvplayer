@@ -15,13 +15,21 @@ key() { adb shell input keyevent "$1"; sleep "${2:-1.5}"; }
 tap() { adb shell input tap "$1" "$2"; sleep 1.5; }
 shot start
 tap 1300 408
-adb shell input text "$TEST_M3U_URL"
+rest="$TEST_M3U_URL"
+while [ -n "$rest" ]; do
+  adb shell input text "${rest:0:12}"
+  rest="${rest:12}"
+  sleep 0.7
+done
 sleep 1
+dump() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | head -40; }
+dump > "$out/ui-url-eingegeben.txt" || true
 key KEYCODE_BACK
 shot url-eingegeben
 tap 868 528
 sleep 45
 shot nach-import
+dump > "$out/ui-nach-import.txt" || true
 key KEYCODE_DPAD_DOWN
 key KEYCODE_DPAD_DOWN
 shot senderliste-fokus
