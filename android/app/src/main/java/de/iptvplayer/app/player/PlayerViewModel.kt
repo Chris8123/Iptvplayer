@@ -381,7 +381,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val prefs = withContext(Dispatchers.IO) {
                 runCatching { store.channelPrefs(p.prefsKey) }.getOrDefault(ChannelPrefs(false, 0, null, null))
             }
-            _ui.update { it.copy(vod = p, prefs = prefs, overlay = Overlay.INFO, message = null, paused = false, nextUpSecs = null, nextUpDismissed = false) }
+            val secret = withContext(Dispatchers.IO) { runCatching { store.vodCategoryProtected(p.item.kind, p.item.category) }.getOrDefault(false) }
+            _ui.update { it.copy(vod = p, prefs = prefs, channelProtected = secret, canProtect = false, overlay = Overlay.INFO, message = null, paused = false, nextUpSecs = null, nextUpDismissed = false) }
             val src = try {
                 prepareStream(p.url, playlistUrl.orEmpty(), null, null)
             } catch (e: CoreException) {

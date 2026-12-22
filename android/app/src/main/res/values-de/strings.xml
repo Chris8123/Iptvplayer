@@ -544,4 +544,8 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="pin_channel_protected">%1$s ist geschützt · nach dem Sperren unsichtbar</string>
     <string name="pin_channel_unprotected">%1$s ist nicht mehr geschützt</string>
     <string name="pin_remove_confirm">PIN und alle Sperren entfernen?</string>
+    <string name="pin_movies">Filmkategorien schützen</string>
+    <string name="pin_series">Serienkategorien schützen</string>
+    <string name="pin_categories_hint">Ganze Kategorien hinter der PIN verstecken</string>
+    <string name="pin_categories_noun">Kategorien</string>
 </resources>

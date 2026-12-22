@@ -90,6 +90,8 @@ pub struct UserData {
     pub protect_groups: Vec<String>,
     #[serde(default)]
     pub protect_channels: Vec<String>,
+    #[serde(default)]
+    pub protect_vcats: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -244,11 +246,13 @@ impl UserData {
         let protect_channels: Vec<String> =
             self.protect_channels.into_iter().filter(|u| valid_url(u) && seen.insert(u.clone())).take(MAX_LIST).collect();
         let protect_groups = clean_list(self.protect_groups);
+        let protect_vcats: Vec<String> = clean_list(self.protect_vcats).into_iter().filter(|k| k.starts_with("m:") || k.starts_with("s:")).collect();
 
         UserData {
             group_order,
             protect_groups,
             protect_channels,
+            protect_vcats,
             player: self.player.map(|p| PlayerSettings { buffer_profile: p.buffer_profile.min(2), aspect_mode: p.aspect_mode.min(4), ..p }),
             lipsync: self.lipsync.map(|l| GlobalAudioDelay { ms: crate::player::clamp_audio_delay(l.ms), ..l }),
             last: self.last.filter(|l| valid_url(&l.url)).map(|l| LastPlayed { group: l.group.map(|g| short(&g, MAX_GROUP_LEN)), ..l }),
@@ -521,9 +525,11 @@ impl PlaylistStore {
         };
         drop(db);
         let (protect_groups, protect_channels) = self.protection_lists()?;
+        let protect_vcats = self.all_vcats()?;
         Ok(UserData {
             protect_groups,
             protect_channels,
+            protect_vcats,
             group_order: self.group_order()?,
             player: Some(self.player_settings()?),
             lipsync: Some(self.global_audio_delay()?),
@@ -569,11 +575,14 @@ impl PlaylistStore {
                 )
                 .map_err(db_err)?;
             }
-            tx.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel;").map_err(db_err)?;
+            tx.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel; DELETE FROM protect_vcat;").map_err(db_err)?;
             tx.execute("DELETE FROM setting WHERE key = 'protect_gen'", []).map_err(db_err)?;
             if let Some(generation) = crate::pin::generation() {
                 for g in &data.protect_groups {
                     tx.execute("INSERT OR IGNORE INTO protect_group (name) VALUES (?1)", [g]).map_err(db_err)?;
+                }
+                for k in &data.protect_vcats {
+                    tx.execute("INSERT OR IGNORE INTO protect_vcat (key) VALUES (?1)", [k]).map_err(db_err)?;
                 }
                 for u in &data.protect_channels {
                     tx.execute("INSERT OR IGNORE INTO protect_channel (url) VALUES (?1)", [u]).map_err(db_err)?;
@@ -665,6 +674,7 @@ mod tests {
                         recent: vec!["http://x/1".into(), "http://x/2".into()],
                         protect_groups: vec!["18+".into()],
                         protect_channels: vec!["http://x/2".into()],
+                        protect_vcats: vec!["m:Erotik".into()],
                     },
                 },
             ],

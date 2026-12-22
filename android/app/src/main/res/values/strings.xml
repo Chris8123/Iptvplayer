@@ -544,4 +544,8 @@ Copy it from there with a file manager or over USB.</string>
     <string name="pin_channel_protected">%1$s is protected · hidden after locking</string>
     <string name="pin_channel_unprotected">%1$s is no longer protected</string>
     <string name="pin_remove_confirm">Remove PIN and all protections?</string>
+    <string name="pin_movies">Protect movie categories</string>
+    <string name="pin_series">Protect series categories</string>
+    <string name="pin_categories_hint">Hide whole categories behind the PIN</string>
+    <string name="pin_categories_noun">categories</string>
 </resources>

@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS watch_time (day INTEGER NOT NULL, channel TEXT NOT NU
     PRIMARY KEY (day, channel));
 CREATE TABLE IF NOT EXISTS protect_group (name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS protect_channel (url TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS protect_vcat (key TEXT PRIMARY KEY);
 ";
 
 const VISIBLE: &str = "c.url NOT IN (SELECT url FROM protect_channel)
@@ -876,6 +877,42 @@ impl PlaylistStore {
         Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
     }
 
+    pub fn vod_category_protected(&self, kind: crate::vod::VodKind, name: Option<String>) -> bool {
+        let Some(name) = name else { return false };
+        self.lock()
+            .query_row("SELECT 1 FROM protect_vcat WHERE key = ?1", [crate::vod::vcat_key(kind, &name)], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_vod_category_protected(&self, kind: crate::vod::VodKind, name: String, protect: bool) -> Result<bool, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(false);
+        }
+        let key = crate::vod::vcat_key(kind, &crate::sanitize::clean_text(&name, crate::m3u::MAX_GROUP_LEN));
+        let db = self.lock();
+        if protect {
+            let n: u32 = db.query_row("SELECT COUNT(*) FROM protect_vcat", [], |r| r.get(0)).map_err(db_err)?;
+            if n >= MAX_PROTECTED {
+                return Ok(false);
+            }
+            db.execute("INSERT OR IGNORE INTO protect_vcat (key) VALUES (?1)", [key]).map_err(db_err)?;
+        } else {
+            db.execute("DELETE FROM protect_vcat WHERE key = ?1", [key]).map_err(db_err)?;
+        }
+        Ok(true)
+    }
+
+    pub fn protected_vod_categories(&self, kind: crate::vod::VodKind) -> Result<Vec<String>, CoreError> {
+        if !self.may_edit_protection() {
+            return Ok(Vec::new());
+        }
+        let prefix = if kind == crate::vod::VodKind::Movie { "m:" } else { "s:" };
+        Ok(self.all_vcats()?.into_iter().filter_map(|k| k.strip_prefix(prefix).map(String::from)).collect())
+    }
+
     pub fn group_protected(&self, name: Option<String>) -> bool {
         self.lock()
             .query_row("SELECT 1 FROM protect_group WHERE name = ?1", [name.unwrap_or_default()], |_| Ok(()))
@@ -1408,6 +1445,21 @@ impl PlaylistStore {
         Ok((groups, channels))
     }
 
+    pub(crate) fn hidden_vcats(&self) -> Result<std::collections::HashSet<String>, CoreError> {
+        if !crate::pin::filtering() {
+            return Ok(Default::default());
+        }
+        self.sync_generation();
+        Ok(self.all_vcats()?.into_iter().collect())
+    }
+
+    pub(crate) fn all_vcats(&self) -> Result<Vec<String>, CoreError> {
+        let db = self.lock();
+        let mut st = db.prepare("SELECT key FROM protect_vcat ORDER BY key").map_err(db_err)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
     fn visible_sql(&self) -> &'static str {
         if crate::pin::filtering() {
             self.sync_generation();
@@ -1425,7 +1477,7 @@ impl PlaylistStore {
         if stored.as_deref() == Some(current.as_str()) {
             return;
         }
-        let _ = db.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel;");
+        let _ = db.execute_batch("DELETE FROM protect_group; DELETE FROM protect_channel; DELETE FROM protect_vcat;");
         let _ = db.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('protect_gen', ?1)", [current]);
     }
 

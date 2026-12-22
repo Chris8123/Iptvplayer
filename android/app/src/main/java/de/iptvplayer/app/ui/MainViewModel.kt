@@ -22,6 +22,7 @@ import de.iptvplayer.core.PlaylistStore
 import de.iptvplayer.core.Programme
 import kotlinx.coroutines.flow.first
 import de.iptvplayer.core.StoreException
+import de.iptvplayer.core.VodKind
 import de.iptvplayer.core.checkPlaylistUrl
 import de.iptvplayer.core.pinIsSet
 import de.iptvplayer.core.pinLock
@@ -161,6 +162,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun protectedGroupKeys(): Set<String> =
         withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.protectedGroupNames().toSet() }.getOrDefault(emptySet()) }
+
+    suspend fun vodCategoryGroups(kind: VodKind): List<Group> = withContext(Dispatchers.IO) {
+        runCatching { iptv.playlistStore.vodCategories(kind).map { Group(it.name, it.count) } }.getOrDefault(emptyList())
+    }
+
+    suspend fun protectedVodCategories(kind: VodKind): Set<String> =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.protectedVodCategories(kind).toSet() }.getOrDefault(emptySet()) }
+
+    suspend fun setVodCategoryProtected(kind: VodKind, name: String, protect: Boolean): Boolean =
+        withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.setVodCategoryProtected(kind, name, protect) }.getOrDefault(false) }
 
     suspend fun setGroupProtected(group: String?, protect: Boolean): Boolean =
         withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.setGroupProtected(group, protect) }.getOrDefault(false) }

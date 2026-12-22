@@ -542,4 +542,8 @@
     <string name="pin_channel_protected">%1$s защищён · скрыт после блокировки</string>
     <string name="pin_channel_unprotected">%1$s больше не защищён</string>
     <string name="pin_remove_confirm">Удалить PIN-код и всю защиту?</string>
+    <string name="pin_movies">Защитить категории фильмов</string>
+    <string name="pin_series">Защитить категории сериалов</string>
+    <string name="pin_categories_hint">Скрыть целые категории за PIN-кодом</string>
+    <string name="pin_categories_noun">категорий</string>
 </resources>

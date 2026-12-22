@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import de.iptvplayer.core.PinOutcome
+import de.iptvplayer.core.VodKind
 import kotlinx.coroutines.launch
 
 private const val PIN_MAX_DIGITS = 8
@@ -130,12 +131,17 @@ internal fun PinPage(state: UiState.Ready, vm: MainViewModel, onDone: () -> Unit
     val unlocked by vm.pinIsUnlocked.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf("") }
     var groups by remember { mutableStateOf(false) }
+    var vodKind by remember { mutableStateOf<VodKind?>(null) }
     val first = remember { FocusRequester() }
     LaunchedEffect(isSet, unlocked, groups) { runCatching { first.requestFocus() } }
-    BackHandler { if (groups) groups = false else onDone() }
+    BackHandler { if (groups) groups = false else if (vodKind != null) vodKind = null else onDone() }
 
     if (groups) {
         PinGroups(state, vm) { groups = false }
+        return
+    }
+    vodKind?.let { kind ->
+        PinVodCategories(kind, vm) { vodKind = null }
         return
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
@@ -151,6 +157,8 @@ internal fun PinPage(state: UiState.Ready, vm: MainViewModel, onDone: () -> Unit
                 else -> {
                     val count by produceState(0, state.groups) { value = vm.protectedGroupKeys().size }
                     SettingsEntry(str(R.string.pin_groups), str(R.string.pin_groups_hint, count, state.groups.size), Modifier.focusRequester(first)) { groups = true }
+                    SettingsEntry(str(R.string.pin_movies), str(R.string.pin_categories_hint)) { vodKind = VodKind.MOVIE }
+                    SettingsEntry(str(R.string.pin_series), str(R.string.pin_categories_hint)) { vodKind = VodKind.SERIES }
                     Text(str(R.string.pin_channels_hint), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                     SettingsEntry(str(R.string.pin_lock_now), str(R.string.pin_lock_now_hint)) { vm.lockPin() }
                     SettingsEntry(str(R.string.pin_change), "") { dialog = "change" }
@@ -196,6 +204,40 @@ private fun PinGroups(state: UiState.Ready, vm: MainViewModel, onDone: () -> Uni
                 scope.launch { names.forEach { vm.setGroupProtected(it, !hide) } }
             },
             help = str(R.string.pin_groups_note),
+        )
+    }
+}
+
+@Composable
+private fun PinVodCategories(kind: VodKind, vm: MainViewModel, onDone: () -> Unit) {
+    var categories by remember { mutableStateOf<List<de.iptvplayer.core.Group>?>(null) }
+    var protectedKeys by remember { mutableStateOf<Set<String>?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(kind) {
+        categories = vm.vodCategoryGroups(kind)
+        protectedKeys = vm.protectedVodCategories(kind)
+    }
+    val list = categories ?: return
+    val current = protectedKeys ?: return
+    val all = remember(list) { list.map { groupKey(it.name) }.toSet() }
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
+        Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
+            Text(
+                str(if (kind == VodKind.MOVIE) R.string.pin_movies else R.string.pin_series),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+        GroupEditor(
+            list,
+            all - current,
+            { names, hide ->
+                val keys = names.map(::groupKey).toSet()
+                protectedKeys = if (hide) (protectedKeys ?: emptySet()) - keys else (protectedKeys ?: emptySet()) + keys
+                scope.launch { names.forEach { n -> n?.let { vm.setVodCategoryProtected(kind, it, !hide) } } }
+            },
+            help = str(R.string.pin_groups_note),
+            noun = str(R.string.pin_categories_noun),
         )
     }
 }

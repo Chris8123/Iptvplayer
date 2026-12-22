@@ -542,4 +542,8 @@
     <string name="pin_channel_protected">%1$s está protegido · oculto tras bloquear</string>
     <string name="pin_channel_unprotected">%1$s ya no está protegido</string>
     <string name="pin_remove_confirm">¿Quitar el PIN y todas las protecciones?</string>
+    <string name="pin_movies">Proteger categorías de películas</string>
+    <string name="pin_series">Proteger categorías de series</string>
+    <string name="pin_categories_hint">Oculta categorías enteras con el PIN</string>
+    <string name="pin_categories_noun">categorías</string>
 </resources>

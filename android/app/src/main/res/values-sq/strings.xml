@@ -542,4 +542,8 @@
     <string name="pin_channel_protected">%1$s është i mbrojtur · i fshehur pas kyçjes</string>
     <string name="pin_channel_unprotected">%1$s nuk është më i mbrojtur</string>
     <string name="pin_remove_confirm">Të hiqet PIN-i dhe të gjitha mbrojtjet?</string>
+    <string name="pin_movies">Mbro kategoritë e filmave</string>
+    <string name="pin_series">Mbro kategoritë e serialeve</string>
+    <string name="pin_categories_hint">Fshih kategori të tëra pas PIN-it</string>
+    <string name="pin_categories_noun">kategori</string>
 </resources>

@@ -542,4 +542,8 @@
     <string name="pin_channel_protected">%1$s korunuyor · kilitlenince gizlenir</string>
     <string name="pin_channel_unprotected">%1$s artık korunmuyor</string>
     <string name="pin_remove_confirm">PIN ve tüm korumalar kaldırılsın mı?</string>
+    <string name="pin_movies">Film kategorilerini koru</string>
+    <string name="pin_series">Dizi kategorilerini koru</string>
+    <string name="pin_categories_hint">Tüm kategorileri PIN ile gizle</string>
+    <string name="pin_categories_noun">kategori</string>
 </resources>
