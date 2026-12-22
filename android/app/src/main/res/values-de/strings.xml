@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="back">Zurück</string>
-    <string name="align_the_antenna_channel">Antenne ausrichten · Sender %1$s</string>
-    <string name="turn_hold_faster_back_quit">◀ ▶ drehen (halten = schneller) · Zurück = Ende</string>
+    <string name="jump_ok_tap_back_quit">Springen: OK oder Tippen · Zurück = Ende</string>
+    <string name="cat_score_best">Punkte %1$s · Bestwert %2$s</string>
     <string name="home_assistant_mqtt">Home Assistant (MQTT)</string>
     <string name="status">Status: %1$s</string>
     <string name="connection_to_home_assistant">Verbindung zu Home Assistant</string>
@@ -138,7 +138,7 @@
     <string name="designs">%1$s · %2$s Designs</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · enthaltene Bibliotheken und ihre Lizenzen</string>
     <string name="about_iptv_player">Über Fernvio</string>
-    <string name="version_design_by_c_strunk">Version %1$s · Design by C. Strunk</string>
+    <string name="version_n">Version %1$s</string>
     <string name="active_playlist">Aktive Playlist</string>
     <string name="use_this_playlist">Diese Playlist verwenden</string>
     <string name="switches_the_channel_list_the">Wechselt die Senderliste (Daten der anderen bleiben gespeichert)</string>

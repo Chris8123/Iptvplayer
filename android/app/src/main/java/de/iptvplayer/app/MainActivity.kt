@@ -13,6 +13,8 @@ import de.iptvplayer.app.ha.bindHomeAssistant
 import de.iptvplayer.app.ui.AppRoot
 import de.iptvplayer.app.ui.AppTheme
 import de.iptvplayer.app.ui.NoticeOverlay
+import de.iptvplayer.app.ui.UpdateDialog
+import de.iptvplayer.app.ui.rememberUpdater
 import de.iptvplayer.app.player.PlayerViewModel
 import de.iptvplayer.app.ui.MainViewModel
 import de.iptvplayer.app.ui.VodViewModel
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.foundation.layout.Box {
                     AppRoot(viewModel, playerViewModel, vodViewModel, mediaViewModel)
                     NoticeOverlay((application as IptvApp).homeAssistant)
+                    UpdateDialog(rememberUpdater())
                 }
             }
         }

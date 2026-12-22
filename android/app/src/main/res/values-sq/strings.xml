@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Fernvio</string>
     <string name="back">Mbrapa</string>
-    <string name="align_the_antenna_channel">Drejto antenën · kanali %1$s</string>
-    <string name="turn_hold_faster_back_quit">◀ ▶ rrotullo (mbaj = më shpejt) · Mbrapa = dil</string>
+    <string name="jump_ok_tap_back_quit">Kërce: OK ose prek · Mbrapa = dil</string>
+    <string name="cat_score_best">Pikë %1$s · Rekord %2$s</string>
     <string name="home_assistant_mqtt">Home Assistant (MQTT)</string>
     <string name="status">Gjendja: %1$s</string>
     <string name="connection_to_home_assistant">Lidhja me Home Assistant</string>
@@ -139,7 +139,7 @@
     <string name="designs">%1$s · %2$s dizajne</string>
     <string name="n_2026_chris8123_included_libraries_and">© 2026 Chris8123 · bibliotekat e përfshira dhe licencat e tyre</string>
     <string name="about_iptv_player">Rreth Fernvio</string>
-    <string name="version_design_by_c_strunk">Versioni %1$s · Dizajni nga C. Strunk</string>
+    <string name="version_n">Versioni %1$s</string>
     <string name="active_playlist">Lista e luajtjes aktive</string>
     <string name="use_this_playlist">Përdor këtë listë luajtjeje</string>
     <string name="switches_the_channel_list_the">Ndryshon listën e kanaleve (të dhënat e listës tjetër mbeten të ruajtura)</string>
