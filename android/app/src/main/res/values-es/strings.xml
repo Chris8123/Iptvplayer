@@ -546,4 +546,5 @@
     <string name="pin_series">Proteger categorías de series</string>
     <string name="pin_categories_hint">Oculta categorías enteras con el PIN</string>
     <string name="pin_categories_noun">categorías</string>
+    <string name="pin_repeat_hint">Introduce el PIN otra vez en el segundo campo para confirmarlo.</string>
 </resources>
