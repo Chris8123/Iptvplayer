@@ -77,7 +77,11 @@ internal fun CatRunPage(onDone: () -> Unit) {
     var clock by remember { mutableLongStateOf(0L) }
     val focus = remember { FocusRequester() }
     val motion = remember { CatMotion() }
-    val extra = ImageBitmap.imageResource(R.drawable.game_extra)
+    val extras = listOf(
+        ImageBitmap.imageResource(R.drawable.game_extra),
+        ImageBitmap.imageResource(R.drawable.game_extra2),
+        ImageBitmap.imageResource(R.drawable.game_extra3),
+    )
     val sounds = remember { CatSounds() }
     DisposableEffect(sounds) { onDispose { sounds.release() } }
     BackHandler(onBack = onDone)
@@ -124,7 +128,7 @@ internal fun CatRunPage(onDone: () -> Unit) {
             .pointerInput(Unit) { detectTapGestures { view = game.jump() } },
     ) {
         val v = view
-        Canvas(Modifier.fillMaxSize()) { drawWorld(v, clock, motion, extra) }
+        Canvas(Modifier.fillMaxSize()) { drawWorld(v, clock, motion, extras) }
         Column(Modifier.align(Alignment.TopEnd).padding(24.dp), horizontalAlignment = Alignment.End) {
             Text(
                 str(R.string.cat_score_best, v.score.toString(), v.best.toString()),
@@ -147,7 +151,8 @@ internal fun CatRunPage(onDone: () -> Unit) {
     }
 }
 
-private fun DrawScope.drawWorld(v: CatView, clock: Long, motion: CatMotion, extra: ImageBitmap) {
+private fun DrawScope.drawWorld(v: CatView, clock: Long, motion: CatMotion, extras: List<ImageBitmap>) {
+    val extra = extras[(v.peekKind.toInt()).coerceIn(0, extras.size - 1)]
     val u = size.width / WORLD_W
     val groundY = size.height * 0.72f
 
