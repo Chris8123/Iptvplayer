@@ -546,4 +546,5 @@
     <string name="pin_series">Mbro kategoritë e serialeve</string>
     <string name="pin_categories_hint">Fshih kategori të tëra pas PIN-it</string>
     <string name="pin_categories_noun">kategori</string>
+    <string name="pin_repeat_hint">Fut PIN-in përsëri në fushën e dytë për ta konfirmuar.</string>
 </resources>

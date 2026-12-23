@@ -805,7 +805,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             return
         }
         "pin" -> {
-            PinPage(state, vm, onDone = { page = "live" })
+            PinPage(state, vm, onDone = { page = "" })
             return
         }
         "grouporder" -> {
@@ -875,6 +875,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     mainEntry("playlist", str(R.string.playlist_3), (playlists.firstOrNull { it.id == activeId }?.name?.plus(" · ") ?: "") +
                         str(R.string.channels_and_playlists, formatCount(state.summary.liveChannels.toInt()), playlists.size))
                     mainEntry("live", str(R.string.live_tv_2), str(R.string.groups_favourites_start_with_last_channel))
+                    mainEntry("pin", str(R.string.pin_title), pinSummary(vm))
                     mainEntry("epg", str(R.string.programme_guide_epg), epg.summary?.takeIf { it.programmes > 0uL }?.let { str(R.string.programmes, formatCount(it.programmes.toInt()), it.source) }
                         ?: if (epg.error != null) str(R.string.not_loaded) else str(R.string.choose_source_reload))
                     mainEntry("vod", str(R.string.movies_series_2), vodLine ?: str(R.string.reload_2))
@@ -899,7 +900,6 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                 "live" -> {
                     SettingsEntry(str(R.string.show_hide_groups), str(R.string.of_visible, state.groups.size - state.hidden.size, state.groups.size), Modifier.focusRequester(first)) { page = "groups" }
                     SettingsEntry(str(R.string.group_order), str(R.string.move_groups_channel_numbers_follow)) { page = "grouporder" }
-                    SettingsEntry(str(R.string.pin_title), pinSummary(vm)) { page = "pin" }
                     SettingsEntry(
                         str(R.string.manage_favourites),
                         if (state.favoritesCount > 0) str(R.string.sort_or_remove_favourites, state.favoritesCount) else str(R.string.none_yet_long_ok_on),

@@ -546,4 +546,5 @@
     <string name="pin_series">Dizi kategorilerini koru</string>
     <string name="pin_categories_hint">Tüm kategorileri PIN ile gizle</string>
     <string name="pin_categories_noun">kategori</string>
+    <string name="pin_repeat_hint">Onaylamak için PIN\'i ikinci alana tekrar gir.</string>
 </resources>
