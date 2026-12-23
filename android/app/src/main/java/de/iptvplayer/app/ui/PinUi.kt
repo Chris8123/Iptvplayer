@@ -31,10 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,10 +62,9 @@ internal fun PinDialog(title: String, labels: List<String>, onSubmit: suspend (L
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
     val (exit, _) = rememberTextFieldExit()
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val requesters = remember { List(labels.size) { FocusRequester() } }
+    LaunchedEffect(Unit) { runCatching { requesters.first().requestFocus() } }
     val submit = {
         if (!busy && values.all { it.isNotEmpty() }) {
             busy = true
@@ -79,6 +76,7 @@ internal fun PinDialog(title: String, labels: List<String>, onSubmit: suspend (L
                 } else {
                     error = message
                     for (i in values.indices) values[i] = ""
+                    runCatching { requesters.first().requestFocus() }
                 }
             }
         }
@@ -98,10 +96,18 @@ internal fun PinDialog(title: String, labels: List<String>, onSubmit: suspend (L
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = if (last) ImeAction.Done else ImeAction.Next),
                         keyboardActions = KeyboardActions(
-                            onDone = { submit() },
-                            onNext = { focus.moveFocus(FocusDirection.Down) },
+                            onDone = { if (last) submit() else runCatching { requesters[i + 1].requestFocus() } },
+                            onNext = { runCatching { requesters.getOrNull(i + 1)?.requestFocus() } },
                         ),
-                        modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier).then(exit),
+                        modifier = Modifier.fillMaxWidth().focusRequester(requesters[i]).then(exit),
+                    )
+                }
+                if (labels.size > 1 && error == null) {
+                    val waiting = values.last().isEmpty()
+                    Text(
+                        str(R.string.pin_repeat_hint),
+                        color = if (waiting) AppColors.accent else AppColors.textDim,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 error?.let { Text(it, color = AppColors.warning, style = MaterialTheme.typography.bodySmall) }

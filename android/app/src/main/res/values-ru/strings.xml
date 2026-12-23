@@ -546,4 +546,5 @@
     <string name="pin_series">Защитить категории сериалов</string>
     <string name="pin_categories_hint">Скрыть целые категории за PIN-кодом</string>
     <string name="pin_categories_noun">категорий</string>
+    <string name="pin_repeat_hint">Введите PIN-код ещё раз во втором поле для подтверждения.</string>
 </resources>

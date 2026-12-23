@@ -548,4 +548,5 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="pin_series">Serienkategorien schützen</string>
     <string name="pin_categories_hint">Ganze Kategorien hinter der PIN verstecken</string>
     <string name="pin_categories_noun">Kategorien</string>
+    <string name="pin_repeat_hint">Gib die PIN im zweiten Feld noch einmal ein, um sie zu bestätigen.</string>
 </resources>
