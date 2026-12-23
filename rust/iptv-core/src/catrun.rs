@@ -18,6 +18,7 @@ const MAX_OBSTACLES: usize = 6;
 const PEEK_MS: u32 = 3400;
 const PEEK_FIRST_SCORE: u32 = 500;
 const PEEK_EVERY: u32 = 700;
+pub const PEEK_KINDS: u32 = 3;
 const STRIDE_HZ_MIN: f32 = 2.6;
 const STRIDE_HZ_MAX: f32 = 5.6;
 
@@ -91,6 +92,7 @@ pub struct CatView {
     pub stride: f32,
     pub peek: f32,
     pub peek_progress: f32,
+    pub peek_kind: u32,
     pub distance: f32,
     pub score: u32,
     pub best: u32,
@@ -107,6 +109,7 @@ struct State {
     distance: f32,
     stride: f32,
     peek_ms: u32,
+    peek_count: u32,
     next_peek: u32,
     next_gap: f32,
     obstacles: Vec<CatObstacle>,
@@ -135,6 +138,7 @@ impl CatRun {
             distance: 0.0,
             stride: 0.0,
             peek_ms: 0,
+            peek_count: 0,
             next_peek: PEEK_FIRST_SCORE,
             next_gap: 0.0,
             obstacles: Vec::new(),
@@ -209,6 +213,7 @@ impl State {
         self.distance = 0.0;
         self.stride = 0.0;
         self.peek_ms = 0;
+        self.peek_count = 0;
         self.next_peek = PEEK_FIRST_SCORE;
         self.obstacles.clear();
         self.started = false;
@@ -251,6 +256,7 @@ impl State {
             }
         } else if self.score() >= self.next_peek {
             self.peek_ms = 1;
+            self.peek_count = self.peek_count.saturating_add(1);
             self.next_peek = self.next_peek.saturating_add(PEEK_EVERY);
         }
         for o in &mut self.obstacles {
@@ -340,6 +346,7 @@ impl State {
             stride: self.stride,
             peek: self.peek_amount(),
             peek_progress: self.peek_ms as f32 / PEEK_MS as f32,
+            peek_kind: self.peek_count.saturating_sub(1) % PEEK_KINDS,
             distance: self.distance,
             score: self.score(),
             best: self.best.max(if self.dead { 0 } else { self.score() }),
@@ -490,6 +497,7 @@ mod tests {
         let mut seen = 0;
         let mut was = false;
         let mut max_amount = 0.0f32;
+        let mut kinds = std::collections::BTreeSet::new();
         for _ in 0..(120_000 / 8) {
             let v = game.view();
             let speed_ok = v.obstacles.iter().any(|o| {
@@ -508,11 +516,16 @@ mod tests {
                 assert!(v.score >= 500);
             }
             was = v.peek > 0.0;
+            assert!(v.peek_kind < PEEK_KINDS);
+            if v.peek > 0.0 {
+                kinds.insert(v.peek_kind);
+            }
             assert!((0.0..=1.0).contains(&v.peek) && (0.0..=1.0).contains(&v.peek_progress));
             max_amount = max_amount.max(v.peek);
         }
         assert!(seen >= 1, "{seen}");
         assert!(max_amount > 0.99);
+        assert_eq!(kinds.iter().next(), Some(&0));
     }
 
     #[test]
