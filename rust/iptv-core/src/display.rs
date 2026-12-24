@@ -171,7 +171,7 @@ pub fn episode_title(raw: &str, number: u32) -> String {
         Some(k) => t[k..].trim_start_matches(['-', '–', ':', '|', ' ', '.']).trim(),
         None => t,
     };
-    if rest.is_empty() { format!("Folge {number}") } else { rest.to_string() }
+    if rest.is_empty() { crate::lang::tf("Folge {n}", "Episode {n}", &[("n", &number)]) } else { rest.to_string() }
 }
 
 pub fn is_separator(name: &str) -> bool {

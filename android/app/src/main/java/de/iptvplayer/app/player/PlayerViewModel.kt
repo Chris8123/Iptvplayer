@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.core.TimeshiftStatus
+import android.os.SystemClock
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import android.app.Application
@@ -122,6 +124,8 @@ val SLEEP_STEPS = intArrayOf(0, 5, 10, 15, 30, 45, 60, 90, 120)
 private const val AUDIO_DELAY_STEP_MS = 20
 private const val DIGIT_TIMEOUT_MS = 2_000L
 private const val MAX_CHANNELS = 20_000u
+private const val RECENT_AFTER_MS = 10_000L
+private const val FAST_ZAP_MS = 250L
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -188,7 +192,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var sleepJob: Job? = null
     private var playJob: Job? = null
     private var prefsJob: Job? = null
+    private var resumeJob: Job? = null
     private var stoppedInBackground = false
+    private var pausedInBackground = false
+    private var lastZapMs = 0L
 
     private val trackListener = object : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -198,6 +205,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val formats = audio.map { it.getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?" }.distinct().joinToString()
                 _ui.update { it.copy(message = str(R.string.no_sound_audio_format_unsupported, formats)) }
             }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val external = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+            if (!playWhenReady && external) _ui.update { it.copy(paused = true, overlay = Overlay.INFO) }
         }
     }
 
@@ -239,6 +251,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (ts.waiting) resumeTimeshift() else togglePause()
             return
         }
+        if (s.paused) {
+            playAt(s.groupIndex, s.index)
+            return
+        }
         engine.stop()
         _ui.update { it.copy(timeshift = TimeshiftUi(), paused = true, overlay = Overlay.INFO) }
         tsJob?.cancel()
@@ -248,20 +264,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val free = (dir.parentFile ?: dir).usableSpace - TIMESHIFT_KEEP_FREE
                 val maxBytes = minOf(TIMESHIFT_MAX_BYTES, free).coerceAtLeast(0)
                 if (maxBytes < 64L * 1024 * 1024) return@withContext Result.failure(IllegalStateException(str(R.string.not_enough_free_storage)))
-                runCatching { Timeshift.start(ch.url, playlistUrl.orEmpty(), dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong()) }
+                runCatching { Timeshift.start(ch.url, playlistUrl.orEmpty(), ch.userAgent, ch.referrer, dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong()) }
             }
             val t = started.getOrElse { e ->
-                _ui.update { it.copy(timeshift = null, paused = false, message = str(R.string.timeshift_not_possible, e.message)) }
-                playAt(_ui.value.groupIndex, _ui.value.index)
+                _ui.update { it.copy(timeshift = null, paused = false) }
+                playAt(_ui.value.groupIndex, _ui.value.index, message = str(R.string.timeshift_not_possible, e.message))
                 return@launch
             }
             timeshift = t
 
             while (true) {
-                val st = withContext(Dispatchers.IO) { t.status() }
+                val st = withContext(Dispatchers.IO) { t.statusOrNull() } ?: return@launch
                 if (!st.recording) {
-                    _ui.update { it.copy(message = str(R.string.timeshift_ended, st.error ?: "Verbindung weg")) }
-                    goLive()
+                    goLive(str(R.string.timeshift_ended, st.error ?: str(R.string.connection_gone)))
                     return@launch
                 }
                 val p = _engine.value?.player
@@ -276,9 +291,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun resumeTimeshift() {
         val t = timeshift ?: return
-        viewModelScope.launch {
+        if (resumeJob?.isActive == true) return
+        resumeJob = viewModelScope.launch {
             repeat(60) {
-                val st = withContext(Dispatchers.IO) { t.status() }
+                val st = withContext(Dispatchers.IO) { t.statusOrNull() } ?: return@launch
                 if (st.segments >= 1u) {
                     _engine.value?.playTimeshift(st.playlist)
                     _ui.update { u -> u.copy(paused = false, timeshift = u.timeshift?.copy(waiting = false)) }
@@ -291,15 +307,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun goLive() {
+    private fun Timeshift.statusOrNull(): TimeshiftStatus? = try { status() } catch (_: IllegalStateException) { null }
+
+    fun goLive(message: String? = null) {
         stopTimeshift()
         val s = _ui.value
-        if (s.channel != null && s.vod == null) playAt(s.groupIndex, s.index)
+        if (s.channel != null && s.vod == null) playAt(s.groupIndex, s.index, message = message)
     }
 
     private fun stopTimeshift() {
         tsJob?.cancel()
         tsJob = null
+        resumeJob?.cancel()
+        resumeJob = null
         val t = timeshift
         timeshift = null
         if (t != null) viewModelScope.launch(Dispatchers.IO) { t.stop(); t.close() }
@@ -352,7 +372,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             playlistUrl = url
             previous = null
             stopTimeshift()
-            _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p)
+            _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p, sleepEndsAtMs = _ui.value.sleepEndsAtMs)
             ensureEngine(settings)
             if (candidates.isEmpty()) return@launch playVod(p, startMs)
 
@@ -367,14 +387,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
             if (!_ui.value.active || _ui.value.vod != p) return@launch
             if (found == null) {
-                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = str(R.string.variants_tried, firstError ?: "Archiv nicht erreichbar", candidates.size)), message = null) }
+                _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = str(R.string.variants_tried, firstError ?: str(R.string.archive_unreachable), candidates.size)), message = null) }
             } else {
                 playVod(p.copy(url = found), startMs)
             }
         }
     }
 
-    private fun playVod(p: VodPlayback, startMs: Long) {
+    private fun playVod(p: VodPlayback, startMs: Long, message: String? = null, startPaused: Boolean = false) {
         playJob?.cancel()
         playJob = viewModelScope.launch {
             val engine = _engine.value ?: return@launch
@@ -382,7 +402,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { store.channelPrefs(p.prefsKey) }.getOrDefault(ChannelPrefs(false, 0, null, null))
             }
             val secret = withContext(Dispatchers.IO) { runCatching { store.vodCategoryProtected(p.item.kind, p.item.category) }.getOrDefault(false) }
-            _ui.update { it.copy(vod = p, prefs = prefs, channelProtected = secret, canProtect = false, overlay = Overlay.INFO, message = null, paused = false, nextUpSecs = null, nextUpDismissed = false) }
+            _ui.update { it.copy(vod = p, prefs = prefs, channelProtected = secret, canProtect = false, overlay = Overlay.INFO, message = message, paused = startPaused, nextUpSecs = null, nextUpDismissed = false) }
             val src = try {
                 prepareStream(p.url, playlistUrl.orEmpty(), null, null)
             } catch (e: CoreException) {
@@ -394,6 +414,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             applyTrackPrefs(engine, prefs)
             engine.onEnded = { onVodEnded() }
             engine.play(src, vod = true, startMs = startMs)
+            if (startPaused) engine.player.playWhenReady = false
             progressJob?.cancel()
             progressJob = viewModelScope.launch {
                 var n = 0
@@ -426,8 +447,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             close()
             return
         }
-        playVod(v.copy(episode = next, url = next.url), 0)
-        _ui.update { it.copy(message = str(R.string.next_episode, next.title)) }
+        playVod(v.copy(episode = next, url = next.url), 0, message = str(R.string.next_episode, next.title))
     }
 
     private fun updateNextUp() {
@@ -508,7 +528,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         emptyList()
     }
 
-    private fun playAt(groupIndex: Int, index: Int, preloaded: List<Channel>? = null) {
+    private fun playAt(groupIndex: Int, index: Int, preloaded: List<Channel>? = null, message: String? = null, settleMs: Long = 0) {
         stopTimeshift()
         playJob?.cancel()
         playJob = viewModelScope.launch {
@@ -535,10 +555,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     groupIndex = groupIndex, channels = channels, index = idx, prefs = prefs,
                     channelProtected = isProtected, canProtect = canProtect,
                     listGroupIndex = groupIndex, listChannels = channels,
-                    overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = null, paused = false,
+                    overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = message, paused = false,
                 )
             }
             if (channels !== cur.channels) refreshNowNext()
+            if (settleMs > 0) delay(settleMs)
             playChannel(ch, prefs, g.favorites)
         }
     }
@@ -557,6 +578,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         engine.play(src)
         withContext(Dispatchers.IO) {
             runCatching { store.setLastPlayed(LastPlayed(ch.url, ch.group, fromFavorites)) }
+        }
+        delay(RECENT_AFTER_MS)
+        withContext(Dispatchers.IO) {
             runCatching { store.addRecent(ch.url) }
             _recent.value = runCatching { store.recentChannels() }.getOrDefault(_recent.value)
         }
@@ -620,7 +644,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val s = _ui.value
         if (s.channels.isEmpty()) return
         val d = if (s.settings.reverseZapping) -delta else delta
-        playAt(s.groupIndex, Math.floorMod(s.index + d, s.channels.size))
+        val now = SystemClock.elapsedRealtime()
+        val settle = if (now - lastZapMs < FAST_ZAP_MS) FAST_ZAP_MS else 0L
+        lastZapMs = now
+        playAt(s.groupIndex, Math.floorMod(s.index + d, s.channels.size), settleMs = settle)
     }
 
     fun lastChannel() {
@@ -838,6 +865,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun onAppStop() {
         val e = _engine.value ?: return
         stoppedInBackground = true
+        pausedInBackground = _ui.value.paused
 
         stopTimeshift()
         if (_ui.value.vod != null) {
@@ -851,7 +879,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (!stoppedInBackground) return
         stoppedInBackground = false
         val s = _ui.value
-        if (s.active && s.vod != null) playVod(s.vod, vodResumeMs)
+        if (s.active && s.vod != null) playVod(s.vod, vodResumeMs, startPaused = pausedInBackground)
         else if (s.active) playAt(s.groupIndex, s.index)
     }
 

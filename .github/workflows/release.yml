@@ -16,6 +16,7 @@ env:
   EXPECTED_CERT_SHA256: c3b7b238df8cc4c7be425afb61c80a2719fc97a9c31c61488e6eacc850df7819
   NDK_VERSION: 28.2.13676358
   CARGO_NDK_VERSION: 4.1.2
+  RUST_VERSION: 1.97.0
 
 jobs:
   release:
@@ -52,7 +53,8 @@ jobs:
 
       - name: Rust-Ziele und cargo-ndk
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
           rustup target add aarch64-linux-android armv7-linux-androideabi
           cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
 
@@ -64,7 +66,7 @@ jobs:
 
       - name: Rust-Tests
         working-directory: rust
-        run: cargo test -p iptv-core
+        run: cargo test --locked -p iptv-core
 
       - name: Signierte Release-APK bauen
         working-directory: android

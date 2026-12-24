@@ -313,7 +313,7 @@ fn fallback_name(url: &str) -> String {
         .next()
         .unwrap_or(url);
     let n = clean_text(tail, MAX_NAME_LEN);
-    if n.is_empty() { "Unbenannt".to_string() } else { n }
+    if n.is_empty() { t("Unbenannt", "Untitled") } else { n }
 }
 
 fn parse_extinf(rest: &str) -> PendingInfo {

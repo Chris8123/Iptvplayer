@@ -1,5 +1,7 @@
 package de.iptvplayer.app.media
 
+import java.io.ByteArrayInputStream
+import android.media.ExifInterface
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -66,9 +68,13 @@ object MediaImages {
             var n = 1
             while (maxOf(o.outWidth, o.outHeight) / n > maxDim) n *= 2
             val b = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = n })
-            b?.let { Loaded.Still(it) }
+            b?.let { rotate(Loaded.Still(it), exifOrientation(data)) }
         }
     }.getOrNull()
+
+    private fun exifOrientation(data: ByteArray): Int = runCatching {
+        ExifInterface(ByteArrayInputStream(data)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
     private fun rust(data: ByteArray, maxDim: Int): Loaded? = runCatching {
         val d = mediaDecodeImage(data, maxDim.toUInt())

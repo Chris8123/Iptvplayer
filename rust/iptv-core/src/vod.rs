@@ -1102,7 +1102,7 @@ pub fn series_details_with(playlist_url: &str, series_id: &str, limits: &FetchLi
             let ei = e.get("info").filter(|i| i.is_object()).unwrap_or(&empty);
             let ext = clean_ext(v_str(e, &["container_extension"], 8).as_deref(), "mp4");
             by_season.entry(season).or_default().push(Episode {
-                title: v_str(e, &["title"], MAX_NAME).map_or_else(|| format!("Folge {number}"), |t| crate::display::episode_title(&t, number)),
+                title: v_str(e, &["title"], MAX_NAME).map_or_else(|| tf("Folge {n}", "Episode {n}", &[("n", &number)]), |t| crate::display::episode_title(&t, number)),
                 plot: v_str(ei, &["plot", "overview"], MAX_PLOT),
                 duration_secs: v_duration(ei),
                 image: v_img(ei, &["movie_image", "cover_big"]),
@@ -1119,7 +1119,7 @@ pub fn series_details_with(playlist_url: &str, series_id: &str, limits: &FetchLi
         .take(MAX_SEASONS)
         .map(|(n, mut eps)| {
             eps.sort_by_key(|e| e.number);
-            Season { number: n, name: names.remove(&n).unwrap_or_else(|| format!("Staffel {n}")), episodes: eps }
+            Season { number: n, name: names.remove(&n).unwrap_or_else(|| tf("Staffel {n}", "Season {n}", &[("n", &n)])), episodes: eps }
         })
         .collect();
     let name = v_str(info, &["name"], MAX_NAME).unwrap_or_default();

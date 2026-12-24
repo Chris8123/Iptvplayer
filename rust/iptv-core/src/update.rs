@@ -130,6 +130,7 @@ fn limits(max_bytes: u64, total: Duration) -> FetchLimits {
         max_redirects: MAX_REDIRECTS,
         connect_timeout: Duration::from_secs(15),
         total_timeout: total,
+        idle_timeout: None,
         block_local: false,
         user_agent: None,
     }
@@ -160,7 +161,7 @@ fn open(agent: &Agent, src: &Source, start: &str, accept: &str, max_bytes: u64) 
             .get(url.as_str())
             .header("Accept", accept)
             .call()
-            .map_err(|e| err(format!("Update: Netzwerkfehler ({})", kind(&e))))?;
+            .map_err(|e| err(tf("Update: Netzwerkfehler ({reason})", "Update: network error ({reason})", &[("reason", &kind(&e))])))?;
         let status = resp.status().as_u16();
         if (300..400).contains(&status) {
             let loc = resp

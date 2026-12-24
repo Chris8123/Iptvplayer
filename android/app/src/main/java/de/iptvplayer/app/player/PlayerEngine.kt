@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import androidx.media3.common.AudioAttributes
+import de.iptvplayer.app.IptvApp
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import android.content.Context
@@ -91,6 +93,7 @@ class PlayerEngine(
     var reconnects: Int = 0; private set
 
     private val handler = Handler(Looper.getMainLooper())
+    private val defaultUserAgent = "IPTVPlayer/" + (context.applicationContext as IptvApp).updater.currentVersion
     private var source: StreamSource? = null
     private var forceHls = false
     private var audioFallback = false
@@ -194,6 +197,8 @@ class PlayerEngine(
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
             .setMediaSourceFactory(mediaSources)
+            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .build()
             .also { p ->
                 p.addListener(listener)
@@ -234,7 +239,7 @@ class PlayerEngine(
     }
 
     private val stableRunnable = Runnable { attempt = 0 }
-    private val stallRunnable = Runnable { if (!released && source != null) scheduleReconnect(str(R.string.stream_stalled)) }
+    private val stallRunnable = Runnable { if (!released && source != null && player.playWhenReady) scheduleReconnect(str(R.string.stream_stalled)) }
     private val reconnectRunnable = Runnable { startSource(keepAttempt = true) }
 
     private val listener = object : Player.Listener {
@@ -331,7 +336,7 @@ class PlayerEngine(
         handler.removeCallbacks(drainWatch)
         bufferPeakMs = 0
         handler.postDelayed(drainWatch, DRAIN_CHECK_MS)
-        dataSourceFactory.setUserAgent(src.userAgent ?: USER_AGENT)
+        dataSourceFactory.setUserAgent(src.userAgent ?: defaultUserAgent)
         dataSourceFactory.setDefaultRequestProperties(src.referrer?.let { mapOf("Referer" to it) } ?: emptyMap())
         val item = MediaItem.Builder()
             .setUri(src.url)
@@ -380,7 +385,6 @@ class PlayerEngine(
     }
 
     companion object {
-        const val USER_AGENT = "IPTVPlayer/0.3"
         private const val BLOCKED_REDIRECT = "blocked_redirect"
         private const val BLOCKED_TARGET = "blocked_target"
 
