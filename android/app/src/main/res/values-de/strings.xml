@@ -573,4 +573,7 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="notice_sample_heating">Heizung</string>
     <string name="notice_current">jetzt %1$s</string>
     <string name="notice_replay">Kurz davor</string>
+    <string name="connection_details">Verbindungsdaten</string>
+    <string name="notice_position">Position</string>
+    <string name="notice_size">Größe</string>
 </resources>

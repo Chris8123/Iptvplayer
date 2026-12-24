@@ -15,11 +15,10 @@ Das Mosquitto-Add-on akzeptiert HA-Benutzer automatisch als MQTT-Login.
 
 ## 2. App einstellen
 
-App → Zahnrad → **Smart Home → Home Assistant (MQTT)**
+App → Zahnrad → **Smart Home → Verbindungsdaten**
 
 | Feld | Wert |
 |---|---|
-| Verbindung | an |
 | Broker | IP deines Home Assistant, z. B. `192.168.1.10` (oder `homeassistant.local`) |
 | Port | `1883` (ohne TLS) bzw. `8883` (mit TLS) |
 | Benutzer / Passwort | aus Schritt 1 |
@@ -97,7 +96,7 @@ Weitere Ideen: Licht dimmen, wenn `sensor.iptvplayer_status` auf `playing` geht;
 ## 5a. Hinweise im Bild (ab 0.12.0)
 
 Ein Hinweis erscheint über dem laufenden Bild und verschwindet von selbst. Er nimmt
-keinen Fokus, die Fernbedienung bedient weiter die App. Position und Größe stehen unter *Einstellungen → Smart Home*,
+keinen Fokus, die Fernbedienung bedient weiter die App. Position und Größe stehen unter *Einstellungen → Smart Home → Hinweise im Bild*,
 dort gibt es auch ein Beispiel. Bis zu drei Hinweise stehen untereinander. Hinweise erscheinen nur, wenn die App
 sichtbar ist; mit `important` werden sie bis zu 30 Minuten lang nachgereicht.
 

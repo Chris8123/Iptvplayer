@@ -571,4 +571,7 @@
     <string name="notice_sample_heating">Ngrohja</string>
     <string name="notice_current">tani %1$s</string>
     <string name="notice_replay">Pak më parë</string>
+    <string name="connection_details">Të dhënat e lidhjes</string>
+    <string name="notice_position">Pozicioni</string>
+    <string name="notice_size">Madhësia</string>
 </resources>

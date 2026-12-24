@@ -571,4 +571,7 @@
     <string name="notice_sample_heating">Isıtma</string>
     <string name="notice_current">şu an %1$s</string>
     <string name="notice_replay">Az önce</string>
+    <string name="connection_details">Bağlantı bilgileri</string>
+    <string name="notice_position">Konum</string>
+    <string name="notice_size">Boyut</string>
 </resources>

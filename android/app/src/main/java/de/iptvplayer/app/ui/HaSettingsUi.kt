@@ -1,5 +1,8 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.OutlinedButton
 import de.iptvplayer.app.ha.NoticeSize
 import de.iptvplayer.app.ha.NoticePlace
@@ -56,6 +59,81 @@ internal fun haSummary(): String {
 
 @Composable
 internal fun HaSettingsPage(onDone: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf("") }
+    var last by rememberSaveable { mutableStateOf("enabled") }
+    when (page) {
+        "notices" -> HaNoticePage { page = "" }
+        "connection" -> HaConnectionPage { page = "" }
+        else -> HaMenu(last, onOpen = { last = it; page = it }, onDone)
+    }
+}
+
+@Composable
+private fun HaHeader(title: String, onDone: () -> Unit) {
+    BackHandler(onBack = onDone)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+@Composable
+private fun HaMenu(last: String, onOpen: (String) -> Unit, onDone: () -> Unit) {
+    val ha = (LocalContext.current.applicationContext as IptvApp).homeAssistant
+    val status by ha.status.collectAsStateWithLifecycle()
+    val style by ha.style.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf<HaSettings?>(null) }
+    LaunchedEffect(Unit) { saved = withContext(Dispatchers.IO) { ha.settings() } }
+    val s = saved ?: return
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    fun entry(key: String) = if (key == last) Modifier.focusRequester(focus) else Modifier
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
+        HaHeader(str(R.string.smart_home), onDone)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FocusRow(onClick = {
+                val next = s.copy(enabled = !s.enabled)
+                saved = next
+                if (next.enabled && next.host.isBlank()) onOpen("connection") else scope.launch(Dispatchers.IO) { ha.save(next, null) }
+            }, modifier = entry("enabled")) {
+                Column(Modifier.weight(1f)) {
+                    Text(str(R.string.connection_to_home_assistant), style = MaterialTheme.typography.bodyLarge)
+                    Text(str(R.string.status, status), style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
+                }
+                Switch(checked = s.enabled, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
+            }
+            SettingsEntry(str(R.string.notices_on_screen), "${style.place.label} · ${style.size.label}", entry("notices")) { onOpen("notices") }
+            SettingsEntry(str(R.string.connection_details), s.host.ifBlank { str(R.string.home_assistant_mqtt) }, entry("connection")) { onOpen("connection") }
+        }
+    }
+}
+
+@Composable
+private fun HaNoticePage(onDone: () -> Unit) {
+    val ha = (LocalContext.current.applicationContext as IptvApp).homeAssistant
+    val style by ha.style.collectAsStateWithLifecycle()
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HaHeader(str(R.string.notices_on_screen), onDone)
+        Text(str(R.string.notice_position), style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NoticePlace.entries.forEach { p ->
+                FilterChip(selected = style.place == p, onClick = { ha.setStyle(style.copy(place = p)) }, label = { Text(p.label) },
+                    modifier = if (p == NoticePlace.entries.first()) Modifier.focusRequester(first) else Modifier)
+            }
+        }
+        Text(str(R.string.notice_size), style = MaterialTheme.typography.labelMedium, color = AppColors.accent)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NoticeSize.entries.forEach { z -> FilterChip(selected = style.size == z, onClick = { ha.setStyle(style.copy(size = z)) }, label = { Text(z.label) }) }
+        }
+        OutlinedButton(onClick = ha::showSample) { Text(str(R.string.notice_show_sample)) }
+    }
+}
+
+@Composable
+private fun HaConnectionPage(onDone: () -> Unit) {
     val ha = (LocalContext.current.applicationContext as IptvApp).homeAssistant
     val status by ha.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -64,7 +142,6 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { loaded = ha.settings(); hasPassword = ha.hasPassword() }
     }
-    BackHandler(onBack = onDone)
     val init = loaded ?: return
     var s by remember(init) { mutableStateOf(init) }
     var port by remember(init) { mutableStateOf(init.port.toString()) }
@@ -73,18 +150,10 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
     val (exit, exitActions) = rememberTextFieldExit()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), onClick = onDone)
-            Text(str(R.string.home_assistant_mqtt), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 4.dp))
-        }
+        HaHeader(str(R.string.connection_details), onDone)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(str(R.string.status, status), color = AppColors.textDim, style = MaterialTheme.typography.bodySmall)
 
-            FocusRow(onClick = { s = s.copy(enabled = !s.enabled) }) {
-                Text(str(R.string.connection_to_home_assistant), Modifier.weight(1f).padding(start = 8.dp))
-                Switch(checked = s.enabled, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
-            }
             Text(
                 str(R.string.the_app_only_connects_outbound),
                 style = MaterialTheme.typography.bodySmall, color = AppColors.textDim,
@@ -126,7 +195,7 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
             OutlinedTextField(s.deviceName, { s = s.copy(deviceName = it.take(40)) }, label = { Text(str(R.string.device_name_in_home_assistant)) },
                 placeholder = { Text("Fernvio") }, singleLine = true, keyboardActions = exitActions, modifier = Modifier.fillMaxWidth().then(exit))
             Button(onClick = {
-                val save = s.copy(port = port.toIntOrNull() ?: 0)
+                val save = s.copy(enabled = true, port = port.toIntOrNull() ?: 0)
                 val pw = when {
                     password.isNotEmpty() -> password
                     clearPassword -> ""
@@ -139,15 +208,6 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                     clearPassword = false
                 }
             }) { Text(str(R.string.save_and_connect)) }
-            val style by ha.style.collectAsStateWithLifecycle()
-            Text(str(R.string.notices_on_screen), style = MaterialTheme.typography.labelMedium, color = AppColors.accent, modifier = Modifier.padding(top = 10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NoticePlace.entries.forEach { p -> FilterChip(selected = style.place == p, onClick = { ha.setStyle(style.copy(place = p)) }, label = { Text(p.label) }) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NoticeSize.entries.forEach { z -> FilterChip(selected = style.size == z, onClick = { ha.setStyle(style.copy(size = z)) }, label = { Text(z.label) }) }
-            }
-            OutlinedButton(onClick = ha::showSample) { Text(str(R.string.notice_show_sample)) }
             Spacer(Modifier.height(24.dp))
         }
     }

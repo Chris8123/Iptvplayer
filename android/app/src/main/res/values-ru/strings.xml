@@ -571,4 +571,7 @@
     <string name="notice_sample_heating">Отопление</string>
     <string name="notice_current">сейчас %1$s</string>
     <string name="notice_replay">Чуть раньше</string>
+    <string name="connection_details">Данные подключения</string>
+    <string name="notice_position">Положение</string>
+    <string name="notice_size">Размер</string>
 </resources>
