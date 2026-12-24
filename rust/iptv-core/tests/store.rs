@@ -267,7 +267,7 @@ fn channel_prefs_favorites_and_settings() {
     assert_eq!(store.favorites().unwrap().len(), 1);
 
     assert_eq!(store.player_settings().unwrap(), PlayerSettings::default());
-    let s = PlayerSettings { prefer_software_decoder: true, buffer_profile: 200, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true };
+    let s = PlayerSettings { prefer_software_decoder: true, buffer_profile: 200, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true, match_frame_rate: false };
     store.set_player_settings(s).unwrap();
     assert_eq!(store.player_settings().unwrap().buffer_profile, 2, "Profil wird begrenzt");
     for mode in 0..=4u8 {
@@ -276,7 +276,7 @@ fn channel_prefs_favorites_and_settings() {
     }
     store.set_player_settings(PlayerSettings { aspect_mode: 99, ..PlayerSettings::default() }).unwrap();
     assert_eq!(store.player_settings().unwrap().aspect_mode, 4, "Bildformat wird begrenzt");
-    store.set_player_settings(PlayerSettings { prefer_software_decoder: true, buffer_profile: 2, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true }).unwrap();
+    store.set_player_settings(PlayerSettings { prefer_software_decoder: true, buffer_profile: 2, aspect_mode: 2, reverse_zapping: true, resume_last_channel: true, match_frame_rate: false }).unwrap();
 
     assert_eq!(store.last_played().unwrap(), None);
     let last = LastPlayed { url: news.clone(), group: None, from_favorites: true };
@@ -485,7 +485,9 @@ fn xtream_epg_falls_back_to_api_per_channel() {
     assert!(!note.contains("geheim") && !note.contains("127.0.0.1"), "keine URL/Zugangsdaten: {note}");
     let nn = store.now_next(vec!["erste.de".into()], unix_now()).unwrap();
     assert_eq!(nn[0].current.as_ref().unwrap().title, "Tagesschau");
-    assert_eq!(nn[0].current.as_ref().unwrap().description.as_deref(), Some("Nachrichten mit Umbruch"));
+    assert_eq!(nn[0].current.as_ref().unwrap().description, None, "Beschreibung nur auf Abruf");
+    let now = unix_now();
+    assert_eq!(store.programmes("erste.de".into(), now, now + 1).unwrap()[0].description.as_deref(), Some("Nachrichten mit Umbruch"));
     assert_eq!(nn[0].next.as_ref().unwrap().title, "Tatort");
 
     let again = store.epg_summary().unwrap().unwrap();
@@ -1239,4 +1241,59 @@ fn guide_keeps_past_programmes_for_archive_channels() {
     assert_eq!(load().programmes, 5);
     assert_eq!(titles("ard"), ["vorgestern", "neu", "gleich"], "Vergangenes bleibt über den Neuimport, Überschneidungen ersetzt");
     assert_eq!(titles("zdf"), ["neu", "gleich"]);
+}
+
+#[test]
+fn channel_search_numbers_and_m3u_catchup() {
+    let port = server(|p| {
+        if p.starts_with("/liste") {
+            ok("#EXTM3U catchup=\"shift\" catchup-days=\"3\"\n\
+                #EXTINF:-1 group-title=\"DE\" tvg-chno=\"5\",Das Erste HD\nhttp://h.example/1.ts\n\
+                #EXTINF:-1 group-title=\"DE\",ZDF\nhttp://h.example/2.ts\n\
+                #EXTINF:-1 group-title=\"Kino\" tvg-chno=\"2\",Erstes Kino\nhttp://h.example/3.ts\n\
+                #EXTINF:-1 group-title=\"Kino\" catchup=\"default\" catchup-source=\"http://evil.example/live/{U}/{P}/{utc}.ts\",Böser Sender\nhttp://h.example/4.ts\n")
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/liste.m3u"), &limits()).unwrap();
+    let names = |q: &str, hidden: &[&str]| {
+        store.search_channels(q.into(), hidden.iter().map(|h| h.to_string()).collect(), 50).unwrap().into_iter().map(|c| c.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names("erste", &[]), ["Erstes Kino", "Das Erste HD"], "Wortanfang zuerst");
+    assert_eq!(names("das erste", &["Kino"]), ["Das Erste HD"]);
+    assert_eq!(names("boeser", &[]), ["Böser Sender"], "Umlaut");
+    assert!(names("' OR 1=1 --", &[]).is_empty() && names("%", &[]).is_empty() && names("", &[]).is_empty());
+
+    let groups = vec![Some("DE".to_string()), Some("Kino".to_string())];
+    let at = |n: u32| store.locate_number(n, groups.clone(), vec![2, 2]).unwrap().map(|p| (p.group_index, p.index));
+    assert_eq!(at(5), Some((0, 0)), "eigene Nummer");
+    assert_eq!(at(2), Some((1, 0)), "eigene Nummer geht vor Position");
+    assert_eq!(at(4), Some((1, 1)), "ohne eigene Nummer zählt die Position");
+    assert_eq!(at(1), None, "Platz 1 trägt eine andere Nummer");
+    assert_eq!(at(99), None);
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let urls = |u: &str| store.catchup_urls(u.into(), now - 7200, now + 600, 0).unwrap();
+    assert!(urls("http://h.example/2.ts")[0].starts_with(&format!("http://h.example/2.ts?utc={}&lutc=", now - 7200)));
+    assert_eq!(store.archive_days(vec!["http://h.example/2.ts".into(), "http://h.example/4.ts".into()]).unwrap(), [3, 0]);
+    assert!(urls("http://h.example/4.ts").is_empty(), "Quelle mit Zugangsdaten-Platzhalter wird verworfen");
+}
+
+#[test]
+fn counts_match_lists() {
+    use iptv_core::store::ChannelPrefs;
+    let port = server(|_| ok("#EXTM3U\n#EXTINF:-1,A\nhttp://h.example/1.ts\n#EXTINF:-1,A2\nhttp://h.example/1.ts\n#EXTINF:-1,B\nhttp://h.example/2.ts\n"));
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/l"), &limits()).unwrap();
+    for u in ["http://h.example/1.ts", "http://h.example/2.ts", "http://weg.example/3.ts"] {
+        store.set_channel_prefs(u.into(), ChannelPrefs { favorite: true, ..Default::default() }).unwrap();
+        store.add_recent(u.into()).unwrap();
+    }
+    assert_eq!(store.favorites_count().unwrap() as usize, store.favorites().unwrap().len());
+    assert_eq!(store.recent_count().unwrap() as usize, store.recent_channels().unwrap().len());
+    assert_eq!(store.recent_count().unwrap(), 2);
 }

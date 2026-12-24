@@ -655,7 +655,7 @@ mod tests {
                     hidden_series: vec!["X".into()],
                     data: UserData {
                         group_order: vec!["A".into(), "B".into()],
-                        player: Some(PlayerSettings { prefer_software_decoder: true, buffer_profile: 2, aspect_mode: 1, reverse_zapping: true, resume_last_channel: true }),
+                        player: Some(PlayerSettings { prefer_software_decoder: true, buffer_profile: 2, aspect_mode: 1, reverse_zapping: true, resume_last_channel: true, match_frame_rate: false }),
                         lipsync: Some(GlobalAudioDelay { enabled: true, ms: 120 }),
                         last: Some(LastPlayed { url: "http://x/1".into(), group: Some("A".into()), from_favorites: true }),
                         epg_url: Some("https://epg.example/guide.xml.gz".into()),

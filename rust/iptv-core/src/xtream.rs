@@ -343,6 +343,7 @@ impl StreamState<'_> {
             logo: s.stream_icon.and_then(|v| validate_logo_url(&v)),
             user_agent: None,
             referrer: None,
+            number: None,
         };
         let archive = match s.tv_archive.as_ref().and_then(Id::digits).as_deref() {
             Some("1") => s.tv_archive_duration.as_ref().and_then(Id::digits).and_then(|d| d.parse::<u32>().ok()).unwrap_or(0).min(MAX_ARCHIVE_DAYS),

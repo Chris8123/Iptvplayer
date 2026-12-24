@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS vitem (
     added INTEGER, ext TEXT, plot TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS vitem_ext ON vitem (kind, ext_id);
 CREATE INDEX IF NOT EXISTS vitem_cat ON vitem (cat, id);
+CREATE INDEX IF NOT EXISTS vitem_added ON vitem (kind, added);
 ";
 
 pub(crate) const JSON_GUARD_MSG: &str = "JSON-Text zu lang";
@@ -420,6 +421,7 @@ fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<VodItem> {
     })
 }
 
+const SHOWN: &str = "(c.name IS NULL OR c.name NOT IN (SELECT value FROM json_each(?2)))";
 const ITEM_COLUMNS: &str = "i.kind, i.ext_id, i.name, i.poster, i.year, i.rating, c.name, i.plot, i.ext";
 
 fn fix_item(mut it: VodItem) -> VodItem {
@@ -535,38 +537,22 @@ impl PlaylistStore {
                     .prepare_cached(&format!(
 
                         "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
-                         WHERE i.kind = ?1 AND c.name = ?2 ORDER BY {order} LIMIT ?3 OFFSET ?4"
+                         WHERE +i.kind = ?1 AND c.name = ?2 ORDER BY {order} LIMIT ?3 OFFSET ?4"
                     ))
                     .map_err(db_err)?;
                 let rows = st.query_map(params![kind.code(), cat, limit, offset], row_to_item).map_err(db_err)?;
                 rows.collect::<Result<_, _>>().map_err(db_err)?
             }
             None => {
-                let hidden: std::collections::HashSet<String> = hidden.into_iter().collect();
+                let hidden = serde_json::to_string(&hidden).map_err(|_| CoreError::InvalidUrl)?;
                 let mut st = db
                     .prepare_cached(&format!(
                         "SELECT {ITEM_COLUMNS} FROM vitem i LEFT JOIN vcat c ON c.id = i.cat
-                         WHERE i.kind = ?1 ORDER BY {order}"
+                         WHERE i.kind = ?1 AND {SHOWN} ORDER BY {order} LIMIT ?3 OFFSET ?4"
                     ))
                     .map_err(db_err)?;
-                let rows = st.query_map(params![kind.code()], row_to_item).map_err(db_err)?;
-                let mut out = Vec::new();
-                let mut skip = offset as usize;
-                for r in rows {
-                    let it = r.map_err(db_err)?;
-                    if it.category.as_ref().is_some_and(|c| hidden.contains(c)) {
-                        continue;
-                    }
-                    if skip > 0 {
-                        skip -= 1;
-                        continue;
-                    }
-                    out.push(it);
-                    if out.len() >= limit as usize {
-                        break;
-                    }
-                }
-                out
+                let rows = st.query_map(params![kind.code(), hidden, limit, offset], row_to_item).map_err(db_err)?;
+                rows.collect::<Result<_, _>>().map_err(db_err)?
             }
         };
         Ok(items.into_iter().map(fix_item).collect())
@@ -616,33 +602,22 @@ impl PlaylistStore {
             let mut st = db
                 .prepare_cached(&format!(
                     "SELECT {ITEM_COLUMNS} FROM vcat c CROSS JOIN vitem i ON i.cat = c.id
-                     WHERE i.kind = ?1 AND c.name = ?3 AND i.search LIKE '%' || ?2 || '%'
+                     WHERE +i.kind = ?1 AND c.name = ?3 AND i.search LIKE '%' || ?2 || '%'
                      ORDER BY (i.search LIKE ?2 || '%') DESC, i.id LIMIT ?4"
                 ))
                 .map_err(db_err)?;
             let rows = st.query_map(params![kind.code(), key, cat, limit as i64], row_to_item).map_err(db_err)?;
             return rows.map(|r| r.map(fix_item)).collect::<Result<_, _>>().map_err(db_err);
         }
-        let hidden: std::collections::HashSet<String> = hidden.into_iter().collect();
+        let hidden = serde_json::to_string(&hidden).map_err(|_| CoreError::InvalidUrl)?;
         let mut st = db
             .prepare_cached(&format!(
                 "SELECT {ITEM_COLUMNS} FROM vitem i LEFT JOIN vcat c ON c.id = i.cat
-                 WHERE i.kind = ?1 AND i.search LIKE '%' || ?2 || '%' ORDER BY (i.search LIKE ?2 || '%') DESC, i.id"
+                 WHERE i.kind = ?1 AND {SHOWN} AND i.search LIKE '%' || ?3 || '%' ORDER BY (i.search LIKE ?3 || '%') DESC, i.id LIMIT ?4"
             ))
             .map_err(db_err)?;
-        let rows = st.query_map(params![kind.code(), key], row_to_item).map_err(db_err)?;
-        let mut out = Vec::new();
-        for r in rows {
-            let it = r.map_err(db_err)?;
-            if it.category.as_ref().is_some_and(|c| hidden.contains(c)) {
-                continue;
-            }
-            out.push(fix_item(it));
-            if out.len() >= limit {
-                break;
-            }
-        }
-        Ok(out)
+        let rows = st.query_map(params![kind.code(), hidden, key, limit as i64], row_to_item).map_err(db_err)?;
+        rows.map(|r| r.map(fix_item)).collect::<Result<_, _>>().map_err(db_err)
     }
 
     pub fn vod_set_favorite(&self, item: VodItem, favorite: bool) -> Result<(), CoreError> {

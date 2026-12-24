@@ -2,6 +2,7 @@ use crate::lang::t;
 use std::collections::HashMap;
 use std::io::BufRead;
 
+use crate::catchup::Catchup;
 use crate::sanitize::{clean_text, validate_logo_url, validate_stream_url};
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +30,7 @@ impl Default for Limits {
 pub const MAX_NAME_LEN: usize = 512;
 pub const MAX_GROUP_LEN: usize = 256;
 pub const MAX_ATTR_LEN: usize = 2048;
+pub const MAX_NUMBER: u32 = 99_999;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Channel {
@@ -40,6 +42,7 @@ pub struct Channel {
     pub logo: Option<String>,
     pub user_agent: Option<String>,
     pub referrer: Option<String>,
+    pub number: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -123,7 +126,7 @@ fn next_line<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -> std::io::R
 
 pub fn parse_reader<R: BufRead>(reader: R, limits: &Limits) -> Result<Playlist, StreamError> {
     let mut channels: Vec<Channel> = Vec::new();
-    let mut pl = parse_stream(reader, limits, |c| {
+    let mut pl = parse_stream(reader, limits, |c, _| {
         channels.push(c);
         true
     })?;
@@ -131,7 +134,7 @@ pub fn parse_reader<R: BufRead>(reader: R, limits: &Limits) -> Result<Playlist, 
     Ok(pl)
 }
 
-pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
+pub fn parse_stream<R: BufRead, F: FnMut(Channel, Option<Catchup>) -> bool>(
     mut reader: R,
     limits: &Limits,
     mut sink: F,
@@ -143,6 +146,7 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
     let mut saw_header = false;
     let mut saw_extinf = false;
     let mut epg_urls: Vec<String> = Vec::new();
+    let mut header_catchup: Option<Catchup> = None;
     let mut group_index: HashMap<Option<String>, usize> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
     let mut skipped: u32 = 0;
@@ -171,6 +175,7 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
             if let Some(rest) = strip_prefix_ci(line, "#EXTM3U") {
                 saw_header = true;
                 let attrs = parse_attributes(rest).0;
+                header_catchup = Catchup::from_attrs(&attrs, None);
                 for key in ["url-tvg", "x-tvg-url"] {
                     if let Some(v) = attrs.get(key) {
                         for u in v.split(',') {
@@ -221,6 +226,7 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
         }
 
         let info = pending.take().unwrap_or_default();
+        let (line, piped) = split_piped_headers(line);
         let Some(url) = validate_stream_url(line) else {
             skipped = skipped.saturating_add(1);
             continue;
@@ -259,6 +265,7 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
         };
         groups[group_slot].channel_count = groups[group_slot].channel_count.saturating_add(1);
 
+        let catchup = Catchup::from_attrs(&attrs, header_catchup.as_ref());
         let channel = Channel {
             name,
             url,
@@ -269,16 +276,17 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
                 .and_then(non_empty),
             tvg_name,
             logo: attrs.remove("tvg-logo").and_then(|v| validate_logo_url(&v)),
-            user_agent: info.user_agent.or_else(|| {
+            number: attrs.remove("tvg-chno").or_else(|| attrs.remove("channel-number")).and_then(|v| v.parse().ok()).filter(|n| (1..=MAX_NUMBER).contains(n)),
+            user_agent: piped.user_agent.or(info.user_agent).or_else(|| {
                 attrs
                     .remove("user-agent")
                     .map(|v| clean_text(&v, MAX_ATTR_LEN))
                     .and_then(non_empty)
             }),
-            referrer: info.referrer,
+            referrer: piped.referrer.or(info.referrer),
         };
         count += 1;
-        if !sink(channel) {
+        if !sink(channel, catchup) {
             truncated = true;
             break;
         }
@@ -292,6 +300,22 @@ pub fn parse_stream<R: BufRead, F: FnMut(Channel) -> bool>(
     }
 
     Ok(Playlist { epg_urls, groups, channels: Vec::new(), skipped_entries: skipped, truncated })
+}
+
+fn split_piped_headers(line: &str) -> (&str, PendingInfo) {
+    let mut info = PendingInfo::default();
+    let Some((url, rest)) = line.split_once('|').filter(|(_, r)| r.contains('=')) else { return (line, info) };
+    for pair in rest.split(['&', '|']) {
+        let Some((key, value)) = pair.split_once('=') else { continue };
+        let value = percent_encoding::percent_decode_str(value.trim().trim_matches('"')).decode_utf8_lossy();
+        let value = non_empty(clean_text(&value, MAX_ATTR_LEN));
+        match key.trim().to_ascii_lowercase().as_str() {
+            "user-agent" => info.user_agent = value,
+            "referer" | "referrer" => info.referrer = value,
+            _ => {}
+        }
+    }
+    (url.trim_end(), info)
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -562,5 +586,28 @@ mod tests {
         assert_eq!(pl.channels.len(), 100_000);
         assert_eq!(pl.groups.len(), 50);
         assert!(t.elapsed().as_secs() < 5, "Parser zu langsam: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn piped_headers_numbers_and_catchup() {
+        let text = "#EXTM3U catchup=\"shift\" catchup-days=\"5\"\n\
+            #EXTINF:-1 tvg-chno=\"101\",A\nhttp://h/a.ts|User-Agent=My%20Player%2F1&Referer=http://r/\n\
+            #EXTINF:-1 tvg-chno=\"0\" catchup=\"default\" catchup-days=\"99\" catchup-source=\"http://h/{utc}\",B\nhttp://h/b.ts|bild\n\
+            #EXTINF:-1 tvg-chno=\"x\" catchup-days=\"0\",C\nhttp://h/c.ts|User-Agent=a%0D%0AX-Evil: 1\n";
+        let mut got = Vec::new();
+        parse_stream(text.as_bytes(), &Limits::default(), |c, k| {
+            got.push((c, k));
+            true
+        })
+        .unwrap();
+        let (a, ka) = &got[0];
+        assert_eq!((a.url.as_str(), a.number), ("http://h/a.ts", Some(101)));
+        assert_eq!((a.user_agent.as_deref(), a.referrer.as_deref()), (Some("My Player/1"), Some("http://r/")));
+        assert_eq!(ka.as_ref().map(|k| (k.kind.as_str(), k.days)), Some(("shift", 5)));
+        let (b, kb) = &got[1];
+        assert_eq!((b.url.as_str(), b.number), ("http://h/b.ts|bild", None), "ohne Schlüssel bleibt die Adresse unverändert");
+        assert_eq!(kb.as_ref().map(|k| (k.kind.as_str(), k.days, k.source.as_deref())), Some(("default", 30, Some("http://h/{utc}"))));
+        assert!(got[2].1.is_none());
+        assert!(!got[2].0.user_agent.as_deref().unwrap().contains(['\r', '\n']), "keine Kopfzeilen-Einschleusung");
     }
 }

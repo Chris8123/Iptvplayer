@@ -115,6 +115,11 @@ fn bench_large_playlist_and_epg() {
             store.channels(g.clone(), 0, 1000).unwrap();
         }
     });
+    time("search_channels 300 000 Sender ×10", || {
+        for _ in 0..10 {
+            store.search_channels("gibt es nicht".into(), vec![], 200).unwrap();
+        }
+    });
     let all: Vec<Option<String>> = groups.iter().map(|g| g.name.clone()).collect();
     time("find_channel(alle 300 Gruppen, kein Treffer)", || store.find_channel("Gibt es nicht".into(), all).unwrap());
 
@@ -174,6 +179,11 @@ fn bench_vod_search_and_file_import() {
     });
     let m = time("vod_search eine Kategorie ×50", || {
         (0..50).map(|i| store.vod_search(VodKind::Movie, format!("nummer {}", 4_000 + i), Some(format!("Kategorie {}", (4_000 + i) % 200)), vec![], 300).unwrap().len()).sum::<usize>()
+    });
+    time("vod_items Alle, erste Seite ×50", || {
+        for _ in 0..50 {
+            assert_eq!(store.vod_items(VodKind::Movie, None, vec![], iptv_core::vod::VodSort::Added, 0, 500).unwrap().len(), 500);
+        }
     });
     println!("  → Treffer {n} (alle) / {m} (Kategorie)");
 

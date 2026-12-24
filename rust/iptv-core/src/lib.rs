@@ -1,3 +1,4 @@
+pub mod catchup;
 pub mod catrun;
 pub mod backup;
 pub mod display;
