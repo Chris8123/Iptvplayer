@@ -96,15 +96,13 @@ class BackupManager(private val app: IptvApp) {
     fun restore(doc: BackupDocument) {
         val reg = app.playlists
         val oldIds = reg.list().map { it.id }
-        val tooMany = oldIds.size + doc.playlists.size > MAX_PLAYLISTS
-        if (tooMany) oldIds.forEach(app::deletePlaylist)
         pinInit(File(app.noBackupFilesDir, "pin.json").path)
         pinRestore(doc.pin)
         val created = mutableListOf<UInt>()
         val idMap = HashMap<UInt, UInt>()
         try {
             for (p in doc.playlists) {
-                val entry = reg.add(p.name, p.kind)
+                val entry = reg.addRestored(p.name, p.kind)
                 created += entry.id
                 idMap[p.id] = entry.id
                 app.secureStore.savePlaylistSource(entry.id, p.source)
@@ -118,7 +116,7 @@ class BackupManager(private val app: IptvApp) {
             created.forEach { runCatching { app.deletePlaylist(it) } }
             throw e
         }
-        if (!tooMany) oldIds.forEach(app::deletePlaylist)
+        oldIds.forEach(app::deletePlaylist)
         app.activate(doc.active?.let { idMap[it] } ?: created.firstOrNull())
 
         doc.theme?.let { app.setTheme(ThemeVariant.fromId(it)) }
@@ -130,9 +128,5 @@ class BackupManager(private val app: IptvApp) {
                 h.password ?: "",
             )
         }
-    }
-
-    private companion object {
-        const val MAX_PLAYLISTS = 20
     }
 }

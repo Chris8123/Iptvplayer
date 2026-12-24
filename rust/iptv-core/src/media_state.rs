@@ -126,7 +126,7 @@ impl MediaLibrary {
 impl MediaLibrary {
     #[uniffi::constructor]
     pub fn new(path: String) -> Result<Arc<Self>, CoreError> {
-        let conn = open_or_recreate(&path, SCHEMA)?;
+        let conn = open_or_recreate(&path, SCHEMA, true)?;
         Ok(Arc::new(Self { conn: Mutex::new(conn) }))
     }
 

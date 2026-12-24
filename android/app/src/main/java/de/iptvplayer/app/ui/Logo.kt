@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import android.os.SystemClock
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -30,12 +31,22 @@ import de.iptvplayer.app.IptvApp
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
+private const val RETRY_AFTER_MS = 3 * 60_000L
+
 private object LogoMemory {
-    val bitmaps = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    class Entry(val image: ImageBitmap, val px: Int)
+
+    val bitmaps = object : LruCache<String, Entry>(48 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Entry) = value.image.width * value.image.height * 4
     }
 
-    val failed = LruCache<String, Boolean>(2000)
+    private val failed = LruCache<String, Long>(2000)
+
+    fun failedRecently(url: String): Boolean = failed.get(url)?.let { SystemClock.elapsedRealtime() - it < RETRY_AFTER_MS } == true
+
+    fun markFailed(url: String) {
+        failed.put(url, SystemClock.elapsedRealtime())
+    }
 
     val io = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
         Thread({
@@ -63,11 +74,11 @@ fun ChannelLogo(url: String?, name: String, size: Dp, modifier: Modifier = Modif
 private fun rememberCachedImage(url: String?, size: Dp): ImageBitmap? {
     val app = LocalContext.current.applicationContext as IptvApp
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val bitmap by key(url) { produceState(url?.let { LogoMemory.bitmaps.get(it) }, url) {
-        if (url == null || value != null || LogoMemory.failed.get(url) == true) return@produceState
+    val bitmap by key(url) { produceState(url?.let { LogoMemory.bitmaps.get(it)?.image }, url, px) {
+        if (url == null || (LogoMemory.bitmaps.get(url)?.px ?: 0) >= px || LogoMemory.failedRecently(url)) return@produceState
         val bmp = withContext(LogoMemory.io) { app.logoCache.load(url)?.let { decodeScaled(it, px) } }
-        if (bmp != null) LogoMemory.bitmaps.put(url, bmp) else LogoMemory.failed.put(url, true)
-        value = bmp
+        if (bmp != null) LogoMemory.bitmaps.put(url, LogoMemory.Entry(bmp, px)) else LogoMemory.markFailed(url)
+        if (bmp != null) value = bmp
     } }
     return bitmap
 }

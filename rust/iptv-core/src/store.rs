@@ -26,27 +26,19 @@ CREATE TABLE IF NOT EXISTS channel (
     tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT);
 CREATE INDEX IF NOT EXISTS channel_grp ON channel (grp, id);
 CREATE INDEX IF NOT EXISTS channel_url ON channel (url);
--- Nutzer-Einstellungen pro Sender. Schlüssel ist die gespeicherte (maskierte)
--- Stream-URL: Sie bleibt bei Xtream über Neuimporte hinweg gleich.
 CREATE TABLE IF NOT EXISTS channel_pref (
     url TEXT PRIMARY KEY, favorite_at INTEGER, audio_delay_ms INTEGER NOT NULL DEFAULT 0,
     audio_lang TEXT, subtitle_lang TEXT, name TEXT);
 CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- Catch-up: Sender (maskierte URL) mit Archiv beim Panel, Aufbewahrung in Tagen.
 CREATE TABLE IF NOT EXISTS archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);
--- Filme/Serien: Merkliste und Wiedergabeposition. Schlüssel m:/s:/e: + Panel-ID
--- (bleibt über Neuimporte gleich), `item` = Anzeige-Daten als JSON.
 CREATE TABLE IF NOT EXISTS vod_pref (
     key TEXT PRIMARY KEY, kind INTEGER NOT NULL, item TEXT NOT NULL, episode TEXT,
     position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
     watched_at INTEGER, favorite_at INTEGER);
--- Erinnerungen an Sendungen (Home Assistant / Hinweis in der App).
 CREATE TABLE IF NOT EXISTS reminder (
     url TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     channel TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (url, start));
--- Zuletzt gesehene Sender (maskierte URL), `at` = fortlaufende Nummer (neuester zuerst).
 CREATE TABLE IF NOT EXISTS recent (url TEXT PRIMARY KEY, at INTEGER NOT NULL);
--- Sehdauer (Home Assistant): lokaler Kalendertag (Tage seit 1970), Sendername ('' = Film/Serie).
 CREATE TABLE IF NOT EXISTS watch_time (day INTEGER NOT NULL, channel TEXT NOT NULL, secs INTEGER NOT NULL,
     PRIMARY KEY (day, channel));
 CREATE TABLE IF NOT EXISTS protect_group (name TEXT PRIMARY KEY);
@@ -95,6 +87,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 const EPG_PAST_SECS: i64 = 2 * 3600;
 const EPG_FUTURE_SECS: i64 = 4 * 86_400;
+pub const MAX_EPG_PAST_DAYS: i64 = 7;
 
 pub const MAX_EPG_PROGRAMMES: u64 = 1_000_000;
 
@@ -215,19 +208,37 @@ pub struct PlaylistStore {
     pub(crate) vod_path: String,
 }
 
-pub(crate) fn open_or_recreate(path: &str, schema: &str) -> Result<Connection, CoreError> {
+const OPEN_TRIES: u32 = 3;
+
+fn is_damaged(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode;
+    matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase | ErrorCode::Unknown))
+}
+
+pub(crate) fn open_or_recreate(path: &str, schema: &str, keep_damaged: bool) -> Result<Connection, CoreError> {
     let open = |p: &str| -> rusqlite::Result<Connection> {
         let c = Connection::open(p)?;
         c.execute_batch(schema)?;
         Ok(c)
     };
-    let conn = match open(path) {
-        Ok(c) => c,
-        Err(_) => {
-            for suffix in ["", "-wal", "-shm"] {
-                let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    let mut tries = 1;
+    let conn = loop {
+        match open(path) {
+            Ok(c) => break c,
+            Err(e) if is_damaged(&e) => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let file = format!("{path}{suffix}");
+                    if !keep_damaged || std::fs::rename(&file, format!("{path}.damaged{suffix}")).is_err() {
+                        let _ = std::fs::remove_file(&file);
+                    }
+                }
+                break open(path).map_err(db_err)?;
             }
-            open(path).map_err(db_err)?
+            Err(e) if tries >= OPEN_TRIES => return Err(db_err(e)),
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100 * u64::from(tries)));
+                tries += 1;
+            }
         }
     };
     let _ = conn.busy_timeout(std::time::Duration::from_secs(10));
@@ -306,13 +317,13 @@ impl Writer<'_> {
 impl PlaylistStore {
     #[uniffi::constructor]
     pub fn new(path: String) -> Result<Self, CoreError> {
-        let conn = open_or_recreate(&path, SCHEMA)?;
+        let conn = open_or_recreate(&path, SCHEMA, true)?;
         let _ = conn.execute("ALTER TABLE channel_pref ADD COLUMN name TEXT", []);
         let _ = relink_prefs(&conn, "");
         let epg_path = format!("{path}.epg");
-        let epg = open_or_recreate(&epg_path, EPG_SCHEMA)?;
+        let epg = open_or_recreate(&epg_path, EPG_SCHEMA, false)?;
         let vod_path = format!("{path}.vod");
-        let vod = open_or_recreate(&vod_path, crate::vod::VOD_SCHEMA)?;
+        let vod = open_or_recreate(&vod_path, crate::vod::VOD_SCHEMA, false)?;
         Ok(Self { db: Mutex::new(conn), path, epg: Mutex::new(epg), epg_path, vod: Mutex::new(vod), vod_path })
     }
 
@@ -1014,17 +1025,26 @@ fn short_error(e: &CoreError) -> String {
 
 fn finish_epg(
     tx: Transaction,
-    total: u64,
+    before: i64,
     invalid: u64,
     truncated: bool,
     now: i64,
     source: &str,
     note: Option<String>,
 ) -> Result<EpgSummary, CoreError> {
-    let dupes = tx
-        .execute("DELETE FROM epg WHERE rowid NOT IN (SELECT MIN(rowid) FROM epg GROUP BY channel, start)", [])
+    if before > 0 {
+        tx.execute_batch(&format!(
+            "CREATE TEMP TABLE IF NOT EXISTS fresh (channel TEXT PRIMARY KEY, start INTEGER NOT NULL);
+             DELETE FROM fresh;
+             INSERT INTO fresh SELECT channel, MIN(start) FROM epg WHERE rowid > {before} GROUP BY channel;
+             DELETE FROM epg WHERE rowid <= {before} AND stop > (SELECT f.start FROM fresh f WHERE f.channel = epg.channel);
+             DROP TABLE fresh;"
+        ))
         .map_err(db_err)?;
-    let total = total.saturating_sub(dupes as u64);
+    }
+    tx.execute("DELETE FROM epg WHERE rowid NOT IN (SELECT MIN(rowid) FROM epg GROUP BY channel, start)", []).map_err(db_err)?;
+    let total: i64 = tx.query_row("SELECT COUNT(*) FROM epg", [], |r| r.get(0)).map_err(db_err)?;
+    let total = total.max(0) as u64;
     let channels: i64 = tx.query_row("SELECT COUNT(DISTINCT channel) FROM epg", [], |r| r.get(0)).map_err(db_err)?;
     let summary = EpgSummary {
         programmes: total,
@@ -1050,6 +1070,42 @@ fn row_to_programme(r: &rusqlite::Row) -> rusqlite::Result<crate::epg::Programme
 
 const AUTO_EPG_URL: &str = "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz";
 const AUTO_EPG_MIN_CHANNELS: u64 = 20;
+
+struct EpgKeep {
+    default: i64,
+    channels: HashMap<String, i64>,
+}
+
+impl EpgKeep {
+    fn from(&self, channel: &str) -> i64 {
+        self.channels.get(channel).copied().unwrap_or(self.default)
+    }
+
+    fn earliest(&self) -> i64 {
+        self.channels.values().copied().min().unwrap_or(self.default).min(self.default)
+    }
+
+    fn prune(&self, tx: &Transaction) -> Result<i64, CoreError> {
+        if self.channels.is_empty() {
+            tx.execute("DELETE FROM epg", []).map_err(db_err)?;
+            return Ok(0);
+        }
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS keep (channel TEXT PRIMARY KEY, since INTEGER NOT NULL); DELETE FROM keep;").map_err(db_err)?;
+        {
+            let mut ins = tx.prepare("INSERT OR REPLACE INTO keep (channel, since) VALUES (?1, ?2)").map_err(db_err)?;
+            for (channel, since) in &self.channels {
+                ins.execute(params![channel, since]).map_err(db_err)?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM epg WHERE stop > ?1 OR NOT EXISTS (SELECT 1 FROM keep k WHERE k.channel = epg.channel AND epg.stop > k.since)",
+            [self.default],
+        )
+        .map_err(db_err)?;
+        tx.execute_batch("DROP TABLE keep;").map_err(db_err)?;
+        tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM epg", [], |r| r.get(0)).map_err(db_err)
+    }
+}
 
 #[derive(Default)]
 struct EpgWanted {
@@ -1141,9 +1197,29 @@ impl PlaylistStore {
         self.import_xmltv(sources, ids, by_name, &alt, now, (&t("Anbieter (XMLTV)", "Provider (XMLTV)"), Some(t("zweiter Versuch mit Player-Kennung", "second attempt with a player user agent"))))
             .map_err(|e| match (e, first) {
                 (e2, Err(e1)) if e2 == e1 => e1,
-                (e2, Err(e1)) => CoreError::Epg { message: format!("{}, dann {}", short_error(&e1), short_error(&e2)) },
+                (e2, Err(e1)) => CoreError::Epg { message: tf("{first}, dann {second}", "{first}, then {second}", &[("first", &short_error(&e1)), ("second", &short_error(&e2))]) },
                 (e2, Ok(_)) => e2,
             })
+    }
+
+    fn epg_keep(&self, now: i64) -> Result<EpgKeep, CoreError> {
+        let default = now - EPG_PAST_SECS;
+        let db = self.lock();
+        let mut st = db
+            .prepare("SELECT c.tvg_id, c.name, a.days FROM archive a JOIN channel c ON c.url = a.url WHERE a.days > 0")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+            .map_err(db_err)?;
+        let mut channels = HashMap::new();
+        for row in rows {
+            let (tvg, name, days) = row.map_err(db_err)?;
+            let Some(key) = crate::display::epg_key(tvg, &name).map(|k| k.to_lowercase()) else { continue };
+            let since = (now - days.clamp(1, MAX_EPG_PAST_DAYS) * 86_400).min(default);
+            let entry = channels.entry(key).or_insert(since);
+            *entry = since.min(*entry);
+        }
+        Ok(EpgKeep { default, channels })
     }
 
     fn epg_wanted(&self, hidden_groups: &[String]) -> Result<EpgWanted, CoreError> {
@@ -1193,7 +1269,8 @@ impl PlaylistStore {
     ) -> Result<EpgSummary, CoreError> {
         use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
         use xtream::EpgAction;
-        let (from, to) = (now - EPG_PAST_SECS, now + EPG_FUTURE_SECS);
+        let keep = self.epg_keep(now)?;
+        let to = now + EPG_FUTURE_SECS;
         let mut jobs: Vec<(&String, &String)> = wanted.iter().filter_map(|(id, sid)| sid.as_ref().map(|s| (id, s))).collect();
         jobs.sort();
         let truncated_channels = jobs.len() > MAX_API_EPG_CHANNELS;
@@ -1212,7 +1289,7 @@ impl PlaylistStore {
             let handles: Vec<_> = (0..4)
                 .map(|_| {
                     let agent = agent.clone();
-                    let (jobs, next, mode) = (&jobs, &next, &mode);
+                    let (jobs, next, mode, keep) = (&jobs, &next, &mode, &keep);
                     let (done, useful, errs, listings, no_time, outside) = (&done, &useful, &errs, &listings, &no_time, &outside);
                     sc.spawn(move || {
                         let mut progs = Vec::new();
@@ -1224,6 +1301,7 @@ impl PlaylistStore {
                             }
                             let i = next.fetch_add(1, Relaxed);
                             let Some((id, sid)) = jobs.get(i) else { break };
+                            let from = keep.from(id);
                             let m = mode.load(Relaxed);
                             let action = if m == 2 { EpgAction::Short } else { EpgAction::Full };
                             let mut res = xtream::load_channel_epg(&agent, acc, action, sid, id, limits, (from, to));
@@ -1307,18 +1385,16 @@ impl PlaylistStore {
         let mut conn = Connection::open(&self.epg_path).map_err(db_err)?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(30));
         let tx = conn.transaction().map_err(db_err)?;
-        tx.execute("DELETE FROM epg", []).map_err(db_err)?;
-        let mut total = 0u64;
+        let before = self.epg_keep(now)?.prune(&tx)?;
         {
             let mut ins = tx
                 .prepare_cached("INSERT INTO epg (channel, start, stop, title, descr) VALUES (?1, ?2, ?3, ?4, ?5)")
                 .map_err(db_err)?;
             for p in progs.into_iter().take(MAX_EPG_PROGRAMMES as usize) {
                 ins.execute(params![p.channel_id, p.start, p.stop, p.title, p.description]).map_err(db_err)?;
-                total += 1;
             }
         }
-        finish_epg(tx, total, 0, truncated, now, source, note)
+        finish_epg(tx, before, 0, truncated, now, source, note)
     }
 
     pub fn import_epg_from(
@@ -1340,11 +1416,12 @@ impl PlaylistStore {
         now: i64,
         (source, note): (&str, Option<String>),
     ) -> Result<EpgSummary, CoreError> {
-        let (from, to) = (now - EPG_PAST_SECS, now + EPG_FUTURE_SECS);
+        let keep = self.epg_keep(now)?;
+        let (from, to) = (keep.earliest(), now + EPG_FUTURE_SECS);
         let mut conn = Connection::open(&self.epg_path).map_err(db_err)?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(30));
         let tx = conn.transaction().map_err(db_err)?;
-        tx.execute("DELETE FROM epg", []).map_err(db_err)?;
+        let before = keep.prune(&tx)?;
         let mut total = 0u64;
         let mut invalid = 0u64;
         let mut truncated = false;
@@ -1393,6 +1470,9 @@ impl PlaylistStore {
                     aliases.borrow().get(&p.channel_id).cloned().unwrap_or_default()
                 };
                 for t in targets {
+                    if p.stop <= keep.from(&t) {
+                        continue;
+                    }
                     if total >= MAX_EPG_PROGRAMMES {
                         truncated = true;
                         return false;
@@ -1426,7 +1506,7 @@ impl PlaylistStore {
         if total == 0 {
             return Err(CoreError::Epg { message: t("keine Sendungen zu deinen Sendern", "no programmes for your channels") });
         }
-        finish_epg(tx, total, invalid, truncated, now, source, note)
+        finish_epg(tx, before, invalid, truncated, now, source, note)
     }
 
     pub(crate) fn protection_lists(&self) -> Result<(Vec<String>, Vec<String>), CoreError> {

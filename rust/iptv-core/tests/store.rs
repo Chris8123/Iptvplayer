@@ -1161,3 +1161,82 @@ fn favorites_survive_changed_stream_urls() {
     let again = PlaylistStore::new(path).unwrap();
     assert_eq!(again.favorites().unwrap().len(), 2);
 }
+
+#[test]
+fn locked_database_keeps_user_data() {
+    use iptv_core::store::ChannelPrefs;
+    let (_d, path) = tmp_db();
+    let url = "http://h.example/1.ts".to_string();
+    {
+        let store = PlaylistStore::new(path.clone()).unwrap();
+        store.set_channel_prefs(url.clone(), ChannelPrefs { favorite: true, audio_delay_ms: 40, ..Default::default() }).unwrap();
+    }
+    let blocker = rusqlite::Connection::open(&path).unwrap();
+    blocker.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;").unwrap();
+    assert!(matches!(PlaylistStore::new(path.clone()), Err(CoreError::Database { .. })));
+    drop(blocker);
+    let prefs = PlaylistStore::new(path).unwrap().channel_prefs(url).unwrap();
+    assert!(prefs.favorite && prefs.audio_delay_ms == 40, "Favorit und Ton-Versatz bleiben erhalten");
+}
+
+#[test]
+fn damaged_database_is_set_aside() {
+    let (_d, path) = tmp_db();
+    std::fs::write(&path, b"kaputt".repeat(500)).unwrap();
+    std::fs::write(format!("{path}.epg"), b"kaputt".repeat(500)).unwrap();
+    PlaylistStore::new(path.clone()).unwrap();
+    assert!(std::path::Path::new(&format!("{path}.damaged")).exists(), "Nutzerdaten umbenannt");
+    assert!(!std::path::Path::new(&format!("{path}.epg.damaged")).exists(), "Zwischenspeicher nicht aufgehoben");
+}
+
+#[test]
+fn guide_keeps_past_programmes_for_archive_channels() {
+    use iptv_core::epg::format_time_for_tests as f;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ROUND: AtomicUsize = AtomicUsize::new(0);
+    static NOW: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    let now = *NOW.get_or_init(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64);
+    let port = server(|p| {
+        let now = *NOW.get().unwrap();
+        let prog = |c: &str, start: i64, title: &str| {
+            format!("<programme channel=\"{c}\" start=\"{}\" stop=\"{}\"><title>{title}</title></programme>", f(start), f(start + 3600))
+        };
+        let day = 86_400;
+        if p.contains("action=get_live_categories") {
+            ok(r#"[{"category_id":"1","category_name":"TV"}]"#)
+        } else if p.contains("action=get_live_streams") {
+            ok(r#"[{"name":"ARD","stream_id":10,"category_id":"1","epg_channel_id":"ard","tv_archive":1,"tv_archive_duration":"3"},
+                   {"name":"ZDF","stream_id":11,"category_id":"1","epg_channel_id":"zdf","tv_archive":0}]"#)
+        } else if p.starts_with("/guide") {
+            let mut body = String::from("<tv>");
+            for c in ["ard", "zdf"] {
+                if ROUND.load(Ordering::SeqCst) == 0 {
+                    body += &prog(c, now - 5 * day, "uralt");
+                    body += &prog(c, now - 2 * day, "vorgestern");
+                    body += &prog(c, now - 1800, "alt");
+                } else {
+                    body += &prog(c, now - 1200, "neu");
+                }
+                body += &prog(c, now + 7200, "gleich");
+            }
+            ok(&(body + "</tv>"))
+        } else {
+            not_found()
+        }
+    });
+    let (_d, path) = tmp_db();
+    let store = PlaylistStore::new(path).unwrap();
+    store.import_with(&format!("http://127.0.0.1:{port}/get.php?username=u&password=p&output=ts"), &limits()).unwrap();
+    let wanted = ["ard".to_string(), "zdf".to_string()].into_iter().collect();
+    let load = || store.import_epg_from(&[(format!("http://127.0.0.1:{port}/guide"), false)], &wanted, &limits(), now).unwrap();
+    let titles = |c: &str| {
+        store.programmes(c.into(), now - 30 * 86_400, now + 86_400).unwrap().into_iter().map(|p| p.title).collect::<Vec<_>>()
+    };
+    assert_eq!(load().programmes, 5);
+    assert_eq!(titles("ard"), ["vorgestern", "alt", "gleich"], "3 Tage Archiv: ältere Sendungen fallen weg");
+    assert_eq!(titles("zdf"), ["alt", "gleich"], "ohne Archiv bleibt es bei 2 Stunden");
+    ROUND.store(1, Ordering::SeqCst);
+    assert_eq!(load().programmes, 5);
+    assert_eq!(titles("ard"), ["vorgestern", "neu", "gleich"], "Vergangenes bleibt über den Neuimport, Überschneidungen ersetzt");
+    assert_eq!(titles("zdf"), ["neu", "gleich"]);
+}

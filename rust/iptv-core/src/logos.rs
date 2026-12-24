@@ -51,6 +51,7 @@ impl LogoCache {
             max_redirects: 3,
             connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(15),
+            idle_timeout: None,
             block_local: true,
             user_agent: None,
         };

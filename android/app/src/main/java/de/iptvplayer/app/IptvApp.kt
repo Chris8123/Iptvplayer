@@ -1,5 +1,6 @@
 package de.iptvplayer.app
 
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.net.toUri
 import android.app.Application
 import de.iptvplayer.app.data.SecureStore
@@ -56,6 +57,8 @@ class IptvApp : Application() {
 
     fun playlistUrl(): String? = session().id?.let(secureStore::loadPlaylistSource)
 
+    fun playlistSourceUnreadable(): Boolean = session().id?.let(secureStore::hasPlaylistSource) == true
+
     fun activate(id: UInt?) = synchronized(this) {
         id?.let(playlists::setActive)
         session = openSession(playlists.active()?.id)
@@ -108,9 +111,14 @@ class IptvApp : Application() {
         Lang.init(this)
         AppColors.variant = ThemeVariant.fromId(getSharedPreferences("ui", MODE_PRIVATE).getString("theme", null))
 
-        Thread({
-            Lang.applyCore()
-            homeAssistant.restart()
-        }, "core-start").start()
+        Thread({ Lang.applyCore() }, "core-start").start()
+    }
+
+    @Volatile var visible = false
+
+    private val homeAssistantStarted = AtomicBoolean(false)
+
+    fun startHomeAssistant() {
+        if (homeAssistantStarted.compareAndSet(false, true)) Thread({ Lang.applyCore(); homeAssistant.restart() }, "ha-start").start()
     }
 }

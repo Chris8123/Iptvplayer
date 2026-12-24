@@ -117,6 +117,7 @@ import kotlinx.coroutines.delay
 
 internal val NO_GROUP: String get() = str(R.string.no_group)
 private const val FAV_KEY = FAVORITES_KEY
+private const val PIN_IDLE_RELOCK_MS = 30 * 60_000L
 
 fun buildLineup(visible: List<Group>, favoritesCount: Int, recentCount: Int): List<LineupGroup> = buildList {
     if (favoritesCount > 0) add(LineupGroup(null, favoritesCount, favorites = true, firstNumber = null))
@@ -148,6 +149,13 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
     }
     ReminderDialog(vm, player)
     val mediaActive by mediaVm.active.collectAsStateWithLifecycle()
+    LaunchedEffect(playerActive) { if (playerActive && mediaVm.active.value != null) mediaVm.close() }
+    val pinOpen by vm.pinIsUnlocked.collectAsStateWithLifecycle()
+    var pinWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(pinOpen) {
+        if (pinWasOpen && !pinOpen) vodVm.onPinLocked()
+        pinWasOpen = pinOpen
+    }
     when (val m = mediaActive) {
         is de.iptvplayer.app.media.Active.Viewer -> { ImageViewerScreen(mediaVm, m); return }
         is de.iptvplayer.app.media.Active.Player -> { de.iptvplayer.app.player.MediaPlayerScreen(mediaVm, m); return }
@@ -165,6 +173,7 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
             val idle = android.os.SystemClock.elapsedRealtime() - lastInput
             saver = idle >= SCREENSAVER_IDLE_MS
             keepAwake = idle < SCREENSAVER_KEEP_AWAKE_MS
+            if (idle >= PIN_IDLE_RELOCK_MS && vm.pinIsSet.value && vm.pinIsUnlocked.value) vm.lockPin()
             kotlinx.coroutines.delay(2_000)
         }
     }
@@ -269,6 +278,8 @@ private fun ChannelsScreen(
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
+    val notice by vm.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(notice) { if (notice != null) { delay(8_000); vm.clearNotice() } }
     val favToggle = { c: Channel ->
         vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, cachedDisplayName(c.name).name) else str(R.string.removed_from_favourites_2, cachedDisplayName(c.name).name) }
     }
@@ -350,7 +361,7 @@ private fun ChannelsScreen(
                 }
             }
         }
-        toast?.let {
+        (toast ?: notice)?.let {
             Text(it, color = AppColors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
                 .background(AppColors.surfaceHigh, themeShape(8)).padding(horizontal = 16.dp, vertical = 10.dp))
         }

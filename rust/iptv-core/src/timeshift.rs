@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::net::FetchLimits;
+use crate::player::StreamSource;
 use crate::CoreError;
 
 const PACKET: usize = 188;
@@ -17,6 +18,7 @@ const TARGET_SECS: f64 = 4.0;
 const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 const MAX_RECONNECTS: u32 = 8;
+const IDLE_LIMIT: Duration = Duration::from_secs(15);
 pub const PLAYLIST_NAME: &str = "live.m3u8";
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -364,8 +366,16 @@ pub struct Timeshift {
 #[uniffi::export]
 impl Timeshift {
     #[uniffi::constructor]
-    pub fn start(stored_url: String, playlist_url: String, dir: String, max_secs: u32, max_bytes: u64) -> Result<Arc<Self>, CoreError> {
-        let src = crate::player::prepare_stream(stored_url, playlist_url, None, None)?;
+    pub fn start(
+        stored_url: String,
+        playlist_url: String,
+        user_agent: Option<String>,
+        referrer: Option<String>,
+        dir: String,
+        max_secs: u32,
+        max_bytes: u64,
+    ) -> Result<Arc<Self>, CoreError> {
+        let src = crate::player::prepare_stream(stored_url, playlist_url, user_agent, referrer)?;
         if src.is_hls {
             return Err(CoreError::Vod { message: t("Timeshift gibt es nur für TS-Sender", "Timeshift is only available for TS channels") });
         }
@@ -374,7 +384,7 @@ impl Timeshift {
         let _ = fs::remove_dir_all(&base);
         static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = base.join(format!("s{}", SESSION.fetch_add(1, Ordering::Relaxed)));
-        fs::create_dir_all(&dir).map_err(|e| CoreError::Vod { message: format!("Timeshift-Ordner: {e}") })?;
+        fs::create_dir_all(&dir).map_err(|e| CoreError::Vod { message: format!("{}: {e}", t("Timeshift-Ordner", "Timeshift folder")) })?;
         let window = Window {
             dir: dir.clone(),
             segs: VecDeque::new(),
@@ -388,10 +398,10 @@ impl Timeshift {
             recording: AtomicBool::new(true),
             error: Mutex::new(None),
         });
-        let (s, d, url) = (shared.clone(), dir.clone(), src.url);
+        let (s, d) = (shared.clone(), dir.clone());
         std::thread::Builder::new()
             .name("timeshift".into())
-            .spawn(move || record(&url, &d, &s))
+            .spawn(move || record(&src, &d, &s))
             .map_err(|e| CoreError::Vod { message: e.to_string() })?;
         Ok(Arc::new(Timeshift { shared, dir }))
     }
@@ -419,15 +429,20 @@ impl Drop for Timeshift {
     }
 }
 
-fn record(url: &str, dir: &Path, shared: &Shared) {
+fn record(src: &StreamSource, dir: &Path, shared: &Shared) {
     let limits = FetchLimits {
         max_bytes: u64::MAX,
         connect_timeout: Duration::from_secs(15),
         total_timeout: Duration::from_secs(24 * 3600),
+        idle_timeout: Some(IDLE_LIMIT),
         block_local: true,
         ..FetchLimits::default()
     };
     let agent = crate::net::make_agent(&limits);
+    let headers: Vec<(&str, &str)> = [("User-Agent", &src.user_agent), ("Referer", &src.referrer)]
+        .into_iter()
+        .filter_map(|(name, value)| value.as_deref().map(|v| (name, v)))
+        .collect();
     let mut seg = Segmenter::new();
     let mut failures = 0u32;
     let mut buf = vec![0u8; 64 * 1024];
@@ -435,7 +450,7 @@ fn record(url: &str, dir: &Path, shared: &Shared) {
         if shared.stop.load(Ordering::Relaxed) {
             break Ok(());
         }
-        let mut reader = match crate::net::open(&agent, url, &limits) {
+        let mut reader = match crate::net::open_with(&agent, &src.url, &limits, &headers) {
             Ok((r, _)) => r,
             Err(e) => {
                 failures += 1;
@@ -645,5 +660,35 @@ mod tests {
         }
         assert!(w.segs.len() <= 3 || w.bytes() <= w.max_bytes, "Größe begrenzt");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stalled_stream_reconnects_with_channel_headers() {
+        use std::sync::mpsc::channel;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap();
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 999999\r\n\r\nG");
+                open.push(s);
+            }
+        });
+        let limits = FetchLimits { idle_timeout: Some(Duration::from_millis(300)), ..FetchLimits::default() };
+        let agent = crate::net::make_agent(&limits);
+        let headers = [("User-Agent", "Sender/1"), ("Referer", "http://ref.example/")];
+        let started = Instant::now();
+        let (mut r, _) = crate::net::open_with(&agent, &format!("http://127.0.0.1:{port}/a.ts"), &limits, &headers).unwrap();
+        let mut out = Vec::new();
+        assert!(r.read_to_end(&mut out).is_err(), "stehende Verbindung wird beendet");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let req = rx.recv().unwrap().to_ascii_lowercase();
+        assert!(req.contains("user-agent: sender/1") && req.contains("referer: http://ref.example/"), "{req}");
+        assert!(!req.contains("iptvplayer/"), "nur eine Kennung");
     }
 }

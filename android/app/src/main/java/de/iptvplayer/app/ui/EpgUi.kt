@@ -1,5 +1,10 @@
 package de.iptvplayer.app.ui
 
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import de.iptvplayer.app.Lang
@@ -151,7 +156,12 @@ fun GuideScreen(
         reminders = withContext(Dispatchers.IO) { runCatching { store.reminders() }.getOrDefault(emptyList()) }.map { it.url to it.start }.toSet()
     }
     LaunchedEffect(Unit) { reloadReminders() }
+    val context = LocalContext.current
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun toggleReminder(c: Channel, p: Programme) {
+        val needsPermission = Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission && (c.url to p.start) !in reminders) runCatching { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching {

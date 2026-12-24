@@ -511,7 +511,7 @@
     <string name="pin_summary_off">Выкл. · скрывайте каналы и группы за PIN-кодом</string>
     <string name="pin_summary_locked">Заблокировано · защищённое скрыто</string>
     <string name="pin_summary_unlocked">Разблокировано · защищённое видно</string>
-    <string name="pin_intro">Защищённые каналы и группы полностью скрыты: в поиске, телегиде, истории, избранном и Home Assistant. После ввода PIN-кода они видны, пока приложение не закрыто или не заблокировано снова.</string>
+    <string name="pin_intro">Защищённые каналы и группы полностью скрыты: в поиске, телегиде, истории, избранном и Home Assistant. После ввода PIN-кода они видны, пока приложение не закрыто или не заблокировано снова. Блокировка включается сама через 10 минут вне приложения или 30 минут без действий в обзоре.</string>
     <string name="pin_set_action">Задать PIN-код</string>
     <string name="pin_set_action_hint">От 4 до 8 цифр</string>
     <string name="pin_unlock_action">Показать защищённое</string>
@@ -547,4 +547,9 @@
     <string name="pin_categories_hint">Скрыть целые категории за PIN-кодом</string>
     <string name="pin_categories_noun">категорий</string>
     <string name="pin_repeat_hint">Введите PIN-код ещё раз во втором поле для подтверждения.</string>
+    <string name="connection_gone">соединение потеряно</string>
+    <string name="archive_unreachable">Архив недоступен</string>
+    <string name="refresh_failed_list_kept">Не удалось обновить, прежний список сохранён: %1$s</string>
+    <string name="credentials_unreadable">Не удалось прочитать сохранённые данные доступа. Перезапустите приложение. Если не поможет, введите источник заново.</string>
+    <string name="reminders_channel">Напоминания</string>
 </resources>

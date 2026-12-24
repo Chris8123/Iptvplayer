@@ -1,5 +1,6 @@
 package de.iptvplayer.app
 
+import android.os.SystemClock
 import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
@@ -19,7 +20,10 @@ import de.iptvplayer.app.player.PlayerViewModel
 import de.iptvplayer.app.ui.MainViewModel
 import de.iptvplayer.app.ui.VodViewModel
 
+private const val PIN_RELOCK_MS = 10 * 60_000L
+
 class MainActivity : ComponentActivity() {
+    private var stoppedAt = 0L
     private val viewModel: MainViewModel by viewModels()
     private val playerViewModel: PlayerViewModel by viewModels()
     private val vodViewModel: VodViewModel by viewModels()
@@ -27,7 +31,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val app = application as IptvApp
+        app.visible = true
+        relockPin()
         (application as IptvApp).updater.checkOnStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val app = application as IptvApp
+        app.visible = false
+        stoppedAt = SystemClock.elapsedRealtime()
+        ReminderAlarms.schedule(app)
+    }
+
+    private fun relockPin() {
+        if (stoppedAt == 0L || SystemClock.elapsedRealtime() - stoppedAt < PIN_RELOCK_MS) return
+        if (!viewModel.pinIsSet.value || !viewModel.pinIsUnlocked.value) return
+        if (playerViewModel.ui.value.channelProtected) playerViewModel.close()
+        viewModel.lockPin()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

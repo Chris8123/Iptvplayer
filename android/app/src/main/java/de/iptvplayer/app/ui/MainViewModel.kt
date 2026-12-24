@@ -83,6 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _channels = MutableStateFlow<List<Channel>>(emptyList())
     val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
     private var channelJob: Job? = null
+    private var shownKey: String? = null
 
     val selectedGroupKey = MutableStateFlow<String?>(null)
 
@@ -200,6 +201,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     saved != null -> { load(saved); startupRefreshDone.complete(Unit) }
+                    iptv.playlistSourceUnreadable() -> { _state.value = failedSetup("", str(R.string.credentials_unreadable)); startupRefreshDone.complete(Unit) }
                     else -> { _state.value = UiState.Setup(); startupRefreshDone.complete(Unit) }
                 }
             } catch (e: CoreException) {
@@ -210,16 +212,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    fun clearNotice() { _notice.value = null }
+
+    private fun loadFailed(source: String, message: String?, previous: UiState.Ready?) {
+        _state.value = previous ?: failedSetup(source, message)
+        if (previous != null) _notice.value = str(R.string.refresh_failed_list_kept, message.orEmpty())
+    }
+
     fun load(source: String) {
+        val previous = _state.value as? UiState.Ready
         _state.value = UiState.Loading
         viewModelScope.launch {
             try {
                 val summary = withContext(Dispatchers.IO) { importSource(iptv.playlistStore, source) }
                 showReady(source, summary)
             } catch (e: CoreException) {
-                _state.value = failedSetup(source, e.message)
+                loadFailed(source, e.message, previous)
             } catch (e: OutOfMemoryError) {
-                _state.value = failedSetup(source, str(R.string.not_enough_memory_for_this))
+                loadFailed(source, str(R.string.not_enough_memory_for_this), previous)
             }
         }
     }
@@ -482,6 +495,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectGroup(group: String?, favorites: Boolean = false, recent: Boolean = false) {
         channelJob?.cancel()
+        val shown = if (favorites) FAVORITES_KEY else if (recent) RECENT_KEY else groupKey(group)
+        if (shown != shownKey) {
+            shownKey = shown
+            _channels.value = emptyList()
+        }
         channelJob = viewModelScope.launch {
             _channels.value = try {
                 withContext(Dispatchers.IO) {

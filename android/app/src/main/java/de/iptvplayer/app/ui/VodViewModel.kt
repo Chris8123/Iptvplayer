@@ -81,7 +81,7 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     fun showDetail(item: VodItem?) { _detail.value = item }
 
     private var importJob: Job? = null
-    private var itemsJob: Job? = null
+    private val itemsJobs = mutableMapOf<VodKind, Job>()
 
     fun visibility(kind: VodKind): GroupVisibility = if (kind == VodKind.MOVIE) iptv.movieVisibility else iptv.seriesVisibility
 
@@ -92,6 +92,14 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             refreshIfStale()
             reloadCategories(kind)
+        }
+    }
+
+    fun onPinLocked() {
+        _detail.value = null
+        VodKind.entries.filter { _lists.value.getValue(it).categories.isNotEmpty() }.forEach { kind ->
+            update(kind) { it.copy(selected = VOD_ALL, items = emptyList(), resume = emptyList()) }
+            viewModelScope.launch { reloadCategories(kind) }
         }
     }
 
@@ -158,8 +166,8 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadItems(kind: VodKind, debounce: Boolean = false) {
-        itemsJob?.cancel()
-        itemsJob = viewModelScope.launch {
+        itemsJobs[kind]?.cancel()
+        itemsJobs[kind] = viewModelScope.launch {
             if (debounce) delay(250)
             val st = _lists.value.getValue(kind)
             val hidden = st.hidden.toList()
@@ -184,6 +192,7 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         if (names.isEmpty()) return
         val keys = names.map(::groupKey).toSet()
         update(kind) { it.copy(hidden = if (hidden) it.hidden + keys else it.hidden - keys) }
+        loadItems(kind, debounce = true)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 visibility(kind).setHiddenMany(names, hidden)

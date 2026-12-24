@@ -1,4 +1,10 @@
 pub static TABLE: &[(&str, [&str; 4])] = &[
+    ("Untitled", ["Adsız", "Sin título", "Без названия", "Pa titull"]),
+    ("Episode {n}", ["Bölüm {n}", "Episodio {n}", "Серия {n}", "Episodi {n}"]),
+    ("Season {n}", ["Sezon {n}", "Temporada {n}", "Сезон {n}", "Sezoni {n}"]),
+    ("Timeshift folder", ["Timeshift klasörü", "Carpeta de timeshift", "Папка таймшифта", "Dosja e timeshift"]),
+    ("{first}, then {second}", ["{first}, sonra {second}", "{first}, luego {second}", "{first}, затем {second}", "{first}, pastaj {second}"]),
+    ("Update: network error ({reason})", ["Güncelleme: ağ hatası ({reason})", "Actualización: error de red ({reason})", "Обновление: ошибка сети ({reason})", "Përditësimi: gabim rrjeti ({reason})"]),
     ("Game over – OK = try again", ["Oyun bitti – OK = tekrar dene", "Fin del juego: OK = reintentar", "Игра окончена – OK = ещё раз", "Loja mbaroi – OK = provo përsëri"]),
     ("OK or tap = jump", ["OK veya dokun = zıpla", "OK o toca = saltar", "OK или касание = прыжок", "OK ose prek = kërce"]),
     ("The backup contains too many playlists", ["Yedek çok fazla oynatma listesi içeriyor", "La copia de seguridad contiene demasiadas listas de reproducción", "Резервная копия содержит слишком много плейлистов", "Kopja rezervë përmban shumë lista luajtjeje"]),
