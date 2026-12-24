@@ -59,6 +59,7 @@ data class VodListState(
     val resume: List<VodResume> = emptyList(),
     val query: String = "",
     val loadingItems: Boolean = false,
+    val more: Boolean = false,
     val sort: VodSort = VodSort.ADDED,
 )
 
@@ -184,7 +185,25 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrDefault(emptyList<VodItem>() to emptyList())
             }
-            update(kind) { it.copy(items = items, resume = resume, loadingItems = false) }
+            val paged = st.query.isBlank() && st.selected != VOD_CONTINUE && st.selected != VOD_FAVORITES
+            update(kind) { it.copy(items = items, resume = resume, loadingItems = false, more = paged && items.size == PAGE.toInt()) }
+        }
+    }
+
+    fun loadMore(kind: VodKind) {
+        val st = _lists.value.getValue(kind)
+        if (!st.more || st.loadingItems) return
+        update(kind) { it.copy(more = false) }
+        itemsJobs[kind]?.cancel()
+        itemsJobs[kind] = viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (st.selected == VOD_ALL) store.vodItems(kind, null, st.hidden.toList(), st.sort, st.items.size.toUInt(), PAGE)
+                    else store.vodItems(kind, st.selected, emptyList(), st.sort, st.items.size.toUInt(), PAGE)
+                }.getOrDefault(emptyList())
+            }
+            val known = st.items.mapTo(HashSet()) { it.id }
+            update(kind) { it.copy(items = st.items + next.filter { n -> known.add(n.id) }, more = next.size == PAGE.toInt()) }
         }
     }
 

@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use crate::catchup::{self, Catchup};
 use crate::m3u::{self, Channel, Group};
 use crate::net::{self, FetchLimits};
 use crate::xtream::{self, Account};
@@ -23,14 +24,14 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS grp (id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS channel (
     id INTEGER PRIMARY KEY, grp INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
-    tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT);
+    tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT, number INTEGER);
 CREATE INDEX IF NOT EXISTS channel_grp ON channel (grp, id);
 CREATE INDEX IF NOT EXISTS channel_url ON channel (url);
 CREATE TABLE IF NOT EXISTS channel_pref (
     url TEXT PRIMARY KEY, favorite_at INTEGER, audio_delay_ms INTEGER NOT NULL DEFAULT 0,
     audio_lang TEXT, subtitle_lang TEXT, name TEXT);
 CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL, source TEXT);
 CREATE TABLE IF NOT EXISTS vod_pref (
     key TEXT PRIMARY KEY, kind INTEGER NOT NULL, item TEXT NOT NULL, episode TEXT,
     position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -154,11 +155,18 @@ pub struct PlayerSettings {
     pub reverse_zapping: bool,
 
     pub resume_last_channel: bool,
+
+    #[serde(default = "enabled")]
+    pub match_frame_rate: bool,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 impl Default for PlayerSettings {
     fn default() -> Self {
-        Self { prefer_software_decoder: false, buffer_profile: 1, aspect_mode: 0, reverse_zapping: false, resume_last_channel: false }
+        Self { prefer_software_decoder: false, buffer_profile: 1, aspect_mode: 0, reverse_zapping: false, resume_last_channel: false, match_frame_rate: true }
     }
 }
 
@@ -276,7 +284,7 @@ impl Writer<'_> {
         Ok(id)
     }
 
-    fn add(&mut self, c: Channel) -> bool {
+    fn add(&mut self, c: Channel, catchup: Option<Catchup>) -> bool {
         if is_vod(&c.url) {
             self.vod = self.vod.saturating_add(1);
             return true;
@@ -295,10 +303,13 @@ impl Writer<'_> {
         let res = self.group_id(c.group).and_then(|g| {
             self.tx
                 .prepare_cached(
-                    "INSERT INTO channel (grp, name, url, tvg_id, tvg_name, logo, user_agent, referrer)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO channel (grp, name, url, tvg_id, tvg_name, logo, user_agent, referrer, number)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )?
-                .execute(params![g, c.name, url, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer])
+                .execute(params![g, c.name, url, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number])?;
+            let Some((days, source)) = catchup.and_then(|k| k.template(&url).map(|t| (k.days, t))) else { return Ok(0) };
+            let source = self.mask.map_or(source.clone(), |acc| acc.mask(&source));
+            self.tx.prepare_cached("INSERT OR REPLACE INTO archive (url, days, source) VALUES (?1, ?2, ?3)")?.execute(params![url, days, source])
         });
         match res {
             Ok(_) => {
@@ -318,7 +329,9 @@ impl PlaylistStore {
     #[uniffi::constructor]
     pub fn new(path: String) -> Result<Self, CoreError> {
         let conn = open_or_recreate(&path, SCHEMA, true)?;
-        let _ = conn.execute("ALTER TABLE channel_pref ADD COLUMN name TEXT", []);
+        for column in ["channel_pref ADD COLUMN name TEXT", "channel ADD COLUMN number INTEGER", "archive ADD COLUMN source TEXT"] {
+            let _ = conn.execute(&format!("ALTER TABLE {column}"), []);
+        }
         let _ = relink_prefs(&conn, "");
         let epg_path = format!("{path}.epg");
         let epg = open_or_recreate(&epg_path, EPG_SCHEMA, false)?;
@@ -390,7 +403,7 @@ impl PlaylistStore {
         let db = self.lock();
         let mut st = db
             .prepare_cached(&format!(
-                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
                  FROM grp g CROSS JOIN channel c ON c.grp = g.id
                  WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT ?2 OFFSET ?3"
             ))
@@ -499,7 +512,7 @@ impl PlaylistStore {
         let db = self.lock();
         let mut st = db
             .prepare_cached(&format!(
-                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
                  FROM channel_pref p
                  JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = p.url)
                  JOIN grp g ON g.id = c.grp
@@ -536,7 +549,7 @@ impl PlaylistStore {
         let db = self.lock();
         let mut st = db
             .prepare_cached(&format!(
-                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
                  FROM recent r
                  JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = r.url)
                  JOIN grp g ON g.id = c.grp
@@ -552,7 +565,7 @@ impl PlaylistStore {
         self.lock()
             .query_row(
                 &format!(
-                    "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer
+                    "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
                      FROM channel c JOIN grp g ON g.id = c.grp WHERE c.url = ?1 AND {visible} ORDER BY c.id LIMIT 1"
                 ),
                 [url],
@@ -582,6 +595,7 @@ impl PlaylistStore {
             aspect_mode: n("aspect", d.aspect_mode, 4),
             reverse_zapping: b("reverse", d.reverse_zapping),
             resume_last_channel: b("resume", d.resume_last_channel),
+            match_frame_rate: b("afr", d.match_frame_rate),
         })
     }
 
@@ -607,7 +621,7 @@ impl PlaylistStore {
     pub fn set_player_settings(&self, s: PlayerSettings) -> Result<(), CoreError> {
         let json = serde_json::json!({
             "sw": s.prefer_software_decoder, "buffer": s.buffer_profile.min(2), "aspect": s.aspect_mode.min(4),
-            "reverse": s.reverse_zapping, "resume": s.resume_last_channel,
+            "reverse": s.reverse_zapping, "resume": s.resume_last_channel, "afr": s.match_frame_rate,
         });
         self.set_setting("player", &json.to_string())
     }
@@ -660,11 +674,20 @@ impl PlaylistStore {
         let now = now() as i64;
         let len = stop_unix.saturating_sub(start_unix);
 
-        let Some((_, _, live_hls)) = xtream::live_parts(&url) else { return Ok(Vec::new()) };
         if days == 0 || len <= 0 || len > 12 * 3600 || start_unix >= now || start_unix < now - i64::from(days) * 86_400 {
             return Ok(Vec::new());
         }
         let device = i64::from(fallback_offset_secs).clamp(-14 * 3600, 14 * 3600);
+        let source: Option<String> = self
+            .lock()
+            .query_row("SELECT source FROM archive WHERE url = ?1", [&url], |r| r.get(0))
+            .optional()
+            .map_err(db_err)?
+            .flatten();
+        if let Some(source) = source {
+            return Ok(catchup::build_url(&source, &url, start_unix, stop_unix, now, device).into_iter().collect());
+        }
+        let Some((_, _, live_hls)) = xtream::live_parts(&url) else { return Ok(Vec::new()) };
         let server = self
             .lock()
             .query_row("SELECT value FROM setting WHERE key = 'xt_tz_offset'", [], |r| r.get::<_, String>(0))
@@ -738,7 +761,7 @@ impl PlaylistStore {
     pub fn now_next(&self, tvg_ids: Vec<String>, now: i64) -> Result<Vec<NowNext>, CoreError> {
         let db = self.lock_epg();
         let mut st = db
-            .prepare_cached("SELECT channel, start, stop, title, descr FROM epg WHERE channel = ?1 AND stop > ?2 ORDER BY start LIMIT 2")
+            .prepare_cached("SELECT channel, start, stop, title, NULL FROM epg WHERE channel = ?1 AND stop > ?2 ORDER BY start LIMIT 2")
             .map_err(db_err)?;
         let mut out = Vec::with_capacity(tvg_ids.len().min(MAX_NOW_NEXT));
         for id in tvg_ids.into_iter().take(MAX_NOW_NEXT) {
@@ -800,6 +823,96 @@ impl PlaylistStore {
             }
         }
         Ok(best.map(|b| b.1))
+    }
+
+    pub fn search_channels(&self, query: String, hidden: Vec<String>, limit: u32) -> Result<Vec<Channel>, CoreError> {
+        let key: String = crate::display::search_key(&query).chars().take(64).collect();
+        if key.is_empty() {
+            return Ok(Vec::new());
+        }
+        let hidden = serde_json::to_string(&hidden).map_err(|_| CoreError::InvalidUrl)?;
+        let limit = limit.min(500) as usize;
+        let visible = self.visible_sql();
+        let db = self.lock();
+        let (mut first, mut other) = (Vec::new(), Vec::new());
+        {
+            let mut st = db
+                .prepare_cached(&format!(
+                    "SELECT c.id, c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id
+                     WHERE COALESCE(g.name, '') NOT IN (SELECT value FROM json_each(?1)) AND {visible} ORDER BY g.id, c.id"
+                ))
+                .map_err(db_err)?;
+            let mut rows = st.query([hidden]).map_err(db_err)?;
+            while let Some(row) = rows.next().map_err(db_err)? {
+                let name = crate::display::search_key(row.get_ref(1).map_err(db_err)?.as_str().unwrap_or_default());
+                let list = if name.starts_with(&key) { &mut first } else if name.contains(&key) { &mut other } else { continue };
+                if list.len() < limit {
+                    list.push(row.get::<_, i64>(0).map_err(db_err)?);
+                }
+            }
+        }
+        let mut st = db
+            .prepare_cached(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
+                 FROM channel c JOIN grp g ON g.id = c.grp WHERE c.id = ?1",
+            )
+            .map_err(db_err)?;
+        first.into_iter().chain(other).take(limit).map(|id| st.query_row([id], channel_row).map_err(db_err)).collect()
+    }
+
+    pub fn locate_number(&self, number: u32, groups: Vec<Option<String>>, counts: Vec<u32>) -> Result<Option<ChannelPosition>, CoreError> {
+        let visible = self.visible_sql();
+        let db = self.lock();
+        let own: Vec<(Option<String>, i64, i64)> = {
+            let mut st = db
+                .prepare_cached(&format!("SELECT g.name, g.id, c.id FROM channel c JOIN grp g ON g.id = c.grp WHERE c.number = ?1 AND {visible} ORDER BY g.id, c.id LIMIT 200"))
+                .map_err(db_err)?;
+            let rows = st.query_map([number], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        for (gi, group) in groups.iter().enumerate() {
+            let Some((_, gid, cid)) = own.iter().find(|(name, _, _)| name == group) else { continue };
+            let index: u32 = db
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM grp g JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND (g.id < ?2 OR (g.id = ?2 AND c.id < ?3)) AND {visible}"),
+                    params![group, gid, cid],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            return Ok(Some(ChannelPosition { group_index: gi as u32, index }));
+        }
+        let Some(pos) = crate::player::locate_channel_number(counts, number) else { return Ok(None) };
+        let taken: Option<u32> = match groups.get(pos.group_index as usize) {
+            Some(group) => db
+                .query_row(
+                    &format!("SELECT c.number FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT 1 OFFSET ?2"),
+                    params![group, pos.index],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?
+                .flatten(),
+            None => None,
+        };
+        Ok(taken.is_none().then_some(pos))
+    }
+
+    pub fn favorites_count(&self) -> Result<u32, CoreError> {
+        let visible = self.visible_sql();
+        self.lock()
+            .query_row(
+                &format!("SELECT COUNT(*) FROM channel_pref p JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = p.url) WHERE p.favorite_at IS NOT NULL AND {visible}"),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_err)
+    }
+
+    pub fn recent_count(&self) -> Result<u32, CoreError> {
+        let visible = self.visible_sql();
+        self.lock()
+            .query_row(&format!("SELECT COUNT(*) FROM recent r JOIN channel c ON c.id = (SELECT MIN(id) FROM channel WHERE url = r.url) WHERE {visible}"), [], |r| r.get(0))
+            .map_err(db_err)
     }
 
     pub fn add_reminder(&self, r: Reminder) -> Result<bool, CoreError> {
@@ -1647,7 +1760,7 @@ impl PlaylistStore {
                 if days > 0 {
                     archive.push((c.url.clone(), days));
                 }
-                w.add(c)
+                w.add(c, None)
             });
             if let Some(e) = w.error.take() {
                 return Err(db_err(e));
@@ -1726,12 +1839,12 @@ fn import_m3u(
     let parse_limits = m3u::Limits { max_channels: MAX_M3U_ENTRIES, ..m3u::Limits::default() };
 
     let mut planted = 0u32;
-    let pl = m3u::parse_stream(std::io::BufReader::with_capacity(64 * 1024, reader), &parse_limits, |c| {
+    let pl = m3u::parse_stream(std::io::BufReader::with_capacity(64 * 1024, reader), &parse_limits, |c, catchup| {
         if c.url.contains(xtream::CRED_PLACEHOLDER) {
             planted = planted.saturating_add(1);
             true
         } else {
-            w.add(c)
+            w.add(c, catchup)
         }
     });
     if let Some(e) = w.error.take() {
@@ -1788,8 +1901,8 @@ impl Stage {
              CREATE TABLE grp (id INTEGER PRIMARY KEY, name TEXT);
              CREATE TABLE channel (
                  id INTEGER PRIMARY KEY, grp INTEGER NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
-                 tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT);
-             CREATE TABLE archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL);",
+                 tvg_id TEXT, tvg_name TEXT, logo TEXT, user_agent TEXT, referrer TEXT, number INTEGER);
+             CREATE TABLE archive (url TEXT PRIMARY KEY, days INTEGER NOT NULL, source TEXT);",
         )
         .map_err(db_err)?;
         c.execute("ATTACH DATABASE ?1 AS live", [&self.live]).map_err(db_err)?;
@@ -1881,6 +1994,7 @@ fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Channel> {
         logo: r.get(5)?,
         user_agent: r.get(6)?,
         referrer: r.get(7)?,
+        number: r.get(8)?,
     })
 }
 

@@ -1,5 +1,11 @@
 package de.iptvplayer.app.player
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.produceState
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import de.iptvplayer.app.Lang
@@ -121,8 +127,10 @@ fun PlayerScreen(vm: PlayerViewModel) {
     LaunchedEffect(Unit) { while (true) { vm.refreshNowNext(); delay(60_000) } }
     val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
     val rootFocus = remember { FocusRequester() }
+    val pip by vm.pictureInPicture.collectAsStateWithLifecycle()
 
     FullscreenEffect(isTv)
+    MatchFrameRate(engine?.player, ui.vod?.url ?: ui.channel?.url, isTv && ui.settings.matchFrameRate)
     LifecycleEffect(vm)
 
     BackHandler {
@@ -205,6 +213,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
         )
 
         StatusOverlay(ui.engine, Modifier.align(Alignment.Center))
+        if (pip) return@Box
         if (ui.showStats) engine?.let { StatsPanel(it, Modifier.align(Alignment.TopStart).padding(24.dp)) }
         if (ui.digits.isNotEmpty()) {
             Text(
@@ -259,7 +268,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 loadArchive = vm::archiveDays,
                 onCatchup = { c, p -> vm.startCatchup(c, p) },
             )
-            Overlay.MENU -> MenuOverlay(ui, tracks, vm, Modifier.align(Alignment.CenterEnd))
+            Overlay.MENU -> MenuOverlay(ui, tracks, vm, isTv, Modifier.align(Alignment.CenterEnd))
             Overlay.AUDIO -> TrackOverlay(C.TRACK_TYPE_AUDIO, tracks, vm, Modifier.align(Alignment.CenterEnd))
             Overlay.SUBTITLES -> TrackOverlay(C.TRACK_TYPE_TEXT, tracks, vm, Modifier.align(Alignment.CenterEnd))
             Overlay.NONE -> Unit
@@ -541,7 +550,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
             .padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ui.numberOf(ui.groupIndex, ui.index)?.let {
+            ui.numberOf(ui.groupIndex, ui.index, ch)?.let {
                 Text("$it", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(10.dp))
             }
@@ -574,7 +583,12 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
             Text(str(R.string.next, hhmm(p.start), p.title), color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (full) {
-            nn?.current?.description?.let {
+            val description by produceState<String?>(null, ch.tvgId, nn?.current?.start) {
+                val p = nn?.current
+                val id = ch.tvgId
+                value = if (p == null || id == null) null else withContext(Dispatchers.IO) { vm.programmes(id, p.start, p.stop) }.firstOrNull { it.start == p.start }?.description
+            }
+            description?.let {
                 Text(it, color = Color.LightGray, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -728,6 +742,12 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
         withFrameNanos { }
         runCatching { focus.requestFocus() }
     }
+    LaunchedEffect(state, ui.listGroupIndex) {
+        snapshotFlow { state.firstVisibleItemIndex to state.layoutInfo.visibleItemsInfo.size }.distinctUntilChanged().collectLatest { (first, count) ->
+            delay(100)
+            vm.showListRange(first, first + count)
+        }
+    }
     val g = ui.lineup.getOrNull(ui.listGroupIndex)
     Column(
         modifier.fillMaxHeight().width(420.dp).background(Scrim).padding(12.dp)
@@ -761,7 +781,7 @@ private fun ChannelListOverlay(ui: PlayerUi, vm: PlayerViewModel, nowNext: Map<S
                     selected = playing,
                     modifier = wrap.item(i, ui.listChannels.size).then(if (i == target) Modifier.focusRequester(focus) else Modifier),
                 ) {
-                    ui.numberOf(ui.listGroupIndex, i)?.let {
+                    ui.numberOf(ui.listGroupIndex, i, c)?.let {
                         Text("$it", color = Accent, modifier = Modifier.width(56.dp), maxLines = 1)
                     }
                     ChannelLogo(c.logo, c.name, 32.dp)
@@ -780,7 +800,7 @@ private fun aspectName(i: Int) = str(listOf(R.string.fit, R.string.zoom, R.strin
 private fun bufferName(i: Int) = str(listOf(R.string.fast_switching, R.string.balanced, R.string.maximum_stability)[i])
 
 @Composable
-private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modifier: Modifier) {
+private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, isTv: Boolean, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     val s = ui.settings
@@ -823,6 +843,7 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
                     if (ui.timeshift == null) MenuRow(str(R.string.pause_timeshift), "⏸") { vm.pauseLive() }
                     else MenuRow(str(R.string.back_to_live), str(R.string.end_timeshift)) { vm.goLive() }
                 }
+                if (ui.archived) item { MenuRow(str(R.string.from_start), "↺") { vm.startOver() } }
                 item { MenuRow(str(R.string.tv_guide), "") { vm.showOverlay(Overlay.GUIDE) } }
                 item { MenuRow(str(R.string.last_channel), "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
                 item { MenuRow(str(R.string.favourite), if (ui.prefs.favorite) str(R.string.yes) else str(R.string.no)) { vm.toggleFavorite() } }
@@ -848,6 +869,7 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, modif
             item { MenuRow(str(R.string.stream_info), if (ui.showStats) str(R.string.on) else str(R.string.off)) { vm.toggleStats() } }
             item { MenuRow(str(R.string.decoder), if (s.preferSoftwareDecoder) str(R.string.software) else str(R.string.hardware)) { vm.toggleDecoder() } }
             item { MenuRow(str(R.string.buffer), bufferName(s.bufferProfile.toInt().coerceIn(0, 2))) { vm.cycleBuffer() } }
+            if (isTv) item { MenuRow(str(R.string.match_frame_rate), if (s.matchFrameRate) str(R.string.on) else str(R.string.off)) { vm.toggleMatchFrameRate() } }
             if (ui.vod == null) {
                 item { MenuRow(str(R.string.reverse_channel_zapping), if (s.reverseZapping) str(R.string.on) else str(R.string.off)) { vm.toggleReverse() } }
                 item { MenuRow(str(R.string.last_channel_on_start), if (s.resumeLastChannel) str(R.string.on) else str(R.string.off)) { vm.toggleResume() } }

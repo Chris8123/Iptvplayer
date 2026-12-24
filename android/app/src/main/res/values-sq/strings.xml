@@ -552,4 +552,11 @@
     <string name="refresh_failed_list_kept">Rifreskimi dështoi, lista e mëparshme mbetet: %1$s</string>
     <string name="credentials_unreadable">Të dhënat e ruajtura të hyrjes nuk u lexuan. Rinisni aplikacionin. Nëse nuk ndihmon, vendosni burimin përsëri.</string>
     <string name="reminders_channel">Kujtesat</string>
+    <string name="search_channels">Kërko kanale</string>
+    <string name="match_frame_rate">Përshtat shpejtësinë e kuadrove (TV)</string>
+    <string name="guide_live_or_start">OK: shiko drejtpërdrejt ose nga fillimi</string>
+    <string name="crash_log">Regjistri i rrëzimeve</string>
+    <string name="crash_log_hint">Mbetet në këtë pajisje, adresat hiqen</string>
+    <string name="crash_log_empty">Nuk ka rrëzime të regjistruara</string>
+    <string name="share">Ndaj</string>
 </resources>

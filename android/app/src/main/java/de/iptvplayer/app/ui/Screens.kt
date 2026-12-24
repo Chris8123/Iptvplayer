@@ -1,5 +1,9 @@
 package de.iptvplayer.app.ui
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import de.iptvplayer.app.Lang
@@ -147,7 +151,8 @@ fun AppRoot(vm: MainViewModel, player: PlayerViewModel, vodVm: VodViewModel, med
             player.resume(buildLineup(s.groups.filter { groupKey(it.name) !in s.hidden }, s.favoritesCount, s.recentCount), last)
         }
     }
-    ReminderDialog(vm, player)
+    val pip by player.pictureInPicture.collectAsStateWithLifecycle()
+    if (!pip) ReminderDialog(vm, player)
     val mediaActive by mediaVm.active.collectAsStateWithLifecycle()
     LaunchedEffect(playerActive) { if (playerActive && mediaVm.active.value != null) mediaVm.close() }
     val pinOpen by vm.pinIsUnlocked.collectAsStateWithLifecycle()
@@ -276,6 +281,7 @@ private fun ChannelsScreen(
     val showChannelsOnPhone by vm.phoneShowsChannels.collectAsStateWithLifecycle()
     val nowNext by vm.nowNext.collectAsStateWithLifecycle()
     var showGuide by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
     val notice by vm.notice.collectAsStateWithLifecycle()
@@ -307,11 +313,12 @@ private fun ChannelsScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val phoneChannels = !wide && showChannelsOnPhone
-        val header = rememberHeaderFocus(enabled = wide)
+        val header = rememberHeaderFocus(enabled = wide && !searching)
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 12.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).then(header), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { tabs() }
-                if (selectedGroup != null && (wide || phoneChannels)) {
+                HeaderIcon(if (searching) Icons.Filled.Close else Icons.Filled.Search, str(R.string.search)) { searching = !searching }
+                if (!searching && selectedGroup != null && (wide || phoneChannels)) {
                     HeaderIcon(Icons.Filled.DateRange, str(R.string.tv_guide)) { showGuide = true }
                 }
                 if (pinSet) {
@@ -325,6 +332,11 @@ private fun ChannelsScreen(
             }
             if (pinPrompt) {
                 PinDialog(str(R.string.pin_unlock_action), listOf(str(R.string.pin_field)), { v -> pinError(vm.unlockPin(v[0])) }) { pinPrompt = false }
+            }
+            if (searching) {
+                BackHandler { searching = false }
+                ChannelSearch(vm) { player.startChannel(lineup, it) }
+                return@Column
             }
             if (phoneChannels) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -345,14 +357,14 @@ private fun ChannelsScreen(
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         if (selectedGroup?.recent == true) ClearRecentRow(vm::clearRecent)
-                        ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
+                        ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), vm::showRows, favToggle, play)
                     }
                 }
             } else if (phoneChannels) {
                 BackHandler { vm.phoneShowsChannels.value = false }
                 Column(Modifier.fillMaxSize()) {
                     if (selectedGroup?.recent == true) ClearRecentRow { vm.clearRecent(); vm.phoneShowsChannels.value = false }
-                    ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), favToggle, play)
+                    ChannelList(channels, selectedGroup?.firstNumber, playingUrl, nowNext, Modifier.weight(1f).fillMaxWidth(), vm::showRows, favToggle, play)
                 }
             } else {
                 GroupList(lineup, selectedGroup, Modifier.fillMaxSize()) {
@@ -560,6 +572,7 @@ private fun ChannelList(
     playingUrl: String?,
     nowNext: Map<String, NowNext>,
     modifier: Modifier,
+    onVisible: (Int, Int) -> Unit,
     onFavorite: (Channel) -> Unit,
     onPlay: (Int) -> Unit,
 ) {
@@ -578,6 +591,12 @@ private fun ChannelList(
         withFrameNanos { }
         runCatching { focus.requestFocus() }
     }
+    LaunchedEffect(listState, channels) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.visibleItemsInfo.size }.distinctUntilChanged().collectLatest { (first, count) ->
+            delay(100)
+            onVisible(first, first + count)
+        }
+    }
     LazyColumn(modifier.then(wrap.list(channels.size)), state = listState) {
         itemsIndexed(channels) { i, c ->
             val active = i == playing
@@ -588,8 +607,8 @@ private fun ChannelList(
                 highlighted = active,
                 modifier = wrap.item(i, channels.size).then(if (active) Modifier.focusRequester(focus) else Modifier),
             ) {
-                firstNumber?.let {
-                    Text("${it + i}", style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                (c.number?.toInt() ?: firstNumber?.plus(i))?.let {
+                    Text("$it", style = MaterialTheme.typography.labelMedium, maxLines = 1,
                         color = if (active) AppColors.accent else AppColors.textDim, modifier = Modifier.width(44.dp))
                 }
                 LogoTile(c.logo, dn.name)
@@ -613,7 +632,7 @@ private fun ChannelList(
 }
 
 @Composable
-private fun LogoTile(url: String?, name: String) {
+internal fun LogoTile(url: String?, name: String) {
     Box(
         Modifier.size(width = 64.dp, height = 40.dp).clip(themeShape(8)).background(AppColors.logoTile).padding(4.dp),
         contentAlignment = Alignment.Center,
@@ -840,6 +859,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
             LicensesPage(onDone = { page = "app" })
             return
         }
+        "crash" -> {
+            CrashLogPage(onDone = { page = "app" })
+            return
+        }
         "design" -> {
             DesignPage(onDone = { page = "app" })
             return
@@ -936,6 +959,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     SettingsEntry(str(R.string.app_update), updateSummary(updater), Modifier.focusRequester(first)) { onUpdateEntry(updater) }
                     SettingsEntry(str(R.string.design), str(R.string.designs, AppColors.variant.label, ThemeVariant.entries.size)) { page = "design" }
                     SettingsEntry(str(R.string.language), str(R.string.language_hint, Lang.choice.displayName())) { page = "language" }
+                    SettingsEntry(str(R.string.crash_log), str(R.string.crash_log_hint)) { page = "crash" }
                     SettingsEntry(str(R.string.open_source_licences), str(R.string.n_2026_chris8123_included_libraries_and)) { page = "licenses" }
 
                     var aboutTaps by remember { mutableIntStateOf(0) }

@@ -145,7 +145,7 @@ class BindingsTest {
         PlaylistStore(File(dir, "pl.db").path).use { store ->
             store.setChannelPrefs("http://a.example/1.ts", ChannelPrefs(true, 99999, "deu", null))
             assertEquals(ChannelPrefs(true, 5000, "deu", null), store.channelPrefs("http://a.example/1.ts"))
-            store.setPlayerSettings(PlayerSettings(true, 9u, 9u, true, true))
+            store.setPlayerSettings(PlayerSettings(true, 9u, 9u, true, true, true))
             val s = store.playerSettings()
             assertEquals(2u.toUByte(), s.bufferProfile); assertEquals(2u.toUByte(), s.aspectMode)
         }

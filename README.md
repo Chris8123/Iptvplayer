@@ -40,15 +40,19 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 **Live-TV**
 - Gruppen ein-/ausblenden und **in eigener Reihenfolge** sortieren, Senderlogos, Favoriten (verschiebbar), „Zuletzt gesehen“, Kanalnummern, Start mit letztem Sender
 - Info-Leiste im Player mit Jetzt/Danach, Fortschritt und den zuletzt gesehenen Sendern
+- **Sendersuche** über alle sichtbaren Gruppen; eigene Sendernummern aus der Playlist (`tvg-chno`) haben Vorrang
 - Suche, Menüs und Listen schließen sich nach kurzer Zeit von selbst
 
 **Player**
 - Audiospur, Untertitel, **Lip-Sync** (pro Sender oder global), Bildformat, Sleep-Timer, Puffer-Profile
 - **Timeshift**: Pause und Zurückspulen bei Live-Sendern
+- **Bildfrequenz-Anpassung** am Fernseher (z. B. 50 Hz bei deutschen Sendern), im Player-Menü abschaltbar
+- Medientasten, Kopfhörer und Systemsteuerung (MediaSession); am Handy **Bild-in-Bild** beim Verlassen der App, Übersichten auch im Hochformat
 - Automatisches Wiederverbinden, adaptive Bitrate (HLS), Surround-Durchleitung, MP2-Ton per eingebautem Software-Decoder
 
 **EPG und Archiv**
-- TV-Guide als Raster, Jetzt/Danach, eigene EPG-Quelle, Catch-up bei unterstützten Anbietern
+- TV-Guide als Raster, Jetzt/Danach, eigene EPG-Quelle, Catch-up bei unterstützten Anbietern (Xtream und M3U mit `catchup`-Angaben)
+- Laufende Sendung **von vorn** starten, wenn der Sender ein Archiv hat
 - Sendungs-Erinnerung mit Pop-up und „Jetzt umschalten“
 
 **Filme und Serien**
@@ -70,6 +74,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 
 **Sonstiges**
 - Selbst-Update über GitHub Releases mit Prüfsumme und Signaturvergleich
+- Absturzprotokoll nur auf dem Gerät, ohne Adressen, unter *Einstellungen → App*
 - Keine Werbung, kein Tracking, kein Konto
 
 ### Tasten im Player (Fire TV)

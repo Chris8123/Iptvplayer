@@ -1,5 +1,10 @@
 package de.iptvplayer.app.player
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import de.iptvplayer.app.isTv
+import de.iptvplayer.app.IptvApp
+import androidx.compose.runtime.produceState
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -180,6 +185,16 @@ private sealed interface Menu {
     data object Save : Menu
 }
 
+private class PlayerActions(private val player: Player, private val visible: () -> Boolean, private val onStop: () -> Unit) : MediaActions {
+    override fun play() {
+        if (visible()) player.play()
+    }
+    override fun pause() = player.pause()
+    override fun next() = player.seekToNextMediaItem()
+    override fun previous() = player.seekToPreviousMediaItem()
+    override fun stop() = onStop()
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
@@ -192,7 +207,7 @@ fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
             .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT).setConstantBitrateSeekingEnabled(true)
         ExoPlayer.Builder(ctx, Mp2RenderersFactory(ctx).setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory(ctx, session::browserFor), ts))
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(!ctx.isTv())
             .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -269,7 +284,15 @@ fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
             session.release()
         }
     }
+    val matchRate by produceState(false) {
+        value = withContext(Dispatchers.IO) { runCatching { (ctx.applicationContext as IptvApp).playlistStore.playerSettings().matchFrameRate }.getOrDefault(false) }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val mediaSession = remember(player) {
+        SystemMediaSession(ctx, PlayerActions(player, { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }, vm::close))
+    }
+    DisposableEffect(mediaSession) { onDispose { mediaSession.release() } }
+    LaunchedEffect(mediaSession, playing, index) { mediaSession.update(active = true, playing = playing, title = queue.getOrNull(index)?.node?.name) }
     DisposableEffect(lifecycle, player) {
         val o = LifecycleEventObserver { _, ev -> if (ev == Lifecycle.Event.ON_STOP) { persist(); player.pause() } }
         lifecycle.addObserver(o)
@@ -305,6 +328,7 @@ fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
     }
 
     val hasVideo = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+    MatchFrameRate(player, queue.getOrNull(index)?.key.takeIf { hasVideo }, matchRate && ctx.isTv())
     fun seekBy(sign: Int) {
         val now = System.currentTimeMillis()
         seekStep = if (now - lastSeekAt < 700) (seekStep + 10_000).coerceAtMost(120_000) else 10_000

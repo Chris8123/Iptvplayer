@@ -23,7 +23,6 @@ import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.WatchStats
 import de.iptvplayer.core.haFetchImage
 import de.iptvplayer.app.ui.cachedDisplayName
-import de.iptvplayer.core.locateChannelNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -154,7 +153,7 @@ private fun stateOf(
     val now = System.currentTimeMillis() / 1000
     val running = current?.takeIf { now in it.start until it.stop }
     return base.copy(
-        status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index)?.toUInt(),
+        status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index, ch)?.toUInt(),
         programme = current?.title, logo = ch?.logo,
         positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
     )
@@ -173,7 +172,9 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
         is HaCommand.ChannelNumber -> {
             val lineup = lineupOf(vm, player) ?: return
             val numbered = lineup.withIndex().filter { !it.value.special }
-            val pos = locateChannelNumber(numbered.map { it.value.count.toUInt() }, cmd.number) ?: return
+            val pos = withContext(Dispatchers.IO) {
+                runCatching { app.playlistStore.locateNumber(cmd.number, numbered.map { it.value.name }, numbered.map { it.value.count.toUInt() }) }.getOrNull()
+            } ?: return
             player.playExternal(lineup, numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
         }
         is HaCommand.ChannelName -> {
@@ -184,7 +185,7 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
             } ?: return
             player.playExternal(lineup, numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
         }
-        HaCommand.PlayPause -> if (ui.active) { if (ui.vod == null) player.pauseLive() else player.togglePause() }
+        HaCommand.PlayPause -> if (ui.active) player.playPause()
         HaCommand.Stop -> if (ui.active) player.close()
         HaCommand.NextChannel -> when {
             ui.vod != null -> player.nextEpisode()

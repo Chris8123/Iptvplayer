@@ -552,4 +552,11 @@
     <string name="refresh_failed_list_kept">Не удалось обновить, прежний список сохранён: %1$s</string>
     <string name="credentials_unreadable">Не удалось прочитать сохранённые данные доступа. Перезапустите приложение. Если не поможет, введите источник заново.</string>
     <string name="reminders_channel">Напоминания</string>
+    <string name="search_channels">Поиск каналов</string>
+    <string name="match_frame_rate">Подстройка частоты кадров (ТВ)</string>
+    <string name="guide_live_or_start">OK: смотреть в эфире или с начала</string>
+    <string name="crash_log">Журнал сбоев</string>
+    <string name="crash_log_hint">Остаётся на устройстве, адреса удаляются</string>
+    <string name="crash_log_empty">Сбоев не зафиксировано</string>
+    <string name="share">Поделиться</string>
 </resources>

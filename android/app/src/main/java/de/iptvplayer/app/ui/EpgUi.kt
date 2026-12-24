@@ -194,16 +194,26 @@ fun GuideScreen(
 
     fun programmesOf(i: Int): List<Programme> = channels.getOrNull(i)?.tvgId?.let { cache[it.lowercase()] } ?: emptyList()
 
+    var running by remember { mutableStateOf<Pair<Int, Programme>?>(null) }
+
     fun activate(row: Int, p: Programme?) {
         val c = channels.getOrNull(row)
         when {
             c != null && p != null && p.start > now -> toggleReminder(c, p)
             p != null && p.stop <= now && replayable(c, p) -> onCatchup(c!!, p)
+            p != null && replayable(c, p) -> running = row to p
             else -> onPlay(row)
         }
     }
 
     val isTv = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+
+    running?.let { (row, p) ->
+        ChoiceDialog(p.title, listOf(str(R.string.live_tv_2), str(R.string.from_start)), onPick = {
+            running = null
+            if (it == 0) onPlay(row) else channels.getOrNull(row)?.let { c -> onCatchup(c, p) }
+        }) { running = null }
+    }
 
     BoxWithConstraints(modifier.fillMaxSize().themeBackdrop()) {
         val nameCol: Dp = if (maxWidth < 600.dp) 120.dp else 220.dp
@@ -298,7 +308,7 @@ fun GuideScreen(
                         }
                     }
                     GuideRow(
-                        number = firstNumber?.let { it + i }, channel = c, programmes = id?.let { cache[it] } ?: emptyList(),
+                        number = c.number?.toInt() ?: firstNumber?.plus(i), channel = c, programmes = id?.let { cache[it] } ?: emptyList(),
                         windowStart = windowStart, span = span, slotW = slotW, nameCol = nameCol, now = now, isTv = isTv,
                         selectedTime = if (i == selRow) selTime else null,
                         archived = archive.containsKey(c.url),
@@ -324,6 +334,9 @@ fun GuideScreen(
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (sel != null && sel.stop <= now && replayable(channels.getOrNull(selRow), sel)) {
                     Text(str(R.string.ok_watch_programme_provider_archive), style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
+                }
+                if (sel != null && sel.start <= now && sel.stop > now && replayable(channels.getOrNull(selRow), sel)) {
+                    Text(str(R.string.guide_live_or_start), style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
                 }
                 if (sel != null && sel.start > now) {
                     val on = channels.getOrNull(selRow)?.let { (it.url to sel.start) in reminders } == true
