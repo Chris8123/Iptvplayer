@@ -163,6 +163,7 @@ pub trait HaListener: Send + Sync {
 
 enum Outbound {
     State(String),
+    Logo(String),
     Event(String),
     Action(String),
     Visible(bool),
@@ -172,6 +173,7 @@ enum Outbound {
 #[derive(Default)]
 struct Retained {
     state: Option<String>,
+    logo: Option<String>,
     visible: bool,
     favourites: Vec<String>,
 }
@@ -230,8 +232,15 @@ impl HaClient {
         let mut r = self.retained();
         let s = state_json(&state, &r.favourites);
         r.state = Some(s.clone());
+        let logo = state.logo.as_deref().and_then(public_logo).filter(|l| r.logo.as_ref() != Some(l));
+        if logo.is_some() {
+            r.logo.clone_from(&logo);
+        }
         drop(r);
         self.send(Outbound::State(s));
+        if let Some(l) = logo {
+            self.send(Outbound::Logo(l));
+        }
     }
 
     pub fn publish_reminder(&self, title: String, channel: String, start_unix: i64) {
@@ -682,7 +691,7 @@ pub fn discovery_messages(cfg: &HaConfig, favourites: &[String]) -> Vec<(String,
         "value_template": "{{ value_json.volume }}", "min": 0, "max": 100, "step": 1, "unit_of_measurement": "%", "icon": "mdi:volume-high"}));
     add("sensor", "progress", t("Fortschritt", "Progress"), json!({"state_topic": state, "value_template": "{{ value_json.progress }}",
         "unit_of_measurement": "%", "icon": "mdi:progress-clock"}));
-    add("image", "logo", t("Senderlogo", "Channel logo"), json!({"url_topic": state, "url_template": "{{ value_json.logo }}"}));
+    add("image", "logo", t("Senderlogo", "Channel logo"), json!({"url_topic": format!("{base}/logo")}));
     add("binary_sensor", "provider", t("Anbieter-Verbindung", "Provider connection"), json!({"state_topic": state, "value_template": "{{ value_json.provider }}",
         "device_class": "connectivity"}));
     add("sensor", "watch_today", t("Sehdauer heute", "Watch time today"), json!({"state_topic": state, "value_template": "{{ value_json.watch_minutes_today }}",
@@ -928,9 +937,9 @@ fn session(
         _ => return Err(ha_err(t("Broker lehnt die Verbindung ab", "Broker refuses the connection"))),
     }
     *connected = true;
-    let (last_state, visible, favourites) = {
+    let (last_state, logo, visible, favourites) = {
         let r = last.lock().unwrap_or_else(|e| e.into_inner());
-        (r.state.clone(), r.visible, r.favourites.clone())
+        (r.state.clone(), r.logo.clone(), r.visible, r.favourites.clone())
     };
     for (topic, payload) in discovery_messages(cfg, &favourites) {
         w(&mut conn, &publish_packet(&topic, payload.as_bytes(), true))?;
@@ -940,6 +949,9 @@ fn session(
     w(&mut conn, &publish_packet(&format!("{base}/visible"), on_off(visible), true))?;
     if let Some(s) = last_state {
         w(&mut conn, &publish_packet(&format!("{base}/state"), s.as_bytes(), true))?;
+    }
+    if let Some(l) = logo {
+        w(&mut conn, &publish_packet(&format!("{base}/logo"), l.as_bytes(), true))?;
     }
     listener.on_connection(true, format!("{} {}", t("Verbunden mit", "Connected to"), cfg.host));
 
@@ -955,6 +967,7 @@ fn session(
         while let Ok(m) = rx.try_recv() {
             let (topic, payload, retain) = match m {
                 Outbound::State(s) => (format!("{base}/state"), s, true),
+                Outbound::Logo(l) => (format!("{base}/logo"), l, true),
                 Outbound::Event(e) => (format!("{base}/reminder"), e, false),
                 Outbound::Action(e) => (format!("{base}/action"), e, false),
                 Outbound::Visible(v) => {
@@ -1207,6 +1220,23 @@ mod tests {
             device_name: "Fire TV\u{0} Wohnzimmer".into(),
             device_id: "a1b2c3d4e5f6".into(),
         }
+    }
+
+    #[test]
+    fn logo_is_only_sent_when_present_and_changed() {
+        struct Quiet;
+        impl HaListener for Quiet {
+            fn on_command(&self, _: HaCommand) {}
+            fn on_connection(&self, _: bool, _: String) {}
+        }
+        let c = HaClient::new(cfg(), Arc::new(Quiet)).unwrap();
+        for logo in [None, Some("http://u:p@l.example/a.png?t=1"), Some("http://l.example/a.png"), None, Some("javascript:x"), Some("http://l.example/b.png")] {
+            c.publish_state(HaState { logo: logo.map(String::from), ..Default::default() });
+        }
+        let rx = c.rx.lock().unwrap().take().unwrap();
+        let logos: Vec<String> = rx.try_iter().filter_map(|m| if let Outbound::Logo(l) = m { Some(l) } else { None }).collect();
+        assert_eq!(logos, ["http://l.example/a.png", "http://l.example/b.png"]);
+        assert_eq!(c.retained().logo.as_deref(), Some("http://l.example/b.png"));
     }
 
     #[test]

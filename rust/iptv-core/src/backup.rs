@@ -948,6 +948,7 @@ mod tests {
 
     #[test]
     fn store_export_import_roundtrip_replaces_existing_data() {
+        let _l = crate::pin::test_lock();
         let src = tmp_store("src");
         let mut data = sample().playlists.remove(0).data;
         data.reminders[0].start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 3600;
