@@ -1,5 +1,17 @@
 package de.iptvplayer.app
 
+import androidx.annotation.RequiresApi
+import de.iptvplayer.app.player.bindMediaSession
+import de.iptvplayer.app.player.Overlay
+import de.iptvplayer.app.player.EngineStatus
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import android.util.Rational
+import android.os.Build
+import android.content.res.Configuration
+import android.content.pm.ActivityInfo
+import android.content.Context
+import android.app.PictureInPictureParams
 import android.os.SystemClock
 import android.content.Intent
 import android.os.Bundle
@@ -21,6 +33,9 @@ import de.iptvplayer.app.ui.MainViewModel
 import de.iptvplayer.app.ui.VodViewModel
 
 private const val PIN_RELOCK_MS = 10 * 60_000L
+
+fun Context.isTv(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
 class MainActivity : ComponentActivity() {
     private var stoppedAt = 0L
@@ -45,6 +60,20 @@ class MainActivity : ComponentActivity() {
         ReminderAlarms.schedule(app)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val ui = playerViewModel.ui.value
+        val playing = ui.active && !ui.paused && ui.engine.status == EngineStatus.PLAYING
+        if (Build.VERSION.SDK_INT < 26 || isTv() || !playing || ui.channelProtected || ui.overlay == Overlay.GUIDE) return
+        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+    }
+
+    @RequiresApi(26)
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        playerViewModel.pictureInPicture.value = isInPictureInPictureMode
+    }
+
     private fun relockPin() {
         if (stoppedAt == 0L || SystemClock.elapsedRealtime() - stoppedAt < PIN_RELOCK_MS) return
         if (!viewModel.pinIsSet.value || !viewModel.pinIsUnlocked.value) return
@@ -55,7 +84,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (isTv()) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         bindHomeAssistant(viewModel, playerViewModel)
+        bindMediaSession(playerViewModel)
 
         lifecycleScope.launch {
             viewModel.restart.first { it }
@@ -66,8 +97,11 @@ class MainActivity : ComponentActivity() {
             AppTheme {
                 androidx.compose.foundation.layout.Box {
                     AppRoot(viewModel, playerViewModel, vodViewModel, mediaViewModel)
-                    NoticeOverlay((application as IptvApp).homeAssistant)
-                    UpdateDialog(rememberUpdater())
+                    val pip by playerViewModel.pictureInPicture.collectAsStateWithLifecycle()
+                    if (!pip) {
+                        NoticeOverlay((application as IptvApp).homeAssistant)
+                        UpdateDialog(rememberUpdater())
+                    }
                 }
             }
         }

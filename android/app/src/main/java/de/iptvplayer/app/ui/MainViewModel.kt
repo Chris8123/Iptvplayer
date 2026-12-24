@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.player.intersectRange
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import androidx.core.net.toUri
@@ -73,6 +74,10 @@ private const val MAX_CHANNELS_PER_GROUP = 20_000u
 
 private const val EPG_MAX_AGE_HOURS = 24
 
+private const val MAX_HITS = 200u
+private const val FIRST_ROWS = 20
+private const val ROW_MARGIN = 12
+
 private const val LIVE_MAX_AGE_HOURS = 24
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -129,7 +134,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun reloadLists() {
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                Triple(iptv.playlistStore.groups(), iptv.playlistStore.favorites().size, iptv.playlistStore.recentChannels().size)
+                Triple(iptv.playlistStore.groups(), iptv.playlistStore.favoritesCount().toInt(), iptv.playlistStore.recentCount().toInt())
             }.getOrNull()
         } ?: return
         _state.update { s -> if (s is UiState.Ready) s.copy(groups = loaded.first, favoritesCount = loaded.second, recentCount = loaded.third) else s }
@@ -362,8 +367,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val (groups, hidden) = withContext(Dispatchers.IO) {
             iptv.playlistStore.groups() to iptv.groupVisibility.hiddenGroups().toSet()
         }
-        val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) }
-        val recent = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.recentChannels().size }.getOrDefault(0) }
+        val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favoritesCount().toInt() }.getOrDefault(0) }
+        val recent = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.recentCount().toInt() }.getOrDefault(0) }
         val warnings = buildList {
             if (checkPlaylistUrl(url).insecure) add(str(R.string.unencrypted_connection_http_credentials_can))
             if (summary.truncated) add(str(R.string.more_than_live_channels_the, summary.liveChannels))
@@ -425,20 +430,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var visibleRange = 0..FIRST_ROWS
+    private var nowNextJob: Job? = null
+
+    fun showRows(first: Int, last: Int) {
+        visibleRange = (first - ROW_MARGIN)..(last + ROW_MARGIN)
+        tickNowNext()
+    }
+
     private suspend fun updateNowNext(channels: List<Channel>) {
-        val ids = channels.mapNotNull { it.tvgId }.distinct()
-        if (ids.isEmpty()) { _nowNext.value = emptyMap(); return }
+        val rows = channels.slice(channels.indices.intersectRange(visibleRange.first, visibleRange.last))
+        val ids = rows.mapNotNull { it.tvgId }.distinct()
+        if (ids.isEmpty()) return
         val now = System.currentTimeMillis() / 1000
         val list = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.nowNext(ids, now) }.getOrDefault(emptyList()) }
-        _nowNext.value = list.associateBy { it.tvgId.lowercase() }
+        _nowNext.update { old -> old - ids.map { it.lowercase() }.toSet() + list.associateBy { it.tvgId.lowercase() } }
     }
 
     fun tickNowNext() {
-        viewModelScope.launch { updateNowNext(_channels.value) }
+        nowNextJob?.cancel()
+        nowNextJob = viewModelScope.launch { updateNowNext(_channels.value) }
     }
 
     fun programmes(tvgId: String, from: Long, to: Long): List<Programme> =
         runCatching { iptv.playlistStore.programmes(tvgId, from, to) }.getOrDefault(emptyList())
+
+    suspend fun searchChannels(query: String): List<Channel> {
+        val hidden = (_state.value as? UiState.Ready)?.hidden.orEmpty().toList()
+        return withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.searchChannels(query, hidden, MAX_HITS) }.getOrDefault(emptyList()) }
+    }
 
     fun consumeResume() {
         _resume.value = null
@@ -447,8 +467,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshFavorites() {
         viewModelScope.launch {
             val (n, r) = withContext(Dispatchers.IO) {
-                runCatching { iptv.playlistStore.favorites().size }.getOrDefault(0) to
-                    runCatching { iptv.playlistStore.recentChannels().size }.getOrDefault(0)
+                runCatching { iptv.playlistStore.favoritesCount().toInt() }.getOrDefault(0) to
+                    runCatching { iptv.playlistStore.recentCount().toInt() }.getOrDefault(0)
             }
             _state.update { s -> if (s is UiState.Ready) s.copy(favoritesCount = n, recentCount = r) else s }
             if (selectedGroupKey.value == RECENT_KEY) selectGroup(null, recent = true)
@@ -498,7 +518,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val shown = if (favorites) FAVORITES_KEY else if (recent) RECENT_KEY else groupKey(group)
         if (shown != shownKey) {
             shownKey = shown
+            visibleRange = 0..FIRST_ROWS
             _channels.value = emptyList()
+            _nowNext.value = emptyMap()
         }
         channelJob = viewModelScope.launch {
             _channels.value = try {

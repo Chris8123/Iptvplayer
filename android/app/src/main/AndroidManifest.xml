@@ -39,7 +39,8 @@
             android:name=".MainActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullUser"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize" />
 
         <activity-alias

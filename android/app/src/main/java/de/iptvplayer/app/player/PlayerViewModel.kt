@@ -33,7 +33,6 @@ import de.iptvplayer.core.pinIsSet
 import de.iptvplayer.core.pinUnlocked
 import de.iptvplayer.core.GlobalAudioDelay
 import de.iptvplayer.app.ui.cachedDisplayName
-import de.iptvplayer.core.locateChannelNumber
 import de.iptvplayer.core.prepareStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,7 +79,8 @@ data class PlayerUi(
     val prefs: ChannelPrefs = ChannelPrefs(false, 0, null, null),
     val channelProtected: Boolean = false,
     val canProtect: Boolean = false,
-    val settings: PlayerSettings = PlayerSettings(false, 1u, 0u, false, false),
+    val archived: Boolean = false,
+    val settings: PlayerSettings = PlayerSettings(false, 1u, 0u, false, false, true),
 
     val globalDelay: GlobalAudioDelay = GlobalAudioDelay(false, 0),
     val engine: EngineState = EngineState(),
@@ -102,7 +102,7 @@ data class PlayerUi(
 ) {
     val channel: Channel? get() = channels.getOrNull(index)
     val group: LineupGroup? get() = lineup.getOrNull(groupIndex)
-    fun numberOf(groupIdx: Int, idx: Int): Int? = lineup.getOrNull(groupIdx)?.firstNumber?.let { it + idx }
+    fun numberOf(groupIdx: Int, idx: Int, ch: Channel?): Int? = ch?.number?.toInt() ?: lineup.getOrNull(groupIdx)?.firstNumber?.let { it + idx }
 }
 
 data class TimeshiftUi(
@@ -126,6 +126,8 @@ private const val DIGIT_TIMEOUT_MS = 2_000L
 private const val MAX_CHANNELS = 20_000u
 private const val RECENT_AFTER_MS = 10_000L
 private const val FAST_ZAP_MS = 250L
+private const val ZAP_NEIGHBOURS = 5
+private const val LIST_MARGIN = 12
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -170,11 +172,24 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val pictureInPicture = MutableStateFlow(false)
+
+    private var listRange = IntRange.EMPTY
+    private var nowNextJob: Job? = null
+
+    fun showListRange(first: Int, last: Int) {
+        listRange = (first - LIST_MARGIN)..(last + LIST_MARGIN)
+        refreshNowNext()
+    }
+
     fun refreshNowNext() {
         val s = _ui.value
-        val ids = (s.channels + s.listChannels + _recent.value).mapNotNull { it.tvgId }.distinct()
+        val near = s.channels.slice(s.channels.indices.intersectRange(s.index - ZAP_NEIGHBOURS, s.index + ZAP_NEIGHBOURS))
+        val listed = s.listChannels.slice(s.listChannels.indices.intersectRange(listRange.first, listRange.last))
+        val ids = (near + listed + _recent.value).mapNotNull { it.tvgId }.distinct()
         if (ids.isEmpty()) return
-        viewModelScope.launch {
+        nowNextJob?.cancel()
+        nowNextJob = viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
                 runCatching { store.nowNext(ids, System.currentTimeMillis() / 1000) }.getOrDefault(emptyList())
             }
@@ -349,6 +364,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         return false
     }
+
+    fun startChannel(lineup: List<LineupGroup>, ch: Channel) = resume(lineup, LastPlayed(ch.url, ch.group, false))
+
+    fun startOver() {
+        val ch = _ui.value.channel ?: return
+        val p = ch.tvgId?.let { _nowNext.value[it.lowercase()] }?.current
+        if (p == null) _ui.update { it.copy(message = str(R.string.no_programme_information)) } else startCatchup(ch, p)
+    }
+
+    fun playPause() = if (_ui.value.vod == null) pauseLive() else togglePause()
 
     fun resume(lineup: List<LineupGroup>, last: LastPlayed) {
         viewModelScope.launch {
@@ -550,15 +575,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val (isProtected, canProtect) = withContext(Dispatchers.IO) {
                 runCatching { store.channelProtected(ch.url) }.getOrDefault(false) to (pinIsSet() && pinUnlocked())
             }
+            val archived = withContext(Dispatchers.IO) { archiveDays(listOf(ch.url)).any { it > 0 } }
             _ui.update {
                 it.copy(
                     groupIndex = groupIndex, channels = channels, index = idx, prefs = prefs,
-                    channelProtected = isProtected, canProtect = canProtect,
+                    channelProtected = isProtected, canProtect = canProtect, archived = archived,
                     listGroupIndex = groupIndex, listChannels = channels,
                     overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = message, paused = false,
                 )
             }
-            if (channels !== cur.channels) refreshNowNext()
+            refreshNowNext()
             if (settleMs > 0) delay(settleMs)
             playChannel(ch, prefs, g.favorites)
         }
@@ -699,12 +725,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(digits = "") }
         if (n == null) return
         val numbered = s.lineup.withIndex().filter { !it.value.special }
-        val pos = locateChannelNumber(numbered.map { it.value.count.toUInt() }, n)
-        if (pos == null) {
-            _ui.update { it.copy(message = str(R.string.channel_does_not_exist, n)) }
-            return
+        viewModelScope.launch {
+            val pos = withContext(Dispatchers.IO) {
+                runCatching { store.locateNumber(n, numbered.map { it.value.name }, numbered.map { it.value.count.toUInt() }) }.getOrNull()
+            }
+            if (pos == null) {
+                _ui.update { it.copy(message = str(R.string.channel_does_not_exist, n)) }
+                return@launch
+            }
+            playAt(numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
         }
-        playAt(numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
     }
 
     fun showOverlay(o: Overlay) {
@@ -840,6 +870,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun cycleAspect() = updateSettings(false) { it.copy(aspectMode = AspectMode.next(it.aspectMode.toInt()).toUByte()) }
     fun toggleDecoder() = updateSettings(true) { it.copy(preferSoftwareDecoder = !it.preferSoftwareDecoder) }
     fun cycleBuffer() = updateSettings(true) { it.copy(bufferProfile = ((it.bufferProfile.toInt() + 1) % 3).toUByte()) }
+    fun toggleMatchFrameRate() = updateSettings(false) { it.copy(matchFrameRate = !it.matchFrameRate) }
     fun toggleReverse() = updateSettings(false) { it.copy(reverseZapping = !it.reverseZapping) }
     fun toggleResume() = updateSettings(false) { it.copy(resumeLastChannel = !it.resumeLastChannel) }
 
@@ -887,3 +918,5 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         close()
     }
 }
+
+internal fun IntRange.intersectRange(from: Int, to: Int): IntRange = maxOf(first, from)..minOf(last, to)

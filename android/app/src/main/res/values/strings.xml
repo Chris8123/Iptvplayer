@@ -554,4 +554,11 @@ Copy it from there with a file manager or over USB.</string>
     <string name="refresh_failed_list_kept">Refresh failed, the previous list stays: %1$s</string>
     <string name="credentials_unreadable">The saved credentials could not be read. Please restart the app. If that does not help, enter the source again.</string>
     <string name="reminders_channel">Reminders</string>
+    <string name="search_channels">Search channels</string>
+    <string name="match_frame_rate">Match frame rate (TV)</string>
+    <string name="guide_live_or_start">OK: watch live or from the beginning</string>
+    <string name="crash_log">Crash log</string>
+    <string name="crash_log_hint">Stays on this device, addresses are removed</string>
+    <string name="crash_log_empty">No crashes recorded</string>
+    <string name="share">Share</string>
 </resources>

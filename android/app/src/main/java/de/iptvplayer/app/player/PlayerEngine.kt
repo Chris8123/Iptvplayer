@@ -1,5 +1,6 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.isTv
 import androidx.media3.common.AudioAttributes
 import de.iptvplayer.app.IptvApp
 import de.iptvplayer.app.R
@@ -197,7 +198,7 @@ class PlayerEngine(
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
             .setMediaSourceFactory(mediaSources)
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(!context.isTv())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .build()
             .also { p ->

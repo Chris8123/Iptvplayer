@@ -552,4 +552,11 @@
     <string name="refresh_failed_list_kept">Error al actualizar, se conserva la lista anterior: %1$s</string>
     <string name="credentials_unreadable">No se pudieron leer los datos de acceso guardados. Reinicia la app. Si no funciona, introduce la fuente de nuevo.</string>
     <string name="reminders_channel">Recordatorios</string>
+    <string name="search_channels">Buscar canales</string>
+    <string name="match_frame_rate">Ajustar frecuencia de imagen (TV)</string>
+    <string name="guide_live_or_start">OK: ver en directo o desde el principio</string>
+    <string name="crash_log">Registro de fallos</string>
+    <string name="crash_log_hint">Se queda en este dispositivo, sin direcciones</string>
+    <string name="crash_log_empty">No hay fallos registrados</string>
+    <string name="share">Compartir</string>
 </resources>

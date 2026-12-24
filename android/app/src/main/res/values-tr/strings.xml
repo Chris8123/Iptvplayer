@@ -552,4 +552,11 @@
     <string name="refresh_failed_list_kept">Yenileme başarısız, önceki liste korunuyor: %1$s</string>
     <string name="credentials_unreadable">Kayıtlı giriş bilgileri okunamadı. Lütfen uygulamayı yeniden başlatın. Olmazsa kaynağı yeniden girin.</string>
     <string name="reminders_channel">Hatırlatıcılar</string>
+    <string name="search_channels">Kanal ara</string>
+    <string name="match_frame_rate">Kare hızını eşle (TV)</string>
+    <string name="guide_live_or_start">OK: canlı ya da baştan izle</string>
+    <string name="crash_log">Çökme kaydı</string>
+    <string name="crash_log_hint">Bu cihazda kalır, adresler silinir</string>
+    <string name="crash_log_empty">Kayıtlı çökme yok</string>
+    <string name="share">Paylaş</string>
 </resources>

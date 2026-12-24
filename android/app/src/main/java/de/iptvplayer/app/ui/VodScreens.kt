@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,7 +101,7 @@ import de.iptvplayer.core.VodSort
 @Composable
 fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
     Row(
-        Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(themeShape(22))
             .background(AppColors.surface)
             .padding(4.dp),
@@ -140,6 +142,8 @@ fun SectionTabs(section: Section, onSelect: (Section) -> Unit) {
         }
     }
 }
+
+private const val LOAD_AHEAD = 60
 
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(interaction: MutableInteractionSource, onClick: () -> Unit) =
@@ -234,7 +238,7 @@ fun VodScreen(kind: VodKind, vm: VodViewModel, player: PlayerViewModel, detail: 
             }
             if (searching) {
                 BackHandler { searching = false; vm.search(kind, "") }
-                SearchField(st.query) { vm.search(kind, it) }
+                SearchField(st.query, str(R.string.search_titles)) { vm.search(kind, it) }
             }
             if (import.loading && st.categories.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -301,13 +305,13 @@ private fun categoryTitle(key: String) = when (key) {
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+internal fun SearchField(query: String, label: String, onChange: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val (exit, exitActions) = rememberTextFieldExit()
     OutlinedTextField(
         value = query, onValueChange = onChange, singleLine = true,
-        label = { Text(str(R.string.search_titles)) },
+        label = { Text(label) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = exitActions,
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).focusRequester(focus).then(exit),
@@ -356,7 +360,8 @@ private fun ItemsPane(
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val searching = st.query.isNotBlank() && (st.selected == VOD_ALL || st.selected == VOD_FAVORITES)
-            items(st.items, key = { "${it.kind}|${it.id}" }) { item ->
+            itemsIndexed(st.items, key = { _, it -> "${it.kind}|${it.id}" }) { i, item ->
+                if (st.more && i >= st.items.size - LOAD_AHEAD) LaunchedEffect(st.items.size) { vm.loadMore(item.kind) }
                 val focus = remember { FocusRequester() }
                 if (restoreKey == "${item.kind}|${item.id}") LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; onRestored() }
                 PosterCard(item, onClick = { onDetail(item) }, category = if (searching) item.category else null, modifier = Modifier.focusRequester(focus))

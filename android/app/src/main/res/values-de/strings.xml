@@ -554,4 +554,11 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="refresh_failed_list_kept">Aktualisieren fehlgeschlagen, die bisherige Liste bleibt: %1$s</string>
     <string name="credentials_unreadable">Die gespeicherten Zugangsdaten konnten nicht gelesen werden. Bitte die App neu starten. Hilft das nicht, die Quelle neu eintragen.</string>
     <string name="reminders_channel">Erinnerungen</string>
+    <string name="search_channels">Sender suchen</string>
+    <string name="match_frame_rate">Bildfrequenz anpassen (TV)</string>
+    <string name="guide_live_or_start">OK: live oder von vorn ansehen</string>
+    <string name="crash_log">Absturzprotokoll</string>
+    <string name="crash_log_hint">Bleibt auf diesem Gerät, Adressen werden entfernt</string>
+    <string name="crash_log_empty">Keine Abstürze aufgezeichnet</string>
+    <string name="share">Teilen</string>
 </resources>

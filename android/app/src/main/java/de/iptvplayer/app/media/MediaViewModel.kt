@@ -53,8 +53,11 @@ class MediaViewModel(app: Application) : AndroidViewModel(app) {
 
     val library: MediaLibrary by lazy { MediaLibrary(File(app.filesDir, "media.db").path) }
 
-    private val _sources = MutableStateFlow(MediaSourceDef.parseList(iptv.secureStore.loadMediaSources()))
+    private val _sources = MutableStateFlow<List<MediaSourceDef>>(emptyList())
     val sources: StateFlow<List<MediaSourceDef>> = _sources.asStateFlow()
+    private val sourcesLoaded = viewModelScope.launch(Dispatchers.IO) {
+        _sources.value = MediaSourceDef.parseList(iptv.secureStore.loadMediaSources())
+    }
 
     private val _browser = MutableStateFlow(
         BrowserState(
@@ -101,8 +104,11 @@ class MediaViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addSource(def: MediaSourceDef) {
-        persistSources((_sources.value.filter { it.id != def.id } + def).take(MediaSourceDef.MAX_SOURCES))
-        synchronized(backends) { backends.remove(def.id)?.release() }
+        viewModelScope.launch {
+            sourcesLoaded.join()
+            persistSources((_sources.value.filter { it.id != def.id } + def).take(MediaSourceDef.MAX_SOURCES))
+            synchronized(backends) { backends.remove(def.id)?.release() }
+        }
     }
 
     fun removeSource(id: String) {
