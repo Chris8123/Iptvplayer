@@ -570,4 +570,5 @@
     <string name="notice_sample_timer">Temporizador de cocina</string>
     <string name="notice_sample_heating">Calefacción</string>
     <string name="notice_current">ahora %1$s</string>
+    <string name="notice_replay">Justo antes</string>
 </resources>

@@ -570,4 +570,5 @@
     <string name="notice_sample_timer">Mutfak zamanlayıcısı</string>
     <string name="notice_sample_heating">Isıtma</string>
     <string name="notice_current">şu an %1$s</string>
+    <string name="notice_replay">Az önce</string>
 </resources>

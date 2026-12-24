@@ -1,5 +1,10 @@
 package de.iptvplayer.app.ha
 
+import kotlinx.coroutines.async
+import java.nio.ByteBuffer
+import de.iptvplayer.core.haFetchIntro
+import de.iptvplayer.core.HaIntro
+import de.iptvplayer.core.HaFrame
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.update
@@ -65,6 +70,9 @@ data class HaSettings(
     val deviceName: String = "",
 )
 
+private const val INTRO_TRIES = 2
+private const val INTRO_RETRY_MS = 1_000L
+
 class HomeAssistant(context: Context, private val secure: SecureStore) : HaListener {
     private val prefs = context.getSharedPreferences("home_assistant", Context.MODE_PRIVATE)
     private var client: HaClient? = null
@@ -124,25 +132,42 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         }
         images.remove(spec.key)?.cancel()
         images.values.removeAll { !it.isActive }
-        val url = spec.imageUrl ?: return show(spec, at, null)
+        if (spec.imageUrl == null && spec.intro == null) return show(spec, at, null)
         images[spec.key] = scope.launch {
             val broker = settings().host
-            show(spec, at, loadImage(url, broker))
+            val live = async { spec.imageUrl?.let { loadImage(it, broker) } }
+            val intro = spec.intro?.let { loadIntro(it, broker) }.orEmpty()
+            intro.forEachIndexed { i, frame ->
+                if (i == 0) show(spec, at, frame, replay = true) else swapImage(spec.key, frame, replay = true)
+                delay(spec.intro?.frameMs?.toLong() ?: 0L)
+            }
+            if (intro.isEmpty()) show(spec, at, live.await()) else live.await()?.let { swapImage(spec.key, it) }
+            val url = spec.imageUrl ?: return@launch
             val refresh = spec.refreshSecs?.toLong() ?: return@launch
             while (_notices.value.any { it.key == spec.key }) {
+                loadImage(url, broker)?.let { swapImage(spec.key, it) }
                 delay(refresh * 1000)
-                val next = loadImage(url, broker) ?: continue
-                _notices.update { list -> list.map { if (it.key == spec.key) it.copy(image = next) else it } }
             }
         }
+    }
+
+    private fun swapImage(key: String, image: Bitmap, replay: Boolean = false) =
+        _notices.update { list -> list.map { if (it.key == key) it.copy(image = image, replay = replay) else it } }
+
+    private suspend fun loadIntro(intro: HaIntro, broker: String): List<Bitmap>? = withContext(Dispatchers.IO) {
+        repeat(INTRO_TRIES) { attempt ->
+            if (attempt > 0) delay(INTRO_RETRY_MS)
+            runCatching { haFetchIntro(intro.url, broker, intro.frames).map { it.toBitmap() } }.onSuccess { return@withContext it }
+        }
+        null
     }
 
     private suspend fun loadImage(url: String, broker: String) =
         withContext(Dispatchers.IO) { runCatching { decodeNoticeImage(haFetchImage(url, broker)) }.getOrNull() }
 
-    private fun show(spec: HaNoticeSpec, at: Long, image: Bitmap?) {
+    private fun show(spec: HaNoticeSpec, at: Long, image: Bitmap?, replay: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        _notices.update { it.with(noticeOf(spec, at, now).copy(image = image), now) }
+        _notices.update { it.with(noticeOf(spec, at, now).copy(image = image, replay = replay), now) }
         schedule()
     }
 
@@ -182,7 +207,7 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     }
 
     private fun sample(key: String, title: String, icon: HaNoticeIcon, countdown: UInt?, gauge: HaGauge?) =
-        HaNoticeSpec(key, title, null, "", null, null, icon, countdown, gauge, null, false, false, 8u)
+        HaNoticeSpec(key, title, null, "", null, null, null, icon, countdown, gauge, null, false, false, 8u)
 
     fun settings() = HaSettings(
         enabled = prefs.getBoolean("enabled", false),
@@ -280,3 +305,6 @@ private fun decodeNoticeImage(bytes: ByteArray): Bitmap? {
     while (bounds.outWidth / (sample * 2) >= 1280 || bounds.outHeight / (sample * 2) >= 1280) sample *= 2
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
+
+private fun HaFrame.toBitmap(): Bitmap =
+    Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(ByteBuffer.wrap(rgba)) }

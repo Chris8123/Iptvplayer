@@ -1,4 +1,5 @@
 pub static TABLE: &[(&str, [&str; 4])] = &[
+    ("animation not readable", ["animasyon okunamıyor", "animación ilegible", "анимация не читается", "animacioni i palexueshëm"]),
     ("Notice answered", ["Bildirim yanıtlandı", "Aviso respondido", "Ответ на уведомление", "Njoftimi u përgjigj"]),
     ("App visible", ["Uygulama görünür", "App visible", "Приложение на экране", "Aplikacioni i dukshëm"]),
     ("Next programme", ["Sonraki program", "Programa siguiente", "Следующая передача", "Programi tjetër"]),

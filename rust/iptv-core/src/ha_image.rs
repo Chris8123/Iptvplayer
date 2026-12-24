@@ -1,4 +1,5 @@
 use crate::lang::t;
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -12,6 +13,9 @@ use crate::CoreError;
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_DIM: usize = 4096;
+pub const MAX_INTRO_FRAMES: u32 = 12;
+const MAX_INTRO_SCAN: usize = 300;
+const MAX_INTRO_PIXELS: u64 = 1280 * 720;
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -43,6 +47,47 @@ pub fn ha_fetch_image(url: String, broker_host: String) -> Result<Vec<u8>, CoreE
     }
     debug_assert!(addrs.iter().all(|a| is_home_network(a.ip())));
     fetch_from(&addrs, &url)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HaFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[uniffi::export]
+pub fn ha_fetch_intro(url: String, broker_host: String, frames: u32) -> Result<Vec<HaFrame>, CoreError> {
+    last_frames(&ha_fetch_image(url, broker_host)?, frames.clamp(1, MAX_INTRO_FRAMES) as usize)
+}
+
+fn last_frames(data: &[u8], keep: usize) -> Result<Vec<HaFrame>, CoreError> {
+    use image::{codecs::gif::GifDecoder, AnimationDecoder, ImageDecoder};
+    let bad = || img_err(t("Animation nicht lesbar", "animation not readable"));
+    let mut decoder = GifDecoder::new(std::io::Cursor::new(data)).map_err(|_| bad())?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_INTRO_PIXELS {
+        return Err(bad());
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_INTRO_PIXELS * 16);
+    decoder.set_limits(limits).map_err(|_| bad())?;
+    let mut out: VecDeque<HaFrame> = VecDeque::with_capacity(keep + 1);
+    for frame in decoder.into_frames().take(MAX_INTRO_SCAN).map_while(Result::ok) {
+        let img = frame.into_buffer();
+        let frame = HaFrame { width: img.width(), height: img.height(), rgba: img.into_raw() };
+        if out.back() == Some(&frame) {
+            continue;
+        }
+        out.push_back(frame);
+        if out.len() > keep {
+            out.pop_front();
+        }
+    }
+    if out.is_empty() {
+        return Err(bad());
+    }
+    Ok(out.into())
 }
 
 pub(crate) fn fetch_from(addrs: &[SocketAddr], url: &Url) -> Result<Vec<u8>, CoreError> {
@@ -224,6 +269,45 @@ mod tests {
     fn image_check() {
         assert!(acceptable(PNG));
         assert!(!acceptable(b"<svg></svg>"));
+    }
+
+    fn gif(width: u32, height: u32, shades: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut out);
+            for s in shades {
+                enc.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(width, height, image::Rgba([*s, *s, *s, 255])))).unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn intro_keeps_the_last_distinct_frames() {
+        let shade = |f: &HaFrame| f.rgba[0];
+        let all = gif(8, 4, &[0, 50, 100, 150, 200, 200]);
+        let last = last_frames(&all, 3).unwrap();
+        assert_eq!(last.iter().map(shade).collect::<Vec<_>>(), [100, 150, 200]);
+        assert!(last.iter().all(|f| (f.width, f.height, f.rgba.len()) == (8, 4, 8 * 4 * 4)));
+        assert_eq!(last_frames(&all, 12).unwrap().len(), 5);
+        assert_eq!(last_frames(&gif(8, 4, &[7]), 3).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hostile_intros_are_rejected() {
+        let good = gif(8, 4, &[0, 50, 100]);
+        for n in 0..good.len() {
+            let _ = last_frames(&good[..n], 3);
+            let mut broken = good.clone();
+            broken[n] ^= 0xff;
+            let _ = last_frames(&broken, 3);
+        }
+        assert!(last_frames(PNG, 3).is_err());
+        assert!(last_frames(b"", 3).is_err());
+        let mut huge = good;
+        huge[6..10].copy_from_slice(&[0xff; 4]);
+        assert!(last_frames(&huge, 3).is_err());
+        assert!(ha_fetch_intro("http://192.168.1.1/x.gif".into(), "192.168.1.5".into(), 3).is_err());
     }
 
     #[test]

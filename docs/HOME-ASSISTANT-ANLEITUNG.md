@@ -149,6 +149,45 @@ Ab 0.22.0:
 | `refresh` | Bild alle 2 bis 60 Sekunden neu laden, solange der Hinweis steht |
 | `action` | Antwort anbieten: `{"id": "licht_an", "label": "Licht an"}`. Am Fernseher löst die Menütaste ☰ sie aus, am Handy das Antippen |
 
+Ab 0.23.0:
+
+| Feld | Wirkung |
+|---|---|
+| `intro` | Adresse eines animierten GIF, das einmal vor dem eigentlichen Bild läuft, z. B. der Rückblick von Frigate. Es gelten dieselben Regeln wie für `image` |
+| `intro_frames` | nur die letzten 1 bis 12 Bilder zeigen (Standard 6). Frigate speichert etwa ein Bild pro Sekunde |
+| `intro_ms` | Anzeigedauer je Bild, 100 bis 2000 ms (Standard 500) |
+
+Person im Garten mit Frigate, 3 Sekunden Rückblick und danach das aktuelle Bild:
+
+```yaml
+alias: Person im Garten am Fernseher zeigen
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: mqtt
+    topic: frigate/reviews
+conditions:
+  - "{{ trigger.payload_json.type in ['new', 'update'] }}"
+  - "{{ trigger.payload_json.after.camera == 'garten' }}"
+  - "{{ 'person' in trigger.payload_json.after.data.objects }}"
+  - "{{ trigger.payload_json.type == 'new' or 'person' not in trigger.payload_json.before.data.objects }}"
+actions:
+  - delay: 1
+  - action: notify.send_message
+    target:
+      entity_id: notify.iptvplayer_notify
+    data:
+      message: >-
+        {% set r = trigger.payload_json.after %}
+        {% set ha = 'http://192.168.1.10:8123' %}
+        {{ {"id": "garten", "title": "Person im Garten", "icon": "camera", "seconds": 20,
+            "intro": ha ~ "/api/frigate/notifications/" ~ r.id ~ "/review_preview.gif",
+            "intro_frames": 3 + (now().timestamp() - r.start_time) | round(0) | int,
+            "image": ha ~ state_attr("camera.garten", "entity_picture") ~ "&width=1280&height=720",
+            "refresh": 2} | to_json }}
+  - delay: 60
+```
+
 Heizung mit Ring:
 
 ```yaml

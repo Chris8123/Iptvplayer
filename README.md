@@ -60,7 +60,7 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 
 **Home Assistant (MQTT)**
 - Steuerung, Status-, Fortschritts- und Anbieter-Sensoren, Sehdauer pro Tag, Lieblingssender
-- Hinweise im Bild im Look der Info-Leiste: Werte mit Ring, Countdown, Kamerabild, Antwort per Fernbedienung, bis zu drei untereinander, Position und Größe wählbar
+- Hinweise im Bild im Look der Info-Leiste: Werte mit Ring, Countdown, Kamerabild mit kurzem Rückblick (z. B. Frigate), Antwort per Fernbedienung, bis zu drei untereinander, Position und Größe wählbar
 - Favoriten als Auswahlliste, Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
 
 **Medien (Fotos, Videos, Musik)**

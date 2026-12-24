@@ -88,6 +88,13 @@ pub struct HaAction {
     pub label: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HaIntro {
+    pub url: String,
+    pub frames: u32,
+    pub frame_ms: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
 pub struct HaNoticeSpec {
     pub key: String,
@@ -96,6 +103,7 @@ pub struct HaNoticeSpec {
     pub message: String,
     pub image_url: Option<String>,
     pub refresh_secs: Option<u32>,
+    pub intro: Option<HaIntro>,
     pub icon: HaNoticeIcon,
     pub countdown_secs: Option<u32>,
     pub gauge: Option<HaGauge>,
@@ -499,6 +507,8 @@ const MAX_NOTIFY_PAYLOAD: usize = 2048;
 const MAX_NOTIFY_TEXT: usize = 300;
 const NOTIFY_DEFAULT_SECS: u32 = 10;
 const MAX_ACTION: usize = 40;
+const INTRO_FRAMES: u32 = 6;
+const INTRO_FRAME_MS: u32 = 500;
 const MAX_COUNTDOWN_SECS: f64 = 86_400.0;
 const MAX_GAUGE: f64 = 1e9;
 const REFRESH_MIN_SECS: f64 = 2.0;
@@ -525,6 +535,11 @@ fn parse_notify(text: &str) -> Option<HaCommand> {
         let (min, max) = (limited("min").unwrap_or(0.0), limited("max").unwrap_or(100.0));
         let (min, max) = if min < max { (min, max) } else { (0.0, 100.0) };
         HaGauge { value, min, max, unit: string("unit").map(|u| clean_text(u, 10)).unwrap_or_default(), current: limited("current") }
+    });
+    let intro = string("intro").and_then(crate::ha_image::check_image_url).map(|u| HaIntro {
+        url: u.to_string(),
+        frames: number("intro_frames").map_or(INTRO_FRAMES, |v| v.clamp(1.0, f64::from(crate::ha_image::MAX_INTRO_FRAMES)) as u32),
+        frame_ms: number("intro_ms").map_or(INTRO_FRAME_MS, |v| v.clamp(100.0, 2000.0) as u32),
     });
     if message.is_empty() && title.is_none() && image_url.is_none() && gauge.is_none() {
         return None;
@@ -561,6 +576,7 @@ fn parse_notify(text: &str) -> Option<HaCommand> {
         message,
         image_url,
         refresh_secs,
+        intro,
         icon,
         countdown_secs,
         gauge,
@@ -1467,6 +1483,9 @@ mod tests {
         for bad in ["1e300", "null", "\"5\"", "[1]"] {
             assert_eq!(parse(&format!(r#"{{"message":"x","value":{bad}}}"#)).gauge, None, "{bad}");
         }
+        let n = parse(r#"{"title":"T","intro":"http://192.168.1.5/a.gif","intro_frames":99,"intro_ms":1}"#);
+        assert_eq!(n.intro, Some(HaIntro { url: "http://192.168.1.5/a.gif".into(), frames: 12, frame_ms: 100 }));
+        assert_eq!(parse(r#"{"title":"T","intro":"file:///etc/passwd"}"#).intro, None);
         let n = parse(r#"{"title":"T","action":{"id":"licht","label":"Licht an"},"warning":true}"#);
         assert_eq!(n.action, Some(HaAction { id: "licht".into(), label: "Licht an".into() }));
         assert!(n.warning && n.important);

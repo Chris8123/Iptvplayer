@@ -12,7 +12,7 @@ import java.util.Locale
 
 class NoticeStackTest {
     private fun spec(key: String, secs: Int = 10, countdown: Int? = null) =
-        HaNoticeSpec(key, key, null, "", null, null, HaNoticeIcon.BELL, countdown?.toUInt(), null, null, false, true, secs.toUInt())
+        HaNoticeSpec(key, key, null, "", null, null, null, HaNoticeIcon.BELL, countdown?.toUInt(), null, null, false, true, secs.toUInt())
 
     private fun List<HaNotice>.add(s: HaNoticeSpec, now: Long) = with(noticeOf(s, now, now), now)
     private fun List<HaNotice>.keys() = map { it.key }

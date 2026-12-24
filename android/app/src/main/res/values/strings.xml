@@ -572,4 +572,5 @@ Copy it from there with a file manager or over USB.</string>
     <string name="notice_sample_timer">Kitchen timer</string>
     <string name="notice_sample_heating">Heating</string>
     <string name="notice_current">now %1$s</string>
+    <string name="notice_replay">Moments before</string>
 </resources>

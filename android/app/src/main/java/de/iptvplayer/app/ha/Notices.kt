@@ -17,6 +17,7 @@ data class HaNotice(
     val countdown: HaCountdown?,
     val cardUntil: Long,
     val image: Bitmap? = null,
+    val replay: Boolean = false,
     val compact: Boolean = false,
 ) {
     val key: String get() = spec.key

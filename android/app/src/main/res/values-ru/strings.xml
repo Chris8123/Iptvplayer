@@ -570,4 +570,5 @@
     <string name="notice_sample_timer">Кухонный таймер</string>
     <string name="notice_sample_heating">Отопление</string>
     <string name="notice_current">сейчас %1$s</string>
+    <string name="notice_replay">Чуть раньше</string>
 </resources>

@@ -132,8 +132,14 @@ private fun NoticeCard(n: HaNotice, modifier: Modifier, onTap: () -> Unit) {
             CompactRow(n, accent)
         } else {
             n.image?.let { bmp ->
-                Image(remember(bmp) { bmp.asImageBitmap() }, contentDescription = n.spec.title ?: str(R.string.image), contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
+                Box {
+                    Image(remember(bmp) { bmp.asImageBitmap() }, contentDescription = n.spec.title ?: str(R.string.image), contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
+                    if (n.replay) {
+                        Text(str(R.string.notice_replay), color = NoticeColors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(8.dp).background(NoticeColors.card, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                    }
+                }
             }
             NoticeBody(n, accent)
             if (n.image != null) TimeBar(n, accent)

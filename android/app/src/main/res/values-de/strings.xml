@@ -572,4 +572,5 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="notice_sample_timer">Küchen-Timer</string>
     <string name="notice_sample_heating">Heizung</string>
     <string name="notice_current">jetzt %1$s</string>
+    <string name="notice_replay">Kurz davor</string>
 </resources>
