@@ -511,7 +511,7 @@
     <string name="pin_summary_off">Kapalı · kanalları ve grupları PIN ile gizle</string>
     <string name="pin_summary_locked">Kilitli · korunan öğeler görünmez</string>
     <string name="pin_summary_unlocked">Kilit açık · korunan öğeler görünür</string>
-    <string name="pin_intro">Korunan kanallar ve gruplar tamamen görünmezdir: arama, TV rehberi, geçmiş, favoriler ve Home Assistant\'ta da. PIN girildikten sonra uygulama kapatılana veya yeniden kilitlenene kadar görünürler.</string>
+    <string name="pin_intro">Korunan kanallar ve gruplar tamamen görünmezdir: arama, TV rehberi, geçmiş, favoriler ve Home Assistant\'ta da. PIN girildikten sonra uygulama kapatılana veya yeniden kilitlenene kadar görünürler. Uygulama dışında 10 dakika veya genel görünümde 30 dakika işlem yapılmazsa kendiliğinden kilitlenir.</string>
     <string name="pin_set_action">PIN belirle</string>
     <string name="pin_set_action_hint">4 ila 8 rakam</string>
     <string name="pin_unlock_action">Korunanları göster</string>
@@ -547,4 +547,9 @@
     <string name="pin_categories_hint">Tüm kategorileri PIN ile gizle</string>
     <string name="pin_categories_noun">kategori</string>
     <string name="pin_repeat_hint">Onaylamak için PIN\'i ikinci alana tekrar gir.</string>
+    <string name="connection_gone">bağlantı koptu</string>
+    <string name="archive_unreachable">Arşive ulaşılamıyor</string>
+    <string name="refresh_failed_list_kept">Yenileme başarısız, önceki liste korunuyor: %1$s</string>
+    <string name="credentials_unreadable">Kayıtlı giriş bilgileri okunamadı. Lütfen uygulamayı yeniden başlatın. Olmazsa kaynağı yeniden girin.</string>
+    <string name="reminders_channel">Hatırlatıcılar</string>
 </resources>

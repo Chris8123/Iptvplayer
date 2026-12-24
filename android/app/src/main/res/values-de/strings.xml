@@ -513,7 +513,7 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="pin_summary_off">Aus · Sender und Gruppen hinter einer PIN verstecken</string>
     <string name="pin_summary_locked">Gesperrt · Geschütztes ist unsichtbar</string>
     <string name="pin_summary_unlocked">Entsperrt · Geschütztes ist sichtbar</string>
-    <string name="pin_intro">Geschützte Sender und Gruppen sind komplett unsichtbar: auch in Suche, TV-Guide, Verlauf, Favoriten und Home Assistant. Nach der PIN-Eingabe erscheinen sie, bis die App geschlossen oder wieder gesperrt wird.</string>
+    <string name="pin_intro">Geschützte Sender und Gruppen sind komplett unsichtbar: auch in Suche, TV-Guide, Verlauf, Favoriten und Home Assistant. Nach der PIN-Eingabe erscheinen sie, bis die App geschlossen oder wieder gesperrt wird. Von selbst sperrt sie nach 10 Minuten außerhalb der App oder 30 Minuten ohne Eingabe in der Übersicht.</string>
     <string name="pin_set_action">PIN festlegen</string>
     <string name="pin_set_action_hint">4 bis 8 Ziffern</string>
     <string name="pin_unlock_action">Geschütztes einblenden</string>
@@ -549,4 +549,9 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="pin_categories_hint">Ganze Kategorien hinter der PIN verstecken</string>
     <string name="pin_categories_noun">Kategorien</string>
     <string name="pin_repeat_hint">Gib die PIN im zweiten Feld noch einmal ein, um sie zu bestätigen.</string>
+    <string name="connection_gone">Verbindung weg</string>
+    <string name="archive_unreachable">Archiv nicht erreichbar</string>
+    <string name="refresh_failed_list_kept">Aktualisieren fehlgeschlagen, die bisherige Liste bleibt: %1$s</string>
+    <string name="credentials_unreadable">Die gespeicherten Zugangsdaten konnten nicht gelesen werden. Bitte die App neu starten. Hilft das nicht, die Quelle neu eintragen.</string>
+    <string name="reminders_channel">Erinnerungen</string>
 </resources>

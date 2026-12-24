@@ -15,6 +15,8 @@ class SecureStore(context: Context) {
 
     fun savePlaylistSource(id: UInt, source: String) = save("$KEY_URL.$id", source)
 
+    fun hasPlaylistSource(id: UInt): Boolean = prefs.contains("$KEY_URL.$id")
+
     fun loadPlaylistSource(id: UInt): String? = load("$KEY_URL.$id")
 
     fun removePlaylistSource(id: UInt) = prefs.edit().remove("$KEY_URL.$id").apply()
@@ -50,20 +52,26 @@ class SecureStore(context: Context) {
 
     private fun load(name: String): String? {
         val stored = prefs.getString(name, null) ?: return null
-        return try {
-            val (iv, ct) = stored.split(":", limit = 2).map { Base64.decode(it, Base64.NO_WRAP) }
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        } catch (e: Exception) {
-            prefs.edit().remove(name).apply()
-            null
+        repeat(READ_TRIES) { attempt ->
+            runCatching { decrypt(stored) }.onSuccess { return it }
+            if (attempt < READ_TRIES - 1) Thread.sleep(READ_RETRY_MS)
         }
+        return null
     }
 
+    private fun decrypt(stored: String): String {
+        val (iv, ct) = stored.split(":", limit = 2).map { Base64.decode(it, Base64.NO_WRAP) }
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, checkNotNull(existingKey()), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ct), Charsets.UTF_8)
+    }
+
+    private fun existingKey(): SecretKey? =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey
+
+    @Synchronized
     private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        existingKey()?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -78,6 +86,8 @@ class SecureStore(context: Context) {
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 
     private companion object {
+        const val READ_TRIES = 3
+        const val READ_RETRY_MS = 150L
         const val ALIAS = "playlist_url_key"
         const val KEY_URL = "playlist_url"
         const val KEY_HA = "ha_password"

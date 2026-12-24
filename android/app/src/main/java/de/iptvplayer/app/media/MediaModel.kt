@@ -314,6 +314,8 @@ class SmbBackend(override val def: MediaSourceDef) : MediaBackend {
     }
 }
 
+internal fun copyLength(wanted: Int, buffered: Int, remaining: Long): Int = minOf(minOf(wanted, buffered).toLong(), remaining).toInt()
+
 const val SMB_SCHEME = "fernvio-smb"
 
 fun smbUri(sourceId: String, path: String): Uri = Uri.Builder().scheme(SMB_SCHEME).authority(sourceId).path("/$path").build()
@@ -375,7 +377,7 @@ class SmbDataSource(private val browserFor: (String) -> SmbBrowser?) : BaseDataS
             bufPos = 0
             bufLen = data.size
         }
-        val n = minOf(length, bufLen - bufPos, remaining.toInt())
+        val n = copyLength(length, bufLen - bufPos, remaining)
         System.arraycopy(buf, bufPos, buffer, offset, n)
         bufPos += n
         position += n

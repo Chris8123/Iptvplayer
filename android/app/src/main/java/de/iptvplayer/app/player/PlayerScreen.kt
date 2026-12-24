@@ -180,6 +180,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 }
             },
     ) {
+        val keepOn = playing && ui.engine.status != EngineStatus.FAILED && ui.engine.status != EngineStatus.IDLE
         val aspect = ui.settings.aspectMode.toInt()
         val resize = AspectMode.resizeMode(aspect)
         val forced = AspectMode.forcedRatio(aspect)
@@ -188,7 +189,6 @@ fun PlayerScreen(vm: PlayerViewModel) {
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    keepScreenOn = true
                     isFocusable = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
 
@@ -198,6 +198,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
             update = { v ->
                 if (v.player !== engine?.player) v.player = engine?.player
                 v.resizeMode = resize
+                v.keepScreenOn = keepOn
             },
             onRelease = { it.player = null },
             modifier = viewModifier,
@@ -222,6 +223,11 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 str(R.string.behind_live, clock(ts.behindSecs * 1000L)) + if (isTv) str(R.string.seek_ok_pause_back_to) else ""
             }
             Text(text, color = Color.White, fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.TopStart).padding(24.dp).background(Scrim, RoundedCornerShape(8.dp))
+                    .clickable { vm.pauseLive() }.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+        if (ui.vod == null && ui.timeshift == null && ui.paused) {
+            Text(str(R.string.pause) + if (isTv) str(R.string.ok_resume) else "", color = Color.White, fontSize = 14.sp,
                 modifier = Modifier.align(Alignment.TopStart).padding(24.dp).background(Scrim, RoundedCornerShape(8.dp))
                     .clickable { vm.pauseLive() }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
@@ -270,6 +276,10 @@ private fun handleKey(code: Int, repeat: Int, ui: PlayerUi, vm: PlayerViewModel)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { vm.pauseLive(); return true }
         }
+    }
+    if (ui.timeshift == null && ui.paused && code in RESUME_KEYS) {
+        vm.pauseLive()
+        return true
     }
     when (code) {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> vm.zap(+1)
@@ -326,6 +336,11 @@ private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
 }
 
 private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
+
+private val RESUME_KEYS = setOf(
+    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+    KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+)
 
 private val OVERLAY_TIMEOUT_MS = mapOf(
     Overlay.LIST to 15_000L,

@@ -346,13 +346,12 @@ fun MediaPlayerScreen(vm: MediaViewModel, a: Active.Player) {
             factory = { c ->
                 PlayerView(c).apply {
                     useController = false
-                    keepScreenOn = true
                     isFocusable = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     this.player = exo
                 }
             },
-            update = { it.resizeMode = resizeModes[resizeIdx % resizeModes.size] },
+            update = { it.resizeMode = resizeModes[resizeIdx % resizeModes.size]; it.keepScreenOn = playing || (buffering && error == null) },
             modifier = Modifier.fillMaxSize(),
         )
         if (queue.getOrNull(index)?.node?.kind == MediaKind.AUDIO || (!hasVideo && tracks.groups.isNotEmpty())) AudioBackdrop(meta, queue.getOrNull(index)?.node?.name.orEmpty())

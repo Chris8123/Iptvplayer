@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  RUST_VERSION: 1.97.0
+  CARGO_AUDIT_VERSION: 0.23.0
+
 jobs:
   rust:
     runs-on: ubuntu-24.04
@@ -20,9 +24,15 @@ jobs:
       - name: Tests und Clippy
         working-directory: rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          cargo test -p iptv-core
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+          cargo test --locked -p iptv-core
           cargo clippy --all-targets -- -D warnings
+      - name: Bekannte Schwachstellen
+        working-directory: rust
+        run: |
+          cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
+          cargo audit --ignore RUSTSEC-2023-0071
 
   android:
     runs-on: ubuntu-24.04
@@ -42,7 +52,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
       - name: Rust-Ziele und cargo-ndk
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
           rustup target add aarch64-linux-android armv7-linux-androideabi
           cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
       - name: Android SDK/NDK
@@ -50,6 +61,6 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-      - name: Debug-APK bauen
+      - name: Debug-APK bauen und Android-Tests
         working-directory: android
-        run: ./gradlew --no-daemon --max-workers=2 assembleDebug lintVitalRelease
+        run: ./gradlew --no-daemon --max-workers=2 assembleDebug testDebugUnitTest lintVitalRelease

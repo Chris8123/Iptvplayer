@@ -511,7 +511,7 @@
     <string name="pin_summary_off">Desactivado · oculta canales y grupos con un PIN</string>
     <string name="pin_summary_locked">Bloqueado · lo protegido es invisible</string>
     <string name="pin_summary_unlocked">Desbloqueado · lo protegido es visible</string>
-    <string name="pin_intro">Los canales y grupos protegidos son totalmente invisibles: también en búsqueda, guía de TV, historial, favoritos y Home Assistant. Tras introducir el PIN aparecen hasta que se cierre la app o se bloquee de nuevo.</string>
+    <string name="pin_intro">Los canales y grupos protegidos son totalmente invisibles: también en búsqueda, guía de TV, historial, favoritos y Home Assistant. Tras introducir el PIN aparecen hasta que se cierre la app o se bloquee de nuevo. Se bloquea sola tras 10 minutos fuera de la app o 30 minutos sin actividad en la vista general.</string>
     <string name="pin_set_action">Establecer PIN</string>
     <string name="pin_set_action_hint">De 4 a 8 dígitos</string>
     <string name="pin_unlock_action">Mostrar lo protegido</string>
@@ -547,4 +547,9 @@
     <string name="pin_categories_hint">Oculta categorías enteras con el PIN</string>
     <string name="pin_categories_noun">categorías</string>
     <string name="pin_repeat_hint">Introduce el PIN otra vez en el segundo campo para confirmarlo.</string>
+    <string name="connection_gone">conexión perdida</string>
+    <string name="archive_unreachable">Archivo no accesible</string>
+    <string name="refresh_failed_list_kept">Error al actualizar, se conserva la lista anterior: %1$s</string>
+    <string name="credentials_unreadable">No se pudieron leer los datos de acceso guardados. Reinicia la app. Si no funciona, introduce la fuente de nuevo.</string>
+    <string name="reminders_channel">Recordatorios</string>
 </resources>

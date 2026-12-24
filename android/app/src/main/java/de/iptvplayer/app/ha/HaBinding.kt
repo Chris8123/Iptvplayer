@@ -40,6 +40,7 @@ private const val REMINDER_LEAD_SECS = 120u
 fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewModel) {
     val app = application as IptvApp
     val ha = app.homeAssistant
+    app.startHomeAssistant()
     val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     val volumeTick = MutableStateFlow(0)
@@ -84,7 +85,8 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
     lifecycleScope.launch {
         while (true) {
             val due = withContext(Dispatchers.IO) {
-                runCatching { app.playlistStore.takeDueReminders(System.currentTimeMillis() / 1000, REMINDER_LEAD_SECS) }.getOrDefault(emptyList())
+                if (!app.visible) emptyList()
+                else runCatching { app.playlistStore.takeDueReminders(System.currentTimeMillis() / 1000, REMINDER_LEAD_SECS) }.getOrDefault(emptyList())
             }
             for (r in due) {
                 ha.publishReminder(r.title, r.channel, r.start)
@@ -182,7 +184,7 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
             } ?: return
             player.playExternal(lineup, numbered[pos.groupIndex.toInt()].index, pos.index.toInt())
         }
-        HaCommand.PlayPause -> if (ui.active) player.togglePause()
+        HaCommand.PlayPause -> if (ui.active) { if (ui.vod == null) player.pauseLive() else player.togglePause() }
         HaCommand.Stop -> if (ui.active) player.close()
         HaCommand.NextChannel -> when {
             ui.vod != null -> player.nextEpisode()
