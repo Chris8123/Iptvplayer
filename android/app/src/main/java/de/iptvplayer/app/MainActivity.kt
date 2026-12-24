@@ -1,5 +1,6 @@
 package de.iptvplayer.app
 
+import de.iptvplayer.app.player.DisplaySwitch
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
 import de.iptvplayer.app.player.bindMediaSession
@@ -38,6 +39,8 @@ private const val PIN_RELOCK_MS = 10 * 60_000L
 fun Context.isTv(): Boolean =
     (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
+private val HALT_KEYS = setOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP)
+
 class MainActivity : ComponentActivity() {
     private var stoppedAt = 0L
     private var menuAnswered = false
@@ -65,6 +68,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode in HALT_KEYS && DisplaySwitch.settling()) return true
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) menuAnswered = (application as IptvApp).homeAssistant.answer()
             if (menuAnswered) return true

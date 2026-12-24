@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -13,6 +15,15 @@ class FrameRateTest {
         assertEquals(50f, detectFrameRate(times(50.0)))
         assertEquals(30f, detectFrameRate(times(30.0)))
         assertEquals(60f, detectFrameRate(times(60.0)))
+    }
+
+    @Test
+    fun pauseIsIgnoredOnlyWhileTheDisplaySwitches() {
+        assertFalse(DisplaySwitch.settling(1_000))
+        DisplaySwitch.started(5_000)
+        assertTrue(DisplaySwitch.settling(5_000))
+        assertTrue(DisplaySwitch.settling(14_999))
+        assertFalse(DisplaySwitch.settling(15_000))
     }
 
     @Test

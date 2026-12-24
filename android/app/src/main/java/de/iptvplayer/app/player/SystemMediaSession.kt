@@ -25,10 +25,16 @@ internal class SystemMediaSession(context: Context, actions: MediaActions) {
     private val session = MediaSession(context, "Fernvio").apply {
         setCallback(object : MediaSession.Callback() {
             override fun onPlay() = actions.play()
-            override fun onPause() = actions.pause()
+            override fun onPause() {
+                if (!DisplaySwitch.settling()) actions.pause()
+            }
+
             override fun onSkipToNext() = actions.next()
             override fun onSkipToPrevious() = actions.previous()
-            override fun onStop() = actions.stop()
+
+            override fun onStop() {
+                if (!DisplaySwitch.settling()) actions.stop()
+            }
         })
     }
 

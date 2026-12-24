@@ -1,5 +1,6 @@
 package de.iptvplayer.app.player
 
+import android.os.SystemClock
 import android.app.Activity
 import android.os.Build
 import android.os.Handler
@@ -16,6 +17,18 @@ import kotlin.math.abs
 private const val SAMPLES = 75
 private const val MAX_USUAL_RATE = 61f
 private val FRAME_RATES = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 50f, 59.94f, 60f)
+
+private const val SETTLE_MS = 10_000L
+
+object DisplaySwitch {
+    @Volatile private var at: Long? = null
+
+    fun started(now: Long = SystemClock.elapsedRealtime()) {
+        at = now
+    }
+
+    fun settling(now: Long = SystemClock.elapsedRealtime()): Boolean = at?.let { now - it in 0 until SETTLE_MS } ?: false
+}
 
 internal fun detectFrameRate(timesUs: List<Long>): Float? {
     val gaps = timesUs.zipWithNext { a, b -> b - a }.filter { it in 5_000L..100_000L }.sorted()
@@ -44,6 +57,7 @@ private fun applyDisplayMode(activity: Activity, fps: Float) {
 private fun preferMode(activity: Activity, id: Int) {
     val attributes = activity.window.attributes
     if (attributes.preferredDisplayModeId == id) return
+    DisplaySwitch.started()
     attributes.preferredDisplayModeId = id
     activity.window.attributes = attributes
 }
