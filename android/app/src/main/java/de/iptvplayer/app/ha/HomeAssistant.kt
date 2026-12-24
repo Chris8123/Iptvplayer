@@ -1,5 +1,19 @@
 package de.iptvplayer.app.ha
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import de.iptvplayer.core.haFetchImage
+import de.iptvplayer.core.HaNoticeSpec
+import de.iptvplayer.core.HaGauge
+import android.os.SystemClock
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import android.content.Context
@@ -27,20 +41,19 @@ enum class HaTlsMode(@StringRes private val labelRes: Int) {
     val label: String get() = str(labelRes)
 }
 
-data class HaNotice(
-    val title: String?,
-    val label: String?,
-    val message: String,
-    val image: android.graphics.Bitmap?,
-    val icon: HaNoticeIcon,
-    val countdown: HaCountdown?,
-    val seconds: Int,
-    val id: Long,
-)
+enum class NoticePlace(@StringRes private val labelRes: Int) {
+    TOP_RIGHT(R.string.notice_top_right), TOP_LEFT(R.string.notice_top_left), BOTTOM_RIGHT(R.string.notice_bottom_right);
 
-data class HaCountdown(val total: Int, val endsAt: Long) {
-    fun remaining(now: Long): Int = ((endsAt - now + 999) / 1000).coerceIn(0L, total.toLong()).toInt()
+    val label: String get() = str(labelRes)
 }
+
+enum class NoticeSize(@StringRes private val labelRes: Int, val scale: Float) {
+    SMALL(R.string.notice_small, 0.85f), NORMAL(R.string.notice_normal, 1f), LARGE(R.string.notice_large, 1.25f);
+
+    val label: String get() = str(labelRes)
+}
+
+data class NoticeStyle(val place: NoticePlace = NoticePlace.TOP_RIGHT, val size: NoticeSize = NoticeSize.NORMAL)
 
 data class HaSettings(
     val enabled: Boolean = false,
@@ -64,15 +77,112 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
 
     val commands: SharedFlow<HaCommand> = _commands.asSharedFlow()
 
-    private val _notice = MutableStateFlow<HaNotice?>(null)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val images = HashMap<String, Job>()
+    private var pending = emptyList<PendingNotice>()
+    private var tick: Job? = null
+    @Volatile private var visible = false
+    @Volatile private var favourites = emptyList<String>()
 
-    val notice: StateFlow<HaNotice?> = _notice.asStateFlow()
+    private val _notices = MutableStateFlow<List<HaNotice>>(emptyList())
 
-    fun showNotice(n: HaNotice) { _notice.value = n }
+    val notices: StateFlow<List<HaNotice>> = _notices.asStateFlow()
 
-    fun dismissNotice(id: Long) { if (_notice.value?.id == id) _notice.value = null }
+    private val _style = MutableStateFlow(
+        NoticeStyle(
+            runCatching { NoticePlace.valueOf(prefs.getString("notice_place", null).orEmpty()) }.getOrDefault(NoticePlace.TOP_RIGHT),
+            runCatching { NoticeSize.valueOf(prefs.getString("notice_size", null).orEmpty()) }.getOrDefault(NoticeSize.NORMAL),
+        ),
+    )
 
-    fun dismissCountdown() { if (_notice.value?.countdown != null) _notice.value = null }
+    val style: StateFlow<NoticeStyle> = _style.asStateFlow()
+
+    fun setStyle(s: NoticeStyle) {
+        _style.value = s
+        prefs.edit().putString("notice_place", s.place.name).putString("notice_size", s.size.name).apply()
+    }
+
+    fun setVisible(v: Boolean) {
+        visible = v
+        client?.setVisible(v)
+        if (!v) return
+        val now = SystemClock.elapsedRealtime()
+        val due = pending.due(now)
+        pending = emptyList()
+        due.forEach { receive(it.spec, it.at) }
+    }
+
+    fun setFavourites(names: List<String>) {
+        favourites = names
+        client?.setFavourites(names)
+    }
+
+    private fun receive(spec: HaNoticeSpec, at: Long) {
+        if (!visible) {
+            if (spec.important) pending = (pending.filter { it.spec.key != spec.key } + PendingNotice(spec, at)).takeLast(MAX_PENDING)
+            return
+        }
+        images.remove(spec.key)?.cancel()
+        images.values.removeAll { !it.isActive }
+        val url = spec.imageUrl ?: return show(spec, at, null)
+        images[spec.key] = scope.launch {
+            val broker = settings().host
+            show(spec, at, loadImage(url, broker))
+            val refresh = spec.refreshSecs?.toLong() ?: return@launch
+            while (_notices.value.any { it.key == spec.key }) {
+                delay(refresh * 1000)
+                val next = loadImage(url, broker) ?: continue
+                _notices.update { list -> list.map { if (it.key == spec.key) it.copy(image = next) else it } }
+            }
+        }
+    }
+
+    private suspend fun loadImage(url: String, broker: String) =
+        withContext(Dispatchers.IO) { runCatching { decodeNoticeImage(haFetchImage(url, broker)) }.getOrNull() }
+
+    private fun show(spec: HaNoticeSpec, at: Long, image: Bitmap?) {
+        val now = SystemClock.elapsedRealtime()
+        _notices.update { it.with(noticeOf(spec, at, now).copy(image = image), now) }
+        schedule()
+    }
+
+    private fun schedule() {
+        tick?.cancel()
+        tick = scope.launch {
+            while (true) {
+                val next = _notices.value.nextChange(SystemClock.elapsedRealtime()) ?: break
+                delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+                _notices.update { it.settled(SystemClock.elapsedRealtime()) }
+            }
+        }
+    }
+
+    private fun dismiss(key: String?) {
+        pending = pending.filterNot { if (key == null) it.spec.countdownSecs != null else it.spec.key == key }
+        images.filterKeys { it == key }.values.forEach { it.cancel() }
+        _notices.update { list -> list.filterNot { if (key == null) it.countdown != null else it.key == key }.settled(SystemClock.elapsedRealtime()) }
+    }
+
+    fun tapped(n: HaNotice) {
+        n.spec.action?.let { client?.publishNoticeAction(it.id, n.spec.title.orEmpty()) }
+        dismiss(n.key)
+    }
+
+    fun answer(): Boolean {
+        val n = _notices.value.firstOrNull { it.spec.action != null } ?: return false
+        tapped(n)
+        return true
+    }
+
+    fun showSample() {
+        val gauge = HaGauge(21.5, 5.0, 30.0, "°C", 20.3)
+        val now = SystemClock.elapsedRealtime()
+        receive(sample("sample-timer", str(R.string.notice_sample_timer), HaNoticeIcon.KITCHEN, 90u, null), now)
+        receive(sample("sample-heating", str(R.string.notice_sample_heating), HaNoticeIcon.HEATING, null, gauge), now)
+    }
+
+    private fun sample(key: String, title: String, icon: HaNoticeIcon, countdown: UInt?, gauge: HaGauge?) =
+        HaNoticeSpec(key, title, null, "", null, null, icon, countdown, gauge, null, false, false, 8u)
 
     fun settings() = HaSettings(
         enabled = prefs.getBoolean("enabled", false),
@@ -124,7 +234,11 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         )
         try {
             _status.value = str(R.string.connecting)
-            client = HaClient(cfg, this).also { it.start() }
+            client = HaClient(cfg, this).also {
+                it.setVisible(visible)
+                it.setFavourites(favourites)
+                it.start()
+            }
         } catch (e: CoreException) {
             _status.value = e.message ?: str(R.string.invalid_settings)
         }
@@ -139,7 +253,11 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
     }
 
     override fun onCommand(command: HaCommand) {
-        _commands.tryEmit(command)
+        when (command) {
+            is HaCommand.Notify -> scope.launch { receive(command.notice, SystemClock.elapsedRealtime()) }
+            is HaCommand.Dismiss -> scope.launch { dismiss(command.key) }
+            else -> _commands.tryEmit(command)
+        }
     }
 
     override fun onConnection(connected: Boolean, message: String) {
@@ -153,4 +271,12 @@ class HomeAssistant(context: Context, private val secure: SecureStore) : HaListe
         prefs.edit().putString("device_id", id).apply()
         return id
     }
+}
+
+private fun decodeNoticeImage(bytes: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 1280 || bounds.outHeight / (sample * 2) >= 1280) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }

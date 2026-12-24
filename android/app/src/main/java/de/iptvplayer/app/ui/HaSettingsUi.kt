@@ -1,5 +1,8 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.material3.OutlinedButton
+import de.iptvplayer.app.ha.NoticeSize
+import de.iptvplayer.app.ha.NoticePlace
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import androidx.activity.compose.BackHandler
@@ -136,6 +139,15 @@ internal fun HaSettingsPage(onDone: () -> Unit) {
                     clearPassword = false
                 }
             }) { Text(str(R.string.save_and_connect)) }
+            val style by ha.style.collectAsStateWithLifecycle()
+            Text(str(R.string.notices_on_screen), style = MaterialTheme.typography.labelMedium, color = AppColors.accent, modifier = Modifier.padding(top = 10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NoticePlace.entries.forEach { p -> FilterChip(selected = style.place == p, onClick = { ha.setStyle(style.copy(place = p)) }, label = { Text(p.label) }) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NoticeSize.entries.forEach { z -> FilterChip(selected = style.size == z, onClick = { ha.setStyle(style.copy(size = z)) }, label = { Text(z.label) }) }
+            }
+            OutlinedButton(onClick = ha::showSample) { Text(str(R.string.notice_show_sample)) }
             Spacer(Modifier.height(24.dp))
         }
     }

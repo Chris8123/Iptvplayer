@@ -559,4 +559,15 @@
     <string name="crash_log_hint">Mbetet në këtë pajisje, adresat hiqen</string>
     <string name="crash_log_empty">Nuk ka rrëzime të regjistruara</string>
     <string name="share">Ndaj</string>
+    <string name="notices_on_screen">Njoftimet në ekran</string>
+    <string name="notice_top_right">Lart djathtas</string>
+    <string name="notice_top_left">Lart majtas</string>
+    <string name="notice_bottom_right">Poshtë djathtas</string>
+    <string name="notice_small">I vogël</string>
+    <string name="notice_normal">Normal</string>
+    <string name="notice_large">I madh</string>
+    <string name="notice_show_sample">Shfaq shembull</string>
+    <string name="notice_sample_timer">Kohëmatësi i kuzhinës</string>
+    <string name="notice_sample_heating">Ngrohja</string>
+    <string name="notice_current">tani %1$s</string>
 </resources>

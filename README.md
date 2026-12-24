@@ -60,7 +60,8 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 
 **Home Assistant (MQTT)**
 - Steuerung, Status-, Fortschritts- und Anbieter-Sensoren, Sehdauer pro Tag, Lieblingssender
-- Hinweise als Pop-up im Bild (auch mit Bild), Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
+- Hinweise im Bild im Look der Info-Leiste: Werte mit Ring, Countdown, Kamerabild, Antwort per Fernbedienung, bis zu drei untereinander, Position und Größe wählbar
+- Favoriten als Auswahlliste, Medienplayer-Gerät ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md))
 
 **Medien (Fotos, Videos, Musik)**
 - Eigener Reiter *Medien*: Quellen sind ein Ordner (Systemauswahl), Gerätespeicher und USB-Laufwerke direkt oder eine **Netzwerkfreigabe (Samba/SMB)** im Heimnetz; Zugangsdaten verschlüsselt im Keystore

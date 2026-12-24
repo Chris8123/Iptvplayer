@@ -561,4 +561,15 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="crash_log_hint">Bleibt auf diesem Gerät, Adressen werden entfernt</string>
     <string name="crash_log_empty">Keine Abstürze aufgezeichnet</string>
     <string name="share">Teilen</string>
+    <string name="notices_on_screen">Hinweise im Bild</string>
+    <string name="notice_top_right">Oben rechts</string>
+    <string name="notice_top_left">Oben links</string>
+    <string name="notice_bottom_right">Unten rechts</string>
+    <string name="notice_small">Klein</string>
+    <string name="notice_normal">Normal</string>
+    <string name="notice_large">Groß</string>
+    <string name="notice_show_sample">Beispiel anzeigen</string>
+    <string name="notice_sample_timer">Küchen-Timer</string>
+    <string name="notice_sample_heating">Heizung</string>
+    <string name="notice_current">jetzt %1$s</string>
 </resources>

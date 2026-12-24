@@ -559,4 +559,15 @@
     <string name="crash_log_hint">Bu cihazda kalır, adresler silinir</string>
     <string name="crash_log_empty">Kayıtlı çökme yok</string>
     <string name="share">Paylaş</string>
+    <string name="notices_on_screen">Ekran bildirimleri</string>
+    <string name="notice_top_right">Sağ üst</string>
+    <string name="notice_top_left">Sol üst</string>
+    <string name="notice_bottom_right">Sağ alt</string>
+    <string name="notice_small">Küçük</string>
+    <string name="notice_normal">Normal</string>
+    <string name="notice_large">Büyük</string>
+    <string name="notice_show_sample">Örnek göster</string>
+    <string name="notice_sample_timer">Mutfak zamanlayıcısı</string>
+    <string name="notice_sample_heating">Isıtma</string>
+    <string name="notice_current">şu an %1$s</string>
 </resources>

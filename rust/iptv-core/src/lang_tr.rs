@@ -1,4 +1,10 @@
 pub static TABLE: &[(&str, [&str; 4])] = &[
+    ("Notice answered", ["Bildirim yanıtlandı", "Aviso respondido", "Ответ на уведомление", "Njoftimi u përgjigj"]),
+    ("App visible", ["Uygulama görünür", "App visible", "Приложение на экране", "Aplikacioni i dukshëm"]),
+    ("Next programme", ["Sonraki program", "Programa siguiente", "Следующая передача", "Programi tjetër"]),
+    ("Time left", ["Kalan süre", "Tiempo restante", "Осталось", "Koha e mbetur"]),
+    ("Sleep timer", ["Uyku zamanlayıcı", "Temporizador de apagado", "Таймер сна", "Kohëmatësi i gjumit"]),
+    ("Select favourite", ["Favori seç", "Elegir favorito", "Выбрать избранное", "Zgjidh të preferuarin"]),
     ("Untitled", ["Adsız", "Sin título", "Без названия", "Pa titull"]),
     ("Episode {n}", ["Bölüm {n}", "Episodio {n}", "Серия {n}", "Episodi {n}"]),
     ("Season {n}", ["Sezon {n}", "Temporada {n}", "Сезон {n}", "Sezoni {n}"]),

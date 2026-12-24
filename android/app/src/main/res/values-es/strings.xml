@@ -559,4 +559,15 @@
     <string name="crash_log_hint">Se queda en este dispositivo, sin direcciones</string>
     <string name="crash_log_empty">No hay fallos registrados</string>
     <string name="share">Compartir</string>
+    <string name="notices_on_screen">Avisos en pantalla</string>
+    <string name="notice_top_right">Arriba a la derecha</string>
+    <string name="notice_top_left">Arriba a la izquierda</string>
+    <string name="notice_bottom_right">Abajo a la derecha</string>
+    <string name="notice_small">Pequeño</string>
+    <string name="notice_normal">Normal</string>
+    <string name="notice_large">Grande</string>
+    <string name="notice_show_sample">Mostrar ejemplo</string>
+    <string name="notice_sample_timer">Temporizador de cocina</string>
+    <string name="notice_sample_heating">Calefacción</string>
+    <string name="notice_current">ahora %1$s</string>
 </resources>

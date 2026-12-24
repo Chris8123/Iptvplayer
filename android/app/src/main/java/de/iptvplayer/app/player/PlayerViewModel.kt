@@ -351,13 +351,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun switchToReminder(lineup: List<LineupGroup>): Boolean {
         val r = _reminder.value ?: return false
-        val ch = withContext(Dispatchers.IO) { runCatching { store.channelByUrl(r.url) }.getOrNull() }
+        return switchTo(lineup, r.url).also { if (it) _reminder.value = null }
+    }
+
+    suspend fun playFavourite(lineup: List<LineupGroup>, name: String) {
+        val ch = withContext(Dispatchers.IO) { runCatching { store.favorites() }.getOrDefault(emptyList()).firstOrNull { cachedDisplayName(it.name).name == name } }
+        if (ch != null) switchTo(lineup, ch.url)
+    }
+
+    private suspend fun switchTo(lineup: List<LineupGroup>, url: String): Boolean {
+        val ch = withContext(Dispatchers.IO) { runCatching { store.channelByUrl(url) }.getOrNull() }
         val order = lineup.indices.sortedBy { i -> if (!lineup[i].special && ch != null && lineup[i].name == ch.group) 0 else if (lineup[i].special) 1 else 2 }
         for (gi in order.filter { lineup[it].special || (ch != null && lineup[it].name == ch.group) }) {
             val list = withContext(Dispatchers.IO) { loadGroup(lineup[gi]) }
-            val idx = list.indexOfFirst { it.url == r.url }
+            val idx = list.indexOfFirst { it.url == url }
             if (idx >= 0) {
-                _reminder.value = null
                 playExternal(lineup, gi, idx)
                 return true
             }

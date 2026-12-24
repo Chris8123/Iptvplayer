@@ -1,9 +1,8 @@
 package de.iptvplayer.app.ha
 
+import de.iptvplayer.app.player.sessionActions
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -21,7 +20,6 @@ import de.iptvplayer.core.HaCommand
 import de.iptvplayer.core.HaState
 import de.iptvplayer.core.NowNext
 import de.iptvplayer.core.WatchStats
-import de.iptvplayer.core.haFetchImage
 import de.iptvplayer.app.ui.cachedDisplayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -49,16 +47,7 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
 
     lifecycleScope.launch {
         repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var noticeJob: kotlinx.coroutines.Job? = null
-            var pendingCountdown = false
             ha.commands.collect {
-                if (it is HaCommand.DismissCountdown && pendingCountdown) noticeJob?.cancel()
-                if (it is HaCommand.Notify) {
-                    noticeJob?.cancel()
-                    pendingCountdown = it.countdownSecs != null
-                    noticeJob = launch { showNotice(it, app) }
-                    return@collect
-                }
                 execute(it, app, vm, player, audio)
                 volumeTick.value++
             }
@@ -93,6 +82,14 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
                 player.showReminder(r)
             }
 
+            ha.setFavourites(
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        app.playlistStore.favorites().take(MAX_FAVOURITES).filterNot { app.playlistStore.channelProtected(it.url) }.map { cachedDisplayName(it.name).name }
+                    }.getOrDefault(emptyList())
+                },
+            )
+
             val ui = player.ui.value
             val day = localEpochDay()
             val name = when {
@@ -113,6 +110,7 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
 }
 
 private const val WATCH_TICK_SECS = 30u
+private const val MAX_FAVOURITES = 100
 
 private fun localEpochDay(): Long {
     val now = System.currentTimeMillis()
@@ -129,6 +127,8 @@ private fun stateOf(
         status = "idle", channel = null, channelNumber = null, programme = null, title = null, volume = volume,
         logo = null, positionSecs = null, durationSecs = null, providerOk = providerOk,
         watchMinutesToday = ((watch?.todaySecs ?: 0uL) / 60uL).toUInt(), favouriteChannel = watch?.favourite,
+        nextProgramme = null, nextStart = null,
+        sleepMinutes = ui.sleepEndsAtMs?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).coerceAtLeast(0).toUInt() },
     )
     if (!ui.active) return base
     val status = when {
@@ -149,12 +149,13 @@ private fun stateOf(
         )
     }
     val ch = ui.channel
-    val current = ch?.tvgId?.let { nowNext[it.lowercase()]?.current }
+    val schedule = ch?.tvgId?.let { nowNext[it.lowercase()] }
+    val current = schedule?.current
     val now = System.currentTimeMillis() / 1000
     val running = current?.takeIf { now in it.start until it.stop }
     return base.copy(
         status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index, ch)?.toUInt(),
-        programme = current?.title, logo = ch?.logo,
+        programme = current?.title, logo = ch?.logo, nextProgramme = schedule?.next?.title, nextStart = schedule?.next?.start,
         positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
     )
 }
@@ -192,28 +193,13 @@ private suspend fun execute(cmd: HaCommand, app: IptvApp, vm: MainViewModel, pla
             ui.active -> player.zap(1)
         }
         HaCommand.PreviousChannel -> if (ui.active && ui.vod == null) player.zap(-1)
-        is HaCommand.Notify -> showNotice(cmd, app)
-        HaCommand.DismissCountdown -> app.homeAssistant.dismissCountdown()
+        is HaCommand.Favourite -> lineupOf(vm, player)?.let { player.playFavourite(it, cmd.name) }
+        HaCommand.Play -> player.sessionActions().play()
+        HaCommand.Pause -> player.sessionActions().pause()
+        is HaCommand.Notify, is HaCommand.Dismiss -> Unit
         is HaCommand.Volume -> {
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, (cmd.percent.toInt() * max + 50) / 100, 0)
         }
     }
-}
-
-private suspend fun showNotice(cmd: HaCommand.Notify, app: IptvApp) {
-    val countdown = cmd.countdownSecs?.toInt()?.let { HaCountdown(it, SystemClock.elapsedRealtime() + it * 1000L) }
-    val broker = app.homeAssistant.settings().host
-    val image = cmd.imageUrl?.let { url ->
-        withContext(Dispatchers.IO) { runCatching { decodeNoticeImage(haFetchImage(url, broker)) }.getOrNull() }
-    }
-    app.homeAssistant.showNotice(HaNotice(cmd.title, cmd.label, cmd.message, image, cmd.icon, countdown, cmd.seconds.toInt(), System.nanoTime()))
-}
-
-private fun decodeNoticeImage(bytes: ByteArray): android.graphics.Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 1280 || bounds.outHeight / (sample * 2) >= 1280) sample *= 2
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }

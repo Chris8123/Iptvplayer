@@ -21,6 +21,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RATE_WINDOW: Duration = Duration::from_secs(5);
 const RATE_MAX: usize = 10;
 const MAX_NAME: usize = 100;
+const MAX_FAVOURITES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HaTls {
@@ -58,33 +59,68 @@ impl std::fmt::Debug for HaConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum HaNoticeIcon {
+    #[default]
     Bell,
     Kitchen,
     Washer,
+    Heating,
+    Door,
+    Light,
+    Package,
+    Camera,
+    Warning,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HaGauge {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub unit: String,
+    pub current: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HaAction {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+pub struct HaNoticeSpec {
+    pub key: String,
+    pub title: Option<String>,
+    pub label: Option<String>,
+    pub message: String,
+    pub image_url: Option<String>,
+    pub refresh_secs: Option<u32>,
+    pub icon: HaNoticeIcon,
+    pub countdown_secs: Option<u32>,
+    pub gauge: Option<HaGauge>,
+    pub action: Option<HaAction>,
+    pub warning: bool,
+    pub important: bool,
+    pub seconds: u32,
+}
+
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum HaCommand {
     ChannelNumber { number: u32 },
     ChannelName { name: String },
+    Favourite { name: String },
     PlayPause,
+    Play,
+    Pause,
     Stop,
     NextChannel,
     PreviousChannel,
     Volume { percent: u8 },
 
-    Notify {
-        title: Option<String>,
-        label: Option<String>,
-        message: String,
-        image_url: Option<String>,
-        icon: HaNoticeIcon,
-        countdown_secs: Option<u32>,
-        seconds: u32,
-    },
-    DismissCountdown,
+    Notify { notice: HaNoticeSpec },
+    Dismiss { key: Option<String> },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
@@ -105,6 +141,10 @@ pub struct HaState {
     pub provider_ok: Option<bool>,
     pub watch_minutes_today: u32,
     pub favourite_channel: Option<String>,
+
+    pub next_programme: Option<String>,
+    pub next_start: Option<i64>,
+    pub sleep_minutes: Option<u32>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -116,6 +156,16 @@ pub trait HaListener: Send + Sync {
 enum Outbound {
     State(String),
     Event(String),
+    Action(String),
+    Visible(bool),
+    Favourites(Vec<String>),
+}
+
+#[derive(Default)]
+struct Retained {
+    state: Option<String>,
+    visible: bool,
+    favourites: Vec<String>,
 }
 
 #[derive(uniffi::Object)]
@@ -127,7 +177,7 @@ pub struct HaClient {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     tx: SyncSender<Outbound>,
     rx: Mutex<Option<Receiver<Outbound>>>,
-    last_state: Arc<Mutex<Option<String>>>,
+    retained: Arc<Mutex<Retained>>,
 }
 
 #[uniffi::export]
@@ -144,7 +194,7 @@ impl HaClient {
             thread: Mutex::new(None),
             tx,
             rx: Mutex::new(Some(rx)),
-            last_state: Arc::new(Mutex::new(None)),
+            retained: Arc::default(),
         }))
     }
 
@@ -153,7 +203,7 @@ impl HaClient {
             return;
         }
         let Some(rx) = self.rx.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-        let (cfg, listener, stop, last) = (self.cfg.clone(), self.listener.clone(), self.stop.clone(), self.last_state.clone());
+        let (cfg, listener, stop, last) = (self.cfg.clone(), self.listener.clone(), self.stop.clone(), self.retained.clone());
         let handle = std::thread::Builder::new()
             .name("ha-mqtt".into())
             .spawn(move || run(cfg, listener, stop, rx, last))
@@ -169,8 +219,10 @@ impl HaClient {
     }
 
     pub fn publish_state(&self, state: HaState) {
-        let s = state_json(&state);
-        *self.last_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
+        let mut r = self.retained();
+        let s = state_json(&state, &r.favourites);
+        r.state = Some(s.clone());
+        drop(r);
         self.send(Outbound::State(s));
     }
 
@@ -183,9 +235,38 @@ impl HaClient {
         });
         self.send(Outbound::Event(ev.to_string()));
     }
+
+    pub fn publish_notice_action(&self, id: String, title: String) {
+        let ev = json!({"event_type": "action", "action": clean_text(&id, MAX_NAME), "title": clean_text(&title, MAX_NAME)});
+        self.send(Outbound::Action(ev.to_string()));
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        let mut r = self.retained();
+        if std::mem::replace(&mut r.visible, visible) != visible {
+            drop(r);
+            self.send(Outbound::Visible(visible));
+        }
+    }
+
+    pub fn set_favourites(&self, names: Vec<String>) {
+        let mut seen = std::collections::HashSet::new();
+        let names: Vec<String> =
+            names.iter().map(|n| clean_text(n, MAX_NAME)).filter(|n| !n.is_empty() && seen.insert(n.clone())).take(MAX_FAVOURITES).collect();
+        let mut r = self.retained();
+        if r.favourites != names {
+            r.favourites = names.clone();
+            drop(r);
+            self.send(Outbound::Favourites(names));
+        }
+    }
 }
 
 impl HaClient {
+    fn retained(&self) -> std::sync::MutexGuard<'_, Retained> {
+        self.retained.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn send(&self, m: Outbound) {
         if let Err(TrySendError::Full(_)) = self.tx.try_send(m) {}
     }
@@ -400,6 +481,12 @@ pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaComman
             let v: f64 = text.parse().ok()?;
             (v.is_finite() && (0.0..=100.0).contains(&v)).then(|| HaCommand::Volume { percent: v.round() as u8 })
         }
+        "favourite" => {
+            let n = clean_text(text, MAX_NAME);
+            (!n.is_empty()).then_some(HaCommand::Favourite { name: n })
+        }
+        "play" if press => Some(HaCommand::Play),
+        "pause" if press => Some(HaCommand::Pause),
         "play_pause" if press => Some(HaCommand::PlayPause),
         "stop" if press => Some(HaCommand::Stop),
         "next" if press => Some(HaCommand::NextChannel),
@@ -411,34 +498,78 @@ pub fn parse_command(base: &str, topic: &str, payload: &[u8]) -> Option<HaComman
 const MAX_NOTIFY_PAYLOAD: usize = 2048;
 const MAX_NOTIFY_TEXT: usize = 300;
 const NOTIFY_DEFAULT_SECS: u32 = 10;
+const MAX_ACTION: usize = 40;
 const MAX_COUNTDOWN_SECS: f64 = 86_400.0;
+const MAX_GAUGE: f64 = 1e9;
+const REFRESH_MIN_SECS: f64 = 2.0;
+const REFRESH_MAX_SECS: f64 = 60.0;
 
 fn parse_notify(text: &str) -> Option<HaCommand> {
     let o = match serde_json::from_str::<serde_json::Value>(text) {
         Ok(serde_json::Value::Object(o)) => o,
         _ => serde_json::Map::from_iter([("message".to_string(), text.into())]),
     };
-    if o.get("dismiss").and_then(|v| v.as_bool()) == Some(true) {
-        return Some(HaCommand::DismissCountdown);
-    }
     let string = |k: &str| o.get(k).and_then(|v| v.as_str());
     let number = |k: &str| o.get(k).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
     let name = |k: &str| string(k).map(|t| clean_text(t, MAX_NAME)).filter(|t| !t.is_empty());
+    let id = name("id");
+    if o.get("dismiss").and_then(|v| v.as_bool()) == Some(true) {
+        return Some(HaCommand::Dismiss { key: id });
+    }
     let title = name("title");
     let message = clean_text(string("message").unwrap_or_default(), MAX_NOTIFY_TEXT);
 
     let image_url = string("image").and_then(crate::ha_image::check_image_url).map(|u| u.to_string());
-    if message.is_empty() && title.is_none() && image_url.is_none() {
+    let limited = |k: &str| number(k).filter(|v| v.abs() <= MAX_GAUGE);
+    let gauge = limited("value").map(|value| {
+        let (min, max) = (limited("min").unwrap_or(0.0), limited("max").unwrap_or(100.0));
+        let (min, max) = if min < max { (min, max) } else { (0.0, 100.0) };
+        HaGauge { value, min, max, unit: string("unit").map(|u| clean_text(u, 10)).unwrap_or_default(), current: limited("current") }
+    });
+    if message.is_empty() && title.is_none() && image_url.is_none() && gauge.is_none() {
         return None;
     }
     let icon = match string("icon") {
         Some("kitchen") => HaNoticeIcon::Kitchen,
         Some("washer") => HaNoticeIcon::Washer,
+        Some("heating") => HaNoticeIcon::Heating,
+        Some("door") => HaNoticeIcon::Door,
+        Some("light") => HaNoticeIcon::Light,
+        Some("package") => HaNoticeIcon::Package,
+        Some("camera") => HaNoticeIcon::Camera,
+        Some("warning") => HaNoticeIcon::Warning,
         _ => HaNoticeIcon::Bell,
     };
     let countdown_secs = number("countdown").filter(|v| *v >= 1.0).map(|v| v.min(MAX_COUNTDOWN_SECS) as u32);
     let seconds = number("seconds").map_or(NOTIFY_DEFAULT_SECS, |v| v.clamp(3.0, 120.0) as u32);
-    Some(HaCommand::Notify { title, label: name("label"), message, image_url, icon, countdown_secs, seconds })
+    let label = name("label");
+    let action = o.get("action").and_then(|a| {
+        let field = |k: &str| a.get(k).and_then(|v| v.as_str()).map(|t| clean_text(t, MAX_ACTION)).filter(|t| !t.is_empty());
+        Some(HaAction { id: field("id")?, label: field("label")? })
+    });
+    let flag = |k: &str| o.get(k).and_then(|v| v.as_bool()) == Some(true);
+    let key = id.unwrap_or_else(|| match (&title, &label, countdown_secs) {
+        (None, None, None) => format!("\u{1}{message}"),
+        (t, l, c) => format!("\u{1}{}\u{1}{}\u{1}{}", t.as_deref().unwrap_or_default(), l.as_deref().unwrap_or_default(), c.is_some()),
+    });
+    let refresh_secs = image_url.as_ref().and(number("refresh")).filter(|v| *v > 0.0).map(|v| v.clamp(REFRESH_MIN_SECS, REFRESH_MAX_SECS) as u32);
+    let warning = flag("warning");
+    let notice = HaNoticeSpec {
+        key,
+        title,
+        label,
+        message,
+        image_url,
+        refresh_secs,
+        icon,
+        countdown_secs,
+        gauge,
+        action,
+        warning,
+        important: warning || flag("important"),
+        seconds,
+    };
+    Some(HaCommand::Notify { notice })
 }
 
 fn public_logo(raw: &str) -> Option<String> {
@@ -454,7 +585,7 @@ fn public_logo(raw: &str) -> Option<String> {
     (s.len() <= 500).then_some(s)
 }
 
-fn state_json(s: &HaState) -> String {
+fn state_json(s: &HaState, favourites: &[String]) -> String {
     let status = match s.status.as_str() {
         "playing" | "paused" | "buffering" | "error" => s.status.as_str(),
         _ => "idle",
@@ -464,6 +595,7 @@ fn state_json(s: &HaState) -> String {
         (Some(p), Some(d)) if d > 0 => (Some(p.min(d)), Some(d)),
         _ => (None, None),
     };
+    let remaining = pos.zip(dur).map(|(p, d)| (d - p).div_ceil(60));
     let progress = pos.zip(dur).map(|(p, d)| (u64::from(p) * 100 / u64::from(d)) as u32);
     json!({
         "status": status,
@@ -481,11 +613,17 @@ fn state_json(s: &HaState) -> String {
         "provider": s.provider_ok.map(|ok| if ok { "ON" } else { "OFF" }),
         "watch_minutes_today": s.watch_minutes_today,
         "favourite_channel": t(&s.favourite_channel),
+        "favourite": t(&s.channel).filter(|c| favourites.contains(c)),
+        "media_title": t(&s.title).or_else(|| t(&s.programme)),
+        "remaining": remaining,
+        "next_programme": t(&s.next_programme),
+        "next_start": s.next_programme.as_ref().and(s.next_start),
+        "sleep_minutes": s.sleep_minutes.unwrap_or(0),
     })
     .to_string()
 }
 
-pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
+pub fn discovery_messages(cfg: &HaConfig, favourites: &[String]) -> Vec<(String, String)> {
     let id = &cfg.device_id;
     let base = format!("iptvplayer/{id}");
     let device = json!({
@@ -516,6 +654,8 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
     add("text", "select_channel", t("Sender wählen", "Select channel"), json!({"command_topic": format!("{base}/set/channel"), "max": MAX_NAME, "icon": "mdi:numeric"}));
     for (obj, name, icon) in [
         ("play_pause", "Play/Pause".to_string(), "mdi:play-pause"),
+        ("play", "Play".to_string(), "mdi:play"),
+        ("pause", "Pause".to_string(), "mdi:pause"),
         ("stop", "Stop".to_string(), "mdi:stop"),
         ("next", t("Sender weiter", "Next channel"), "mdi:skip-next"),
         ("previous", t("Sender zurück", "Previous channel"), "mdi:skip-previous"),
@@ -535,6 +675,19 @@ pub fn discovery_messages(cfg: &HaConfig) -> Vec<(String, String)> {
         "icon": "mdi:heart"}));
     add("notify", "notify", t("Hinweis im Bild", "On-screen notice"), json!({"command_topic": format!("{base}/set/notify"), "icon": "mdi:message-alert"}));
     add("event", "reminder", t("Erinnerung", "Reminder"), json!({"state_topic": format!("{base}/reminder"), "event_types": ["reminder"], "icon": "mdi:bell-ring"}));
+    add("event", "notice_action", t("Hinweis beantwortet", "Notice answered"), json!({"state_topic": format!("{base}/action"), "event_types": ["action"], "icon": "mdi:gesture-tap-button"}));
+    add("binary_sensor", "visible", t("App sichtbar", "App visible"), json!({"state_topic": format!("{base}/visible"), "icon": "mdi:television"}));
+    add("sensor", "next_programme", t("Nächste Sendung", "Next programme"), json!({"state_topic": state, "value_template": "{{ value_json.next_programme }}", "icon": "mdi:skip-next-circle-outline"}));
+    add("sensor", "remaining", t("Restzeit", "Time left"), json!({"state_topic": state, "value_template": "{{ value_json.remaining }}",
+        "unit_of_measurement": "min", "device_class": "duration", "icon": "mdi:timer-sand"}));
+    add("sensor", "sleep", t("Sleep-Timer", "Sleep timer"), json!({"state_topic": state, "value_template": "{{ value_json.sleep_minutes }}",
+        "unit_of_measurement": "min", "device_class": "duration", "icon": "mdi:sleep"}));
+    add("select", "favourite_channel", t("Favorit wählen", "Select favourite"), json!({"command_topic": format!("{base}/set/favourite"), "state_topic": state,
+        "value_template": "{{ value_json.favourite }}",
+        "options": favourites, "icon": "mdi:star"}));
+    if let Some(select) = out.last_mut().filter(|_| favourites.is_empty()) {
+        select.1.clear();
+    }
     out
 }
 
@@ -688,6 +841,14 @@ fn wait_for(conn: &mut dyn Conn, buf: &mut VecDeque<u8>, timeout: Duration) -> R
     }
 }
 
+fn on_off(on: bool) -> &'static [u8] {
+    if on {
+        b"ON"
+    } else {
+        b"OFF"
+    }
+}
+
 struct RateLimit(VecDeque<Instant>);
 
 impl RateLimit {
@@ -703,7 +864,7 @@ impl RateLimit {
     }
 }
 
-fn run(cfg: HaConfig, listener: Arc<dyn HaListener>, stop: Arc<AtomicBool>, rx: Receiver<Outbound>, last: Arc<Mutex<Option<String>>>) {
+fn run(cfg: HaConfig, listener: Arc<dyn HaListener>, stop: Arc<AtomicBool>, rx: Receiver<Outbound>, last: Arc<Mutex<Retained>>) {
     let mut backoff = Duration::from_secs(2);
     while !stop.load(Ordering::SeqCst) {
         let mut connected = false;
@@ -731,7 +892,7 @@ fn session(
     listener: &dyn HaListener,
     stop: &AtomicBool,
     rx: &Receiver<Outbound>,
-    last: &Mutex<Option<String>>,
+    last: &Mutex<Retained>,
     connected: &mut bool,
 ) -> Result<(), CoreError> {
     let base = format!("iptvplayer/{}", cfg.device_id);
@@ -751,12 +912,17 @@ fn session(
         _ => return Err(ha_err(t("Broker lehnt die Verbindung ab", "Broker refuses the connection"))),
     }
     *connected = true;
-    for (topic, payload) in discovery_messages(cfg) {
+    let (last_state, visible, favourites) = {
+        let r = last.lock().unwrap_or_else(|e| e.into_inner());
+        (r.state.clone(), r.visible, r.favourites.clone())
+    };
+    for (topic, payload) in discovery_messages(cfg, &favourites) {
         w(&mut conn, &publish_packet(&topic, payload.as_bytes(), true))?;
     }
     w(&mut conn, &subscribe_packet(&format!("{base}/set/+")))?;
     w(&mut conn, &publish_packet(&avail, b"online", true))?;
-    if let Some(s) = last.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    w(&mut conn, &publish_packet(&format!("{base}/visible"), on_off(visible), true))?;
+    if let Some(s) = last_state {
         w(&mut conn, &publish_packet(&format!("{base}/state"), s.as_bytes(), true))?;
     }
     listener.on_connection(true, format!("{} {}", t("Verbunden mit", "Connected to"), cfg.host));
@@ -774,6 +940,15 @@ fn session(
             let (topic, payload, retain) = match m {
                 Outbound::State(s) => (format!("{base}/state"), s, true),
                 Outbound::Event(e) => (format!("{base}/reminder"), e, false),
+                Outbound::Action(e) => (format!("{base}/action"), e, false),
+                Outbound::Visible(v) => {
+                    w(&mut conn, &publish_packet(&format!("{base}/visible"), on_off(v), true))?;
+                    continue;
+                }
+                Outbound::Favourites(f) => match discovery_messages(cfg, &f).pop() {
+                    Some((topic, payload)) => (topic, payload, true),
+                    None => continue,
+                },
             };
             w(&mut conn, &publish_packet(&topic, payload.as_bytes(), retain))?;
         }
@@ -787,7 +962,8 @@ fn session(
                     if let Some(id) = id {
                         w(&mut conn, &packet(0x40, &id.to_be_bytes()))?;
                     }
-                    if let Some(cmd) = parse_command(&base, &topic, &payload) {
+                    let retained = h & 1 == 1;
+                    if let Some(cmd) = parse_command(&base, &topic, &payload).filter(|_| !retained) {
                         if rate.allow(Instant::now()) {
                             listener.on_command(cmd);
                         }
@@ -905,6 +1081,7 @@ mod tests {
                             out.extend(publish_packet(&format!("{base}/channel"), b"7", false));
                             out.extend(publish_packet(&format!("{base}/play_pause"), b"PRESS", false));
                             out.extend(publish_packet(&format!("{base}/reboot"), b"PRESS", false));
+                            out.extend(publish_packet(&format!("{base}/stop"), b"PRESS", true));
                             out.extend(publish_packet("iptvplayer/fremd/set/stop", b"PRESS", false));
                             for _ in 0..12 {
                                 out.extend(publish_packet(&format!("{base}/next"), b"PRESS", false));
@@ -933,7 +1110,7 @@ mod tests {
         assert_eq!(cmds[0], HaCommand::ChannelNumber { number: 7 });
         assert_eq!(cmds[1], HaCommand::PlayPause);
         assert!(cmds[2..].iter().all(|c| *c == HaCommand::NextChannel), "{cmds:?}");
-        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 17, "Discovery retained");
+        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 25, "Discovery retained");
         assert!(msgs.iter().any(|m| m.0.ends_with("/availability") && m.1 == b"online" && m.2));
         let state = &msgs.last().unwrap().1;
         assert!(std::str::from_utf8(state).unwrap().contains("\"status\":\"playing\""));
@@ -1126,15 +1303,17 @@ mod tests {
     #[test]
     fn discovery_is_complete_and_escaped() {
         let c = check_config(HaConfig { device_name: "TV \"quote\" <x>".into(), ..cfg() }).unwrap();
-        let msgs = discovery_messages(&c);
-        assert_eq!(msgs.len(), 17);
+        let msgs = discovery_messages(&c, &["ARD".into(), "Pro \"7\"".into()]);
+        assert_eq!(msgs.len(), 25);
+        assert!(msgs[24].1.contains(r#""options":["ARD","Pro \"7\""]"#), "{}", msgs[24].1);
+        assert!(discovery_messages(&c, &[])[24].1.is_empty(), "ohne Favoriten keine Auswahl");
         for (topic, json) in &msgs {
             assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
             let v: serde_json::Value = serde_json::from_str(json).unwrap();
             assert_eq!(v["device"]["name"], "TV \"quote\" <x>");
             assert_eq!(v["availability_topic"], "iptvplayer/a1b2c3d4e5f6/availability");
         }
-        let s = state_json(&HaState { status: "evil".into(), channel: Some("ARD\u{0}".into()), volume: 250, ..Default::default() });
+        let s = state_json(&HaState { status: "evil".into(), channel: Some("ARD\u{0}".into()), volume: 250, ..Default::default() }, &[]);
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!((v["status"].as_str(), v["channel"].as_str(), v["volume"].as_u64()), (Some("idle"), Some("ARD"), Some(100)));
         assert!(v["provider"].is_null() && v["progress"].is_null() && v["logo"].is_null());
@@ -1143,15 +1322,24 @@ mod tests {
             position_secs: Some(5000),
             duration_secs: Some(3600),
             provider_ok: Some(false),
+            next_programme: Some("Tagesschau".into()),
+            next_start: Some(7),
+            channel: Some("ARD".into()),
+            programme: Some("Tatort".into()),
             ..Default::default()
-        });
+        }, &["ARD".into()]);
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!((v["favourite"].as_str(), v["media_title"].as_str(), v["next_start"].as_i64(), v["remaining"].as_u64()), (Some("ARD"), Some("Tatort"), Some(7), Some(0)));
         assert_eq!(v["logo"], "http://logo.example/a.png", "ohne Zugangsdaten/Token");
         assert_eq!((v["position"].as_u64(), v["progress"].as_u64(), v["provider"].as_str()), (Some(3600), Some(100), Some("OFF")));
         for bad in ["javascript:alert(1)", "file:///x.png", "data:image/png;base64,AA"] {
-            let s = state_json(&HaState { logo: Some(bad.into()), ..Default::default() });
+            let s = state_json(&HaState { logo: Some(bad.into()), ..Default::default() }, &[]);
             assert!(serde_json::from_str::<serde_json::Value>(&s).unwrap()["logo"].is_null(), "{bad}");
         }
+    }
+
+    fn want(key: &str) -> HaNoticeSpec {
+        HaNoticeSpec { key: key.into(), ..Default::default() }
     }
 
     #[test]
@@ -1161,39 +1349,48 @@ mod tests {
         assert_eq!(
             parse_command(b, &t, "Waschmaschine fertig".as_bytes()),
             Some(HaCommand::Notify {
-                title: None,
-                label: None,
-                message: "Waschmaschine fertig".into(),
-                image_url: None,
-                icon: HaNoticeIcon::Bell,
-                countdown_secs: None,
-                seconds: 10,
+                notice: HaNoticeSpec {
+                    title: None,
+                    label: None,
+                    message: "Waschmaschine fertig".into(),
+                    image_url: None,
+                    icon: HaNoticeIcon::Bell,
+                    countdown_secs: None,
+                    seconds: 10,
+                    ..want("\u{1}Waschmaschine fertig")
+                },
             })
         );
         let j = br#"{"title":"T\u00fcr","message":"Es klingelt\u0007","image":"http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x","seconds":999}"#;
         assert_eq!(
             parse_command(b, &t, j),
             Some(HaCommand::Notify {
-                title: Some("Tür".into()),
-                label: None,
-                message: "Es klingelt".into(),
-                image_url: Some("http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x".into()),
-                icon: HaNoticeIcon::Bell,
-                countdown_secs: None,
-                seconds: 120,
+                notice: HaNoticeSpec {
+                    title: Some("Tür".into()),
+                    label: None,
+                    message: "Es klingelt".into(),
+                    image_url: Some("http://192.168.1.5:8123/api/camera_proxy/camera.tuer?token=x".into()),
+                    icon: HaNoticeIcon::Bell,
+                    countdown_secs: None,
+                    seconds: 120,
+                    ..want("\u{1}Tür\u{1}\u{1}false")
+                },
             })
         );
 
         assert_eq!(
             parse_command(b, &t, br#"{"message":"x","image":"file:///etc/passwd","seconds":-5}"#),
             Some(HaCommand::Notify {
-                title: None,
-                label: None,
-                message: "x".into(),
-                image_url: None,
-                icon: HaNoticeIcon::Bell,
-                countdown_secs: None,
-                seconds: 3,
+                notice: HaNoticeSpec {
+                    title: None,
+                    label: None,
+                    message: "x".into(),
+                    image_url: None,
+                    icon: HaNoticeIcon::Bell,
+                    countdown_secs: None,
+                    seconds: 3,
+                    ..want("\u{1}x")
+                },
             })
         );
         assert_eq!(parse_command(b, &t, b""), None);
@@ -1201,7 +1398,7 @@ mod tests {
         assert_eq!(parse_command(b, &t, &[b'a'; MAX_NOTIFY_PAYLOAD + 1]), None);
         let long = "a".repeat(2000);
         match parse_command(b, &t, long.as_bytes()) {
-            Some(HaCommand::Notify { message, .. }) => assert_eq!(message.chars().count(), MAX_NOTIFY_TEXT),
+            Some(HaCommand::Notify { notice }) => assert_eq!(notice.message.chars().count(), MAX_NOTIFY_TEXT),
             other => panic!("{other:?}"),
         }
     }
@@ -1214,13 +1411,16 @@ mod tests {
         assert_eq!(
             parse(r#"{"title":"Alexa-Timer","label":"K\u00fcche\u202e","message":"l\u00e4uft gleich ab","icon":"kitchen","countdown":30,"seconds":30}"#),
             Some(HaCommand::Notify {
-                title: Some("Alexa-Timer".into()),
-                label: Some("Küche".into()),
-                message: "läuft gleich ab".into(),
-                image_url: None,
-                icon: HaNoticeIcon::Kitchen,
-                countdown_secs: Some(30),
-                seconds: 30,
+                notice: HaNoticeSpec {
+                    title: Some("Alexa-Timer".into()),
+                    label: Some("Küche".into()),
+                    message: "läuft gleich ab".into(),
+                    image_url: None,
+                    icon: HaNoticeIcon::Kitchen,
+                    countdown_secs: Some(30),
+                    seconds: 30,
+                    ..want("\u{1}Alexa-Timer\u{1}Küche\u{1}true")
+                },
             })
         );
         for (raw, want) in [
@@ -1228,26 +1428,59 @@ mod tests {
             ("\"30\"", None), ("null", None), ("[30]", None), ("99999999999999999999", Some(86_400)),
         ] {
             match parse(&format!(r#"{{"message":"x","countdown":{raw}}}"#)) {
-                Some(HaCommand::Notify { countdown_secs, .. }) => assert_eq!(countdown_secs, want, "{raw}"),
+                Some(HaCommand::Notify { notice }) => assert_eq!(notice.countdown_secs, want, "{raw}"),
                 other => panic!("{raw}: {other:?}"),
             }
         }
         for raw in [r#""../../etc/passwd""#, r#""KITCHEN""#, "7", "null", r#"{"a":1}"#] {
             match parse(&format!(r#"{{"message":"x","icon":{raw}}}"#)) {
-                Some(HaCommand::Notify { icon, .. }) => assert_eq!(icon, HaNoticeIcon::Bell, "{raw}"),
+                Some(HaCommand::Notify { notice }) => assert_eq!(notice.icon, HaNoticeIcon::Bell, "{raw}"),
                 other => panic!("{raw}: {other:?}"),
             }
         }
         let long = format!(r#"{{"message":"x","label":"{}"}}"#, "a".repeat(1500));
         match parse(&long) {
-            Some(HaCommand::Notify { label: Some(l), .. }) => assert_eq!(l.chars().count(), MAX_NAME),
+            Some(HaCommand::Notify { notice }) => assert_eq!(notice.label.unwrap().chars().count(), MAX_NAME),
             other => panic!("{other:?}"),
         }
-        assert_eq!(parse(r#"{"dismiss":true}"#), Some(HaCommand::DismissCountdown));
+        assert_eq!(parse(r#"{"dismiss":true}"#), Some(HaCommand::Dismiss { key: None }));
         for raw in [r#"{"dismiss":false}"#, r#"{"dismiss":"true"}"#, r#"{"dismiss":1}"#, r#"{"countdown":30}"#, r#"{"label":"x"}"#] {
             assert_eq!(parse(raw), None, "{raw}");
         }
         let deep = "[".repeat(1900);
-        assert!(matches!(parse(&deep), Some(HaCommand::Notify { countdown_secs: None, .. })));
+        assert!(matches!(parse(&deep), Some(HaCommand::Notify { notice }) if notice.countdown_secs.is_none()));
+    }
+
+    #[test]
+    fn notify_gauge_action_and_id() {
+        let b = "iptvplayer/a1b2c3d4e5f6";
+        let t = format!("{b}/set/notify");
+        let parse = |j: &str| match parse_command(b, &t, j.as_bytes()) {
+            Some(HaCommand::Notify { notice }) => notice,
+            other => panic!("{j}: {other:?}"),
+        };
+        let n = parse(r#"{"id":"heizung","title":"Wohnzimmer","value":21.5,"min":5,"max":30,"unit":"\u00b0C\u202e","current":20.3,"icon":"heating"}"#);
+        assert_eq!((n.key.as_str(), n.icon), ("heizung", HaNoticeIcon::Heating));
+        assert_eq!(n.gauge, Some(HaGauge { value: 21.5, min: 5.0, max: 30.0, unit: "°C".into(), current: Some(20.3) }));
+        let g = parse(r#"{"value":1,"min":9,"max":9}"#).gauge.unwrap();
+        assert_eq!((g.min, g.max), (0.0, 100.0));
+        for bad in ["1e300", "null", "\"5\"", "[1]"] {
+            assert_eq!(parse(&format!(r#"{{"message":"x","value":{bad}}}"#)).gauge, None, "{bad}");
+        }
+        let n = parse(r#"{"title":"T","action":{"id":"licht","label":"Licht an"},"warning":true}"#);
+        assert_eq!(n.action, Some(HaAction { id: "licht".into(), label: "Licht an".into() }));
+        assert!(n.warning && n.important);
+        for bad in [r#""licht""#, r#"{"id":"x"}"#, r#"{"id":"","label":"x"}"#, "7", "null"] {
+            assert_eq!(parse(&format!(r#"{{"message":"x","action":{bad}}}"#)).action, None, "{bad}");
+        }
+        assert_eq!(parse(r#"{"title":"T","message":"a"}"#).key, parse(r#"{"title":"T","message":"b"}"#).key);
+        assert_ne!(parse(r#"{"message":"a"}"#).key, parse(r#"{"message":"b"}"#).key);
+        assert_eq!(parse(r#"{"message":"a","refresh":5}"#).refresh_secs, None, "nur mit Bild");
+        assert_eq!(parse(r#"{"image":"http://192.168.1.5/a.png","refresh":0.1}"#).refresh_secs, Some(2));
+        assert_eq!(parse_command(b, &t, br#"{"dismiss":true,"id":"heizung"}"#), Some(HaCommand::Dismiss { key: Some("heizung".into()) }));
+        assert_eq!(parse_command(b, &format!("{b}/set/play"), b"PRESS"), Some(HaCommand::Play));
+        assert_eq!(parse_command(b, &format!("{b}/set/pause"), b"PRESS"), Some(HaCommand::Pause));
+        assert_eq!(parse_command(b, &format!("{b}/set/favourite"), b"3sat"), Some(HaCommand::Favourite { name: "3sat".into() }));
+        assert_eq!(parse_command(b, &format!("{b}/set/favourite"), b" "), None);
     }
 }

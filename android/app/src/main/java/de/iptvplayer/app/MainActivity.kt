@@ -1,5 +1,6 @@
 package de.iptvplayer.app
 
+import android.view.KeyEvent
 import androidx.annotation.RequiresApi
 import de.iptvplayer.app.player.bindMediaSession
 import de.iptvplayer.app.player.Overlay
@@ -39,6 +40,7 @@ fun Context.isTv(): Boolean =
 
 class MainActivity : ComponentActivity() {
     private var stoppedAt = 0L
+    private var menuAnswered = false
     private val viewModel: MainViewModel by viewModels()
     private val playerViewModel: PlayerViewModel by viewModels()
     private val vodViewModel: VodViewModel by viewModels()
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val app = application as IptvApp
         app.visible = true
+        app.homeAssistant.setVisible(true)
         relockPin()
         (application as IptvApp).updater.checkOnStart()
     }
@@ -56,8 +59,17 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         val app = application as IptvApp
         app.visible = false
+        app.homeAssistant.setVisible(false)
         stoppedAt = SystemClock.elapsedRealtime()
         ReminderAlarms.schedule(app)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) menuAnswered = (application as IptvApp).homeAssistant.answer()
+            if (menuAnswered) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onUserLeaveHint() {
@@ -99,7 +111,7 @@ class MainActivity : ComponentActivity() {
                     AppRoot(viewModel, playerViewModel, vodViewModel, mediaViewModel)
                     val pip by playerViewModel.pictureInPicture.collectAsStateWithLifecycle()
                     if (!pip) {
-                        NoticeOverlay((application as IptvApp).homeAssistant)
+                        NoticeOverlay((application as IptvApp).homeAssistant, playerViewModel)
                         UpdateDialog(rememberUpdater())
                     }
                 }

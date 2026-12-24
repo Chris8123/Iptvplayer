@@ -559,4 +559,15 @@
     <string name="crash_log_hint">Остаётся на устройстве, адреса удаляются</string>
     <string name="crash_log_empty">Сбоев не зафиксировано</string>
     <string name="share">Поделиться</string>
+    <string name="notices_on_screen">Уведомления на экране</string>
+    <string name="notice_top_right">Справа вверху</string>
+    <string name="notice_top_left">Слева вверху</string>
+    <string name="notice_bottom_right">Справа внизу</string>
+    <string name="notice_small">Мелко</string>
+    <string name="notice_normal">Обычно</string>
+    <string name="notice_large">Крупно</string>
+    <string name="notice_show_sample">Показать пример</string>
+    <string name="notice_sample_timer">Кухонный таймер</string>
+    <string name="notice_sample_heating">Отопление</string>
+    <string name="notice_current">сейчас %1$s</string>
 </resources>

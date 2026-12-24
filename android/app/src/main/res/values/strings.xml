@@ -561,4 +561,15 @@ Copy it from there with a file manager or over USB.</string>
     <string name="crash_log_hint">Stays on this device, addresses are removed</string>
     <string name="crash_log_empty">No crashes recorded</string>
     <string name="share">Share</string>
+    <string name="notices_on_screen">On-screen notices</string>
+    <string name="notice_top_right">Top right</string>
+    <string name="notice_top_left">Top left</string>
+    <string name="notice_bottom_right">Bottom right</string>
+    <string name="notice_small">Small</string>
+    <string name="notice_normal">Normal</string>
+    <string name="notice_large">Large</string>
+    <string name="notice_show_sample">Show example</string>
+    <string name="notice_sample_timer">Kitchen timer</string>
+    <string name="notice_sample_heating">Heating</string>
+    <string name="notice_current">now %1$s</string>
 </resources>

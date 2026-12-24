@@ -51,7 +51,12 @@ Gerät **„Fernvio“** (bzw. dein Gerätename) unter Einstellungen → Geräte
 | `sensor.iptvplayer_programme` | laufende Sendung (aus dem EPG) |
 | `sensor.iptvplayer_title` | Film-/Folgentitel bei Filmen, Serien, Catch-up |
 | `text.iptvplayer_select_channel` | Sender wählen: Nummer (`12`) oder Name (`ZDF`) |
+| `select.iptvplayer_favourite_channel` | Favorit aus einer Liste wählen (ab 0.22.0, PIN-geschützte Sender fehlen dort) |
 | `button.iptvplayer_play_pause`, `…_stop`, `…_next`, `…_previous` | Steuerung |
+| `button.iptvplayer_play`, `…_pause` | nur starten bzw. nur anhalten, ohne umzuschalten (ab 0.22.0) |
+| `binary_sensor.iptvplayer_visible` | an = App ist auf dem Bildschirm, nur dann wirken Befehle (ab 0.22.0) |
+| `sensor.iptvplayer_next_programme`, `…_remaining`, `…_sleep` | nächste Sendung, Restzeit und Sleep-Timer in Minuten (ab 0.22.0) |
+| `event.iptvplayer_notice_action` | jemand hat auf einen Hinweis geantwortet (ab 0.22.0, siehe Abschnitt 5a) |
 | `number.iptvplayer_volume` | Lautstärke 0–100 % |
 | `event.iptvplayer_reminder` | Erinnerung an eine gemerkte Sendung |
 | `sensor.iptvplayer_progress` | Fortschritt in % (Film/Folge oder laufende Sendung); Position/Länge als Attribute am Sender-Sensor (ab 0.12.0) |
@@ -91,8 +96,10 @@ Weitere Ideen: Licht dimmen, wenn `sensor.iptvplayer_status` auf `playing` geht;
 
 ## 5a. Hinweise im Bild (ab 0.12.0)
 
-Ein Hinweis erscheint oben rechts über dem laufenden Bild und verschwindet von selbst. Er nimmt
-keinen Fokus, die Fernbedienung bedient weiter die App. Er erscheint nur, wenn die App im Vordergrund läuft.
+Ein Hinweis erscheint über dem laufenden Bild und verschwindet von selbst. Er nimmt
+keinen Fokus, die Fernbedienung bedient weiter die App. Position und Größe stehen unter *Einstellungen → Smart Home*,
+dort gibt es auch ein Beispiel. Bis zu drei Hinweise stehen untereinander. Hinweise erscheinen nur, wenn die App
+sichtbar ist; mit `important` werden sie bis zu 30 Minuten lang nachgereicht.
 
 Nur Text, z. B. „Waschmaschine fertig“:
 
@@ -127,9 +134,49 @@ Ab 0.17.8 gibt es zusätzlich diese Felder:
 | Feld | Wirkung |
 |---|---|
 | `label` | kleine Zeile in Akzentfarbe über dem Titel, z. B. `Küche` |
-| `icon` | `bell` (Standard), `kitchen` oder `washer` |
-| `countdown` | Restzeit in Sekunden, wird als Ring live heruntergezählt |
-| `dismiss` | `true` blendet einen laufenden Countdown wieder aus, andere Hinweise bleiben stehen |
+| `icon` | `bell` (Standard), `kitchen`, `washer`, ab 0.22.0 auch `heating`, `door`, `light`, `package`, `camera`, `warning` |
+| `countdown` | Restzeit in Sekunden, wird als Ring live heruntergezählt. Nach `seconds` schrumpft die Karte ab 0.22.0 zur kleinen Zeile und bleibt bis zum Ablauf |
+| `dismiss` | `true` blendet laufende Countdowns wieder aus, andere Hinweise bleiben stehen. Zusammen mit `id` nur diesen Hinweis |
+
+Ab 0.22.0:
+
+| Feld | Wirkung |
+|---|---|
+| `id` | Kennung. Ein neuer Hinweis mit gleicher Kennung ersetzt den alten an derselben Stelle. Ohne `id` gilt das für Hinweise mit gleichem Titel |
+| `value`, `min`, `max`, `unit`, `current` | Wertanzeige mit Ring: Wert, Bereich (Standard 0 bis 100), Einheit und optional der Ist-Wert |
+| `warning` | `true` zeigt den Hinweis in Warnfarbe und reicht ihn nach, falls die App gerade nicht sichtbar ist |
+| `important` | `true` reicht den Hinweis nach, ohne Warnfarbe |
+| `refresh` | Bild alle 2 bis 60 Sekunden neu laden, solange der Hinweis steht |
+| `action` | Antwort anbieten: `{"id": "licht_an", "label": "Licht an"}`. Am Fernseher löst die Menütaste ☰ sie aus, am Handy das Antippen |
+
+Heizung mit Ring:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.iptvplayer_notify
+data:
+  message: >-
+    {{ {"id": "heizung", "title": "Wohnzimmer", "icon": "heating",
+        "value": state_attr("climate.wohnzimmer", "temperature"),
+        "current": state_attr("climate.wohnzimmer", "current_temperature"),
+        "min": 5, "max": 30, "unit": "°C", "seconds": 4} | to_json }}
+```
+
+Auf eine Antwort reagieren:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.iptvplayer_notice_action
+    not_from: unavailable
+conditions:
+  - "{{ trigger.to_state.attributes.action == 'licht_an' }}"
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.flur
+```
 
 Das JSON kann auch als `message` von `notify.send_message` geschickt werden, dann ist keine Geräte-ID nötig:
 
@@ -171,7 +218,9 @@ media_player:
       {{ {'playing': 'playing', 'buffering': 'buffering', 'paused': 'paused'}.get(s, 'idle') }}
     attributes:
       volume_level: sensor.iptvplayer_channel|volume_level
-      media_title: sensor.iptvplayer_programme
+      media_title: sensor.iptvplayer_channel|media_title
+      source: sensor.iptvplayer_channel|favourite
+      source_list: select.iptvplayer_favourite_channel|options
       app_name: sensor.iptvplayer_channel
       media_position: sensor.iptvplayer_channel|position
       media_duration: sensor.iptvplayer_channel|duration
@@ -181,10 +230,14 @@ media_player:
         target: { entity_id: button.iptvplayer_play_pause }
       media_play:
         action: button.press
-        target: { entity_id: button.iptvplayer_play_pause }
+        target: { entity_id: button.iptvplayer_play }
       media_pause:
         action: button.press
-        target: { entity_id: button.iptvplayer_play_pause }
+        target: { entity_id: button.iptvplayer_pause }
+      select_source:
+        action: select.select_option
+        target: { entity_id: select.iptvplayer_favourite_channel }
+        data: { option: "{{ source }}" }
       media_stop:
         action: button.press
         target: { entity_id: button.iptvplayer_stop }
@@ -199,6 +252,8 @@ media_player:
         target: { entity_id: number.iptvplayer_volume }
         data: { value: "{{ (volume_level * 100) | round(0) }}" }
 ```
+
+Bis 0.21.0 schalteten `media_play` und `media_pause` beide nur um. Wer den Block schon benutzt, ersetzt ihn durch diesen.
 
 Das Senderlogo
 zeigt eine Bild-Karte mit `image.iptvplayer_logo` neben der Mediaplayer-Karte, den Fortschritt
