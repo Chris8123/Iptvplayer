@@ -14,6 +14,7 @@ pub struct FetchLimits {
     pub max_redirects: u8,
     pub connect_timeout: Duration,
     pub total_timeout: Duration,
+    pub idle_timeout: Option<Duration>,
 
     pub block_local: bool,
 
@@ -28,6 +29,7 @@ impl Default for FetchLimits {
             connect_timeout: Duration::from_secs(15),
 
             total_timeout: Duration::from_secs(600),
+            idle_timeout: None,
             block_local: false,
             user_agent: None,
         }
@@ -58,6 +60,7 @@ pub(crate) fn agent_with_resolver(limits: &FetchLimits, resolver: impl ureq::unv
         .http_status_as_error(false)
         .timeout_connect(Some(limits.connect_timeout))
         .timeout_global(Some(limits.total_timeout))
+        .timeout_per_read(limits.idle_timeout)
         .user_agent(limits.user_agent.unwrap_or(USER_AGENT))
         .build();
     let connector = ureq::unversioned::transport::DefaultConnector::default();
@@ -133,13 +136,23 @@ pub(crate) fn io_error(e: std::io::Error, url: &Url, limits: &FetchLimits) -> Co
 }
 
 pub(crate) fn open(agent: &Agent, raw_url: &str, limits: &FetchLimits) -> Result<(ureq::BodyReader<'static>, Url), CoreError> {
+    open_with(agent, raw_url, limits, &[])
+}
+
+pub(crate) fn open_with(
+    agent: &Agent,
+    raw_url: &str,
+    limits: &FetchLimits,
+    headers: &[(&str, &str)],
+) -> Result<(ureq::BodyReader<'static>, Url), CoreError> {
     let mut url = parse_playlist_url(raw_url)?;
     for _ in 0..=limits.max_redirects {
         if limits.block_local && is_local_target(&url) {
             return Err(CoreError::BlockedHost);
         }
-        let resp = agent
-            .get(url.as_str())
+        let resp = headers
+            .iter()
+            .fold(agent.get(url.as_str()), |r, (name, value)| r.header(*name, *value))
             .call()
             .map_err(|e| if is_blocked_error(&e) { CoreError::BlockedHost } else { net_error(&e, &url) })?;
         let status = resp.status().as_u16();

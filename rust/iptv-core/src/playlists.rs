@@ -62,7 +62,7 @@ impl PlaylistRegistry {
             .map(|mut s| {
                 let mut seen = std::collections::HashSet::new();
                 s.list.retain(|e| e.id > 0 && seen.insert(e.id));
-                s.list.truncate(MAX_PLAYLISTS);
+                s.list.truncate(2 * MAX_PLAYLISTS);
                 for e in &mut s.list {
                     e.name = clean_name(&e.name);
                 }
@@ -85,19 +85,12 @@ impl PlaylistRegistry {
     }
 
     pub fn add(&self, name: String, kind: PlaylistKind) -> Result<PlaylistEntry, StoreError> {
-        let mut s = self.lock();
-        if s.list.len() >= MAX_PLAYLISTS {
-            return Err(StoreError::Io { message: tf("höchstens {n} Playlists", "at most {n} playlists", &[("n", &MAX_PLAYLISTS)]) });
-        }
-        let id = s.list.iter().map(|e| e.id).max().unwrap_or(0) + 1;
-        let name = clean_name(&name);
-        let name = if name.is_empty() { format!("Playlist {id}") } else { name };
-        let entry = PlaylistEntry { id, name, kind };
-        s.list.push(entry.clone());
-        self.save(&s)?;
-        Ok(entry)
+        self.insert(name, kind, MAX_PLAYLISTS)
     }
 
+    pub fn add_restored(&self, name: String, kind: PlaylistKind) -> Result<PlaylistEntry, StoreError> {
+        self.insert(name, kind, 2 * MAX_PLAYLISTS)
+    }
     pub fn update(&self, id: u32, name: String, kind: PlaylistKind) -> Result<(), StoreError> {
         let mut s = self.lock();
         let name = clean_name(&name);
@@ -129,6 +122,20 @@ impl PlaylistRegistry {
 }
 
 impl PlaylistRegistry {
+    fn insert(&self, name: String, kind: PlaylistKind, limit: usize) -> Result<PlaylistEntry, StoreError> {
+        let mut s = self.lock();
+        if s.list.len() >= limit {
+            return Err(StoreError::Io { message: tf("höchstens {n} Playlists", "at most {n} playlists", &[("n", &MAX_PLAYLISTS)]) });
+        }
+        let id = s.list.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let name = clean_name(&name);
+        let name = if name.is_empty() { format!("Playlist {id}") } else { name };
+        let entry = PlaylistEntry { id, name, kind };
+        s.list.push(entry.clone());
+        self.save(&s)?;
+        Ok(entry)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -194,5 +201,23 @@ mod tests {
         assert_eq!(r.active().map(|e| (e.id, e.name.chars().count())), Some((3, MAX_NAME)), "unbekannte aktive id → erste");
         fs::write(&p, vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
         assert!(PlaylistRegistry::new(p).list().is_empty(), "übergroße Datei wird nicht gelesen");
+    }
+
+    #[test]
+    fn restore_may_exceed_limit_until_old_lists_are_removed() {
+        let dir = std::env::temp_dir().join(format!("iptv-reg-restore-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.json").to_string_lossy().to_string();
+        let reg = PlaylistRegistry::new(path.clone());
+        for _ in 0..MAX_PLAYLISTS {
+            reg.add("alt".into(), PlaylistKind::Url).unwrap();
+        }
+        assert!(reg.add("x".into(), PlaylistKind::Url).is_err());
+        for _ in 0..MAX_PLAYLISTS {
+            reg.add_restored("neu".into(), PlaylistKind::Url).unwrap();
+        }
+        assert!(reg.add_restored("x".into(), PlaylistKind::Url).is_err());
+        assert_eq!(PlaylistRegistry::new(path).list().len(), 2 * MAX_PLAYLISTS);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
