@@ -56,6 +56,7 @@ Gerät **„Fernvio“** (bzw. dein Gerätename) unter Einstellungen → Geräte
 | `binary_sensor.iptvplayer_visible` | an = App ist auf dem Bildschirm, nur dann wirken Befehle (ab 0.22.0) |
 | `sensor.iptvplayer_next_programme`, `…_remaining`, `…_sleep` | nächste Sendung, Restzeit und Sleep-Timer in Minuten (ab 0.22.0) |
 | `sensor.iptvplayer_dropped_frames`, `…_reconnects`, `…_buffer` | verlorene Bilder und Neuverbindungen seit dem Umschalten, Pufferstand in Sekunden; nur bei Live-TV (ab 0.23.3) |
+| `sensor.iptvplayer_seamless_reconnects` | Neuverbindungen ohne sichtbaren Sprung seit dem Umschalten (ab 0.24.0) |
 | `event.iptvplayer_notice_action` | jemand hat auf einen Hinweis geantwortet (ab 0.22.0, siehe Abschnitt 5a) |
 | `number.iptvplayer_volume` | Lautstärke 0–100 % |
 | `event.iptvplayer_reminder` | Erinnerung an eine gemerkte Sendung |

@@ -64,6 +64,8 @@ private const val LIPSYNC_RAMP_PERCENT = 8L
 private const val DRAIN_CHECK_MS = 1_000L
 private const val DRAIN_PEAK_MS = 8_000L
 private const val DRAIN_LOW_MS = 2_000L
+private const val SPLICE_LOW_MS = 5_000L
+private const val MAX_SPLICE_FAILURES = 2
 private const val DRAIN_MIN_INTERVAL_MS = 30_000L
 
 private const val STABLE_AFTER_MS = 15_000L
@@ -95,6 +97,9 @@ class PlayerEngine(
     private var droppedBefore = 0L
     val droppedFrames: Long get() = (droppedBefore + droppedNow()).coerceAtLeast(0)
     var reconnects: Int = 0; private set
+    var seamlessReconnects: Int = 0; private set
+    private val splice = LiveSplice()
+    private var spliceFailures = 0
 
     private val handler = Handler(Looper.getMainLooper())
     private val defaultUserAgent = "IPTVPlayer/" + (context.applicationContext as IptvApp).updater.currentVersion
@@ -141,7 +146,7 @@ class PlayerEngine(
 
     val timeshiftDir: java.io.File = java.io.File(context.cacheDir, "timeshift")
 
-    private val mixedFactory = DataSource.Factory { LocalOrNetworkDataSource(dataSourceFactory.createDataSource(), timeshiftDir) }
+    private val mixedFactory = DataSource.Factory { LocalOrNetworkDataSource(dataSourceFactory.createDataSource(), timeshiftDir, splice) }
 
     private fun buildPlayer(): ExoPlayer {
         val preferSw = settings.preferSoftwareDecoder
@@ -238,11 +243,34 @@ class PlayerEngine(
             if (isVod || src.isHls || forceHls || player.playbackState != Player.STATE_READY || !player.playWhenReady) return
             val buffered = player.totalBufferedDuration
             val now = android.os.SystemClock.elapsedRealtime()
+            when (splice.takeResult()) {
+                LiveSplice.State.DONE -> {
+                    seamlessReconnects++
+                    spliceFailures = 0
+                    bufferPeakMs = 0
+                }
+                LiveSplice.State.FAILED -> {
+                    reconnects++
+                    spliceFailures++
+                    bufferPeakMs = 0
+                }
+                LiveSplice.State.UNSUPPORTED -> {
+                    spliceFailures = MAX_SPLICE_FAILURES
+                    lastDrainReconnectMs = 0
+                }
+                else -> Unit
+            }
             if (buffered >= bufferPeakMs) {
                 bufferPeakMs = buffered
                 bufferPeakAtMs = now
             }
-            if (bufferPeakMs >= DRAIN_PEAK_MS && buffered < DRAIN_LOW_MS && now - lastDrainReconnectMs >= DRAIN_MIN_INTERVAL_MS) {
+            val due = bufferPeakMs >= DRAIN_PEAK_MS && now - lastDrainReconnectMs >= DRAIN_MIN_INTERVAL_MS
+            if (due && buffered < SPLICE_LOW_MS && spliceFailures < MAX_SPLICE_FAILURES && splice.request()) {
+                lastDrainReconnectMs = now
+                return
+            }
+            if (buffered < DRAIN_LOW_MS && (due || splice.pending)) {
+                if (splice.running) spliceFailures++
                 lastDrainReconnectMs = now
                 reconnects++
                 startSource(keepAttempt = false)
@@ -342,6 +370,8 @@ class PlayerEngine(
         attempt = 0
         droppedBefore = -droppedNow()
         reconnects = 0
+        seamlessReconnects = 0
+        spliceFailures = 0
         videoDecoderName = null
         startSource(keepAttempt = false)
 
@@ -356,6 +386,7 @@ class PlayerEngine(
         handler.removeCallbacks(drainWatch)
         bufferPeakMs = 0
         setPace(1f)
+        splice.reset(!isVod && !src.isHls && !forceHls)
         handler.postDelayed(drainWatch, DRAIN_CHECK_MS)
         dataSourceFactory.setUserAgent(src.userAgent ?: defaultUserAgent)
         dataSourceFactory.setDefaultRequestProperties(src.referrer?.let { mapOf("Referer" to it) } ?: emptyMap())
@@ -463,9 +494,16 @@ internal fun isDeviceLocal(a: java.net.InetAddress): Boolean {
 }
 
 @OptIn(UnstableApi::class)
-private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File) : DataSource {
+private class LocalOrNetworkDataSource(private val network: DataSource, private val allowedDir: java.io.File, splice: LiveSplice) : DataSource {
     private val file = FileDataSource()
     private var current: DataSource? = null
+    private var spec: DataSpec? = null
+    private val reader = SplicingReader(splice, ::coreOverlapSearch, ::reopen, network::read)
+
+    private fun reopen() {
+        network.close()
+        network.open(checkNotNull(spec))
+    }
 
     override fun addTransferListener(transferListener: TransferListener) {
         network.addTransferListener(transferListener)
@@ -483,10 +521,16 @@ private class LocalOrNetworkDataSource(private val network: DataSource, private 
             network
         }
         current = target
+        spec = dataSpec
+        reader.start()
         return target.open(dataSpec)
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = current?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = when (val source = current) {
+        null -> C.RESULT_END_OF_INPUT
+        network -> reader.read(buffer, offset, length)
+        else -> source.read(buffer, offset, length)
+    }
 
     override fun getUri(): android.net.Uri? = current?.uri
 

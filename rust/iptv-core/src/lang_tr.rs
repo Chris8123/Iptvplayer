@@ -6,6 +6,7 @@ pub static TABLE: &[(&str, [&str; 4])] = &[
     ("Time left", ["Kalan süre", "Tiempo restante", "Осталось", "Koha e mbetur"]),
     ("Dropped frames", ["Atlanan kareler", "Fotogramas perdidos", "Пропущено кадров", "Kuadro të humbura"]),
     ("Reconnects", ["Yeniden bağlanmalar", "Reconexiones", "Переподключения", "Rilidhje"]),
+    ("Seamless reconnects", ["Kesintisiz yeniden bağlanmalar", "Reconexiones sin cortes", "Незаметные переподключения", "Rilidhje pa ndërprerje"]),
     ("Buffer", ["Arabellek", "Búfer", "Буфер", "Buferi"]),
     ("Sleep timer", ["Uyku zamanlayıcı", "Temporizador de apagado", "Таймер сна", "Kohëmatësi i gjumit"]),
     ("Select favourite", ["Favori seç", "Elegir favorito", "Выбрать избранное", "Zgjidh të preferuarin"]),

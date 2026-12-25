@@ -130,7 +130,7 @@ private fun stateOf(
         watchMinutesToday = ((watch?.todaySecs ?: 0uL) / 60uL).toUInt(), favouriteChannel = watch?.favourite,
         nextProgramme = null, nextStart = null,
         sleepMinutes = ui.sleepEndsAtMs?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).coerceAtLeast(0).toUInt() },
-        droppedFrames = null, reconnects = null, bufferSecs = null,
+        droppedFrames = null, reconnects = null, seamlessReconnects = null, bufferSecs = null,
     )
     if (!ui.active) return base
     val status = when {
@@ -160,7 +160,7 @@ private fun stateOf(
         status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index, ch)?.toUInt(),
         programme = current?.title, logo = ch?.logo, nextProgramme = schedule?.next?.title, nextStart = schedule?.next?.start,
         positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
-        droppedFrames = engine?.droppedFrames?.toUInt(), reconnects = engine?.reconnects?.toUInt(), bufferSecs = engine?.player?.let { (it.totalBufferedDuration / 1000).toUInt() },
+        droppedFrames = engine?.droppedFrames?.toUInt(), reconnects = engine?.reconnects?.toUInt(), seamlessReconnects = engine?.seamlessReconnects?.toUInt(), bufferSecs = engine?.player?.let { (it.totalBufferedDuration / 1000).toUInt() },
     )
 }
 

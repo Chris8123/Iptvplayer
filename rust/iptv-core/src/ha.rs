@@ -156,6 +156,7 @@ pub struct HaState {
 
     pub dropped_frames: Option<u32>,
     pub reconnects: Option<u32>,
+    pub seamless_reconnects: Option<u32>,
     pub buffer_secs: Option<u32>,
 }
 
@@ -650,6 +651,7 @@ fn state_json(s: &HaState, favourites: &[String]) -> String {
         "sleep_minutes": s.sleep_minutes.unwrap_or(0),
         "dropped_frames": s.dropped_frames,
         "reconnects": s.reconnects,
+        "seamless_reconnects": s.seamless_reconnects,
         "buffer": s.buffer_secs,
     })
     .to_string()
@@ -718,6 +720,8 @@ pub fn discovery_messages(cfg: &HaConfig, favourites: &[String]) -> Vec<(String,
         "state_class": "total_increasing", "entity_category": "diagnostic", "icon": "mdi:filmstrip-off"}));
     add("sensor", "reconnects", t("Neuverbindungen", "Reconnects"), json!({"state_topic": state, "value_template": "{{ value_json.reconnects }}",
         "state_class": "total_increasing", "entity_category": "diagnostic", "icon": "mdi:connection"}));
+    add("sensor", "seamless_reconnects", t("Nahtlose Neuverbindungen", "Seamless reconnects"), json!({"state_topic": state, "value_template": "{{ value_json.seamless_reconnects }}",
+        "state_class": "total_increasing", "entity_category": "diagnostic", "icon": "mdi:transit-connection-variant"}));
     add("sensor", "buffer", t("Puffer", "Buffer"), json!({"state_topic": state, "value_template": "{{ value_json.buffer }}",
         "unit_of_measurement": "s", "device_class": "duration", "state_class": "measurement", "entity_category": "diagnostic", "icon": "mdi:tray-full"}));
     add("select", "favourite_channel", t("Favorit wählen", "Select favourite"), json!({"command_topic": format!("{base}/set/favourite"), "state_topic": state,
@@ -1152,7 +1156,7 @@ mod tests {
         assert_eq!(cmds[0], HaCommand::ChannelNumber { number: 7 });
         assert_eq!(cmds[1], HaCommand::PlayPause);
         assert!(cmds[2..].iter().all(|c| *c == HaCommand::NextChannel), "{cmds:?}");
-        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 28, "Discovery retained");
+        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 29, "Discovery retained");
         assert!(msgs.iter().any(|m| m.0.ends_with("/availability") && m.1 == b"online" && m.2));
         let state = &msgs.last().unwrap().1;
         assert!(std::str::from_utf8(state).unwrap().contains("\"status\":\"playing\""));
@@ -1363,9 +1367,9 @@ mod tests {
     fn discovery_is_complete_and_escaped() {
         let c = check_config(HaConfig { device_name: "TV \"quote\" <x>".into(), ..cfg() }).unwrap();
         let msgs = discovery_messages(&c, &["ARD".into(), "Pro \"7\"".into()]);
-        assert_eq!(msgs.len(), 28);
-        assert!(msgs[27].1.contains(r#""options":["ARD","Pro \"7\""]"#), "{}", msgs[27].1);
-        assert!(discovery_messages(&c, &[])[27].1.is_empty(), "ohne Favoriten keine Auswahl");
+        assert_eq!(msgs.len(), 29);
+        assert!(msgs[28].1.contains(r#""options":["ARD","Pro \"7\""]"#), "{}", msgs[28].1);
+        assert!(discovery_messages(&c, &[])[28].1.is_empty(), "ohne Favoriten keine Auswahl");
         for (topic, json) in &msgs {
             assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
             let v: serde_json::Value = serde_json::from_str(json).unwrap();

@@ -21,6 +21,7 @@ pub mod player;
 pub mod playlists;
 pub mod smb;
 pub mod sanitize;
+pub mod splice;
 pub mod store;
 pub mod timeshift;
 pub mod update;
