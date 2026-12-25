@@ -15,6 +15,8 @@ import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import kotlin.math.abs
 
 private const val SAMPLES = 75
+private const val MAX_MEASUREMENTS = 20
+private const val EXACT = 0.0005f
 private const val MAX_USUAL_RATE = 61f
 private val FRAME_RATES = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 50f, 59.94f, 60f)
 
@@ -33,16 +35,18 @@ object DisplaySwitch {
 internal fun detectFrameRate(timesUs: List<Long>): Float? {
     val gaps = timesUs.zipWithNext { a, b -> b - a }.filter { it in 5_000L..100_000L }.sorted()
     if (gaps.size < timesUs.size / 2 || gaps.isEmpty()) return null
-    val fps = 1_000_000f / gaps[gaps.size / 2]
+    val median = gaps[gaps.size / 2]
+    val fps = (1_000_000 / gaps.filter { abs(it - median) * 5 <= median }.average()).toFloat()
     return FRAME_RATES.minBy { abs(it - fps) }.takeIf { abs(it - fps) / it < 0.02f }
 }
 
 private fun mismatch(rate: Float, fps: Float): Float = (1..5).minOf { abs(rate - fps * it) / rate }
 
 internal fun pickRefreshRate(rates: List<Float>, current: Float, fps: Float): Float? {
-    if (mismatch(current, fps) < 0.002f) return null
-    return rates.filter { mismatch(it, fps) < 0.002f }
-        .minWithOrNull(compareBy<Float>({ it > MAX_USUAL_RATE }, { mismatch(it, fps) > 0.0005f }, { if (it > MAX_USUAL_RATE) it else -it }))
+    if (mismatch(current, fps) < EXACT) return null
+    val best = rates.filter { mismatch(it, fps) < 0.002f }
+        .minWithOrNull(compareBy<Float>({ it > MAX_USUAL_RATE }, { mismatch(it, fps) > EXACT }, { if (it > MAX_USUAL_RATE) it else -it }))
+    return best?.takeIf { mismatch(current, fps) >= 0.002f || mismatch(it, fps) < EXACT }
 }
 
 private fun applyDisplayMode(activity: Activity, fps: Float) {
@@ -72,10 +76,16 @@ internal fun MatchFrameRate(player: ExoPlayer?, content: String?, enabled: Boole
         if (!enabled || player == null || content == null) return@DisposableEffect onDispose { }
         val main = Handler(Looper.getMainLooper())
         val times = ArrayList<Long>(SAMPLES)
+        var measurements = 0
         val listener = VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
-            if (times.size < SAMPLES) {
+            if (measurements < MAX_MEASUREMENTS) {
                 times += presentationTimeUs
-                if (times.size == SAMPLES) detectFrameRate(times)?.let { fps -> main.post { applyDisplayMode(activity, fps) } }
+                if (times.size == SAMPLES) {
+                    val fps = detectFrameRate(times)
+                    times.clear()
+                    measurements = if (fps == null) measurements + 1 else MAX_MEASUREMENTS
+                    if (fps != null) main.post { applyDisplayMode(activity, fps) }
+                }
             }
         }
         player.setVideoFrameMetadataListener(listener)

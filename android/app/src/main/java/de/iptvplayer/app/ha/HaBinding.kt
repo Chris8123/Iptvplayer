@@ -11,6 +11,7 @@ import de.iptvplayer.app.IptvApp
 import de.iptvplayer.app.player.EngineStatus
 import de.iptvplayer.app.player.LineupGroup
 import de.iptvplayer.app.player.PlayerUi
+import de.iptvplayer.app.player.PlayerEngine
 import de.iptvplayer.app.player.PlayerViewModel
 import de.iptvplayer.app.ui.MainViewModel
 import de.iptvplayer.app.ui.UiState
@@ -64,7 +65,7 @@ fun ComponentActivity.bindHomeAssistant(vm: MainViewModel, player: PlayerViewMod
     }
     lifecycleScope.launch {
         combine(player.ui, player.nowNext, volumeTick, providerOk, watch) { ui, nn, _, ok, w ->
-            stateOf(ui, nn, audio, player.engine.value?.player, ok, w)
+            stateOf(ui, nn, audio, player.engine.value, ok, w)
         }
             .distinctUntilChanged()
             .debounce(500)
@@ -118,7 +119,7 @@ private fun localEpochDay(): Long {
 }
 
 private fun stateOf(
-    ui: PlayerUi, nowNext: Map<String, NowNext>, audio: AudioManager, exo: androidx.media3.common.Player?,
+    ui: PlayerUi, nowNext: Map<String, NowNext>, audio: AudioManager, engine: PlayerEngine?,
     providerOk: Boolean?, watch: WatchStats?,
 ): HaState {
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -129,6 +130,7 @@ private fun stateOf(
         watchMinutesToday = ((watch?.todaySecs ?: 0uL) / 60uL).toUInt(), favouriteChannel = watch?.favourite,
         nextProgramme = null, nextStart = null,
         sleepMinutes = ui.sleepEndsAtMs?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).coerceAtLeast(0).toUInt() },
+        droppedFrames = null, reconnects = null, bufferSecs = null,
     )
     if (!ui.active) return base
     val status = when {
@@ -141,6 +143,7 @@ private fun stateOf(
     if (ui.channelProtected) return base.copy(status = status)
     val vod = ui.vod
     if (vod != null) {
+        val exo = engine?.player
         val dur = exo?.duration?.takeIf { it > 0 }
         val pos = exo?.currentPosition?.coerceAtLeast(0)
         return base.copy(
@@ -157,6 +160,7 @@ private fun stateOf(
         status = status, channel = ch?.let { cachedDisplayName(it.name).name }, channelNumber = ui.numberOf(ui.groupIndex, ui.index, ch)?.toUInt(),
         programme = current?.title, logo = ch?.logo, nextProgramme = schedule?.next?.title, nextStart = schedule?.next?.start,
         positionSecs = running?.let { (now - it.start).toUInt() }, durationSecs = running?.let { (it.stop - it.start).toUInt() },
+        droppedFrames = engine?.droppedFrames?.toUInt(), reconnects = engine?.reconnects?.toUInt(), bufferSecs = engine?.player?.let { (it.totalBufferedDuration / 1000).toUInt() },
     )
 }
 

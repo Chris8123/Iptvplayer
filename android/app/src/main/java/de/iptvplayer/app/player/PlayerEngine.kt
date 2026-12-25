@@ -23,6 +23,7 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
@@ -38,6 +39,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import de.iptvplayer.core.PlayerSettings
 import de.iptvplayer.core.StreamSource
+import de.iptvplayer.core.liveSpeed
 import de.iptvplayer.core.streamRedirectAllowed
 import de.iptvplayer.core.streamUrlAllowed
 import okhttp3.Dns
@@ -90,7 +92,8 @@ class PlayerEngine(
 
     val bandwidthMeter: DefaultBandwidthMeter = DefaultBandwidthMeter.Builder(context).build()
     var videoDecoderName: String? = null; private set
-    var droppedFrames: Long = 0; private set
+    private var droppedBefore = 0L
+    val droppedFrames: Long get() = (droppedBefore + droppedNow()).coerceAtLeast(0)
     var reconnects: Int = 0; private set
 
     private val handler = Handler(Looper.getMainLooper())
@@ -208,8 +211,9 @@ class PlayerEngine(
     }
 
     private val analytics = object : AnalyticsListener {
-        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
-            this@PlayerEngine.droppedFrames += droppedFrames
+        override fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {
+            decoderCounters.ensureUpdated()
+            droppedBefore += decoderCounters.droppedBufferCount
         }
 
         override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
@@ -220,7 +224,11 @@ class PlayerEngine(
         }
     }
 
+    private fun droppedNow(): Long = player.videoDecoderCounters?.let { it.ensureUpdated(); it.droppedBufferCount.toLong() } ?: 0L
+
     private var bufferPeakMs = 0L
+    private var bufferPeakAtMs = 0L
+    private var pace = 1f
     private var lastDrainReconnectMs = 0L
     private val drainWatch = object : Runnable {
         override fun run() {
@@ -229,14 +237,25 @@ class PlayerEngine(
             handler.postDelayed(this, DRAIN_CHECK_MS)
             if (isVod || src.isHls || forceHls || player.playbackState != Player.STATE_READY || !player.playWhenReady) return
             val buffered = player.totalBufferedDuration
-            bufferPeakMs = maxOf(bufferPeakMs, buffered)
             val now = android.os.SystemClock.elapsedRealtime()
+            if (buffered >= bufferPeakMs) {
+                bufferPeakMs = buffered
+                bufferPeakAtMs = now
+            }
             if (bufferPeakMs >= DRAIN_PEAK_MS && buffered < DRAIN_LOW_MS && now - lastDrainReconnectMs >= DRAIN_MIN_INTERVAL_MS) {
                 lastDrainReconnectMs = now
                 reconnects++
                 startSource(keepAttempt = false)
+                return
             }
+            setPace(liveSpeed(buffered.toUInt(), bufferPeakMs.toUInt(), (now - bufferPeakAtMs).toUInt(), pace < 1f))
         }
+    }
+
+    private fun setPace(speed: Float) {
+        if (speed == pace) return
+        pace = speed
+        player.setPlaybackSpeed(speed)
     }
 
     private val stableRunnable = Runnable { attempt = 0 }
@@ -321,7 +340,7 @@ class PlayerEngine(
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioMimeTypes().build()
         }
         attempt = 0
-        droppedFrames = 0
+        droppedBefore = -droppedNow()
         reconnects = 0
         videoDecoderName = null
         startSource(keepAttempt = false)
@@ -336,6 +355,7 @@ class PlayerEngine(
         handler.removeCallbacks(stallRunnable)
         handler.removeCallbacks(drainWatch)
         bufferPeakMs = 0
+        setPace(1f)
         handler.postDelayed(drainWatch, DRAIN_CHECK_MS)
         dataSourceFactory.setUserAgent(src.userAgent ?: defaultUserAgent)
         dataSourceFactory.setDefaultRequestProperties(src.referrer?.let { mapOf("Referer" to it) } ?: emptyMap())

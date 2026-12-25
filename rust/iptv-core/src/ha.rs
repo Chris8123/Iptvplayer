@@ -153,6 +153,10 @@ pub struct HaState {
     pub next_programme: Option<String>,
     pub next_start: Option<i64>,
     pub sleep_minutes: Option<u32>,
+
+    pub dropped_frames: Option<u32>,
+    pub reconnects: Option<u32>,
+    pub buffer_secs: Option<u32>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -644,6 +648,9 @@ fn state_json(s: &HaState, favourites: &[String]) -> String {
         "next_programme": t(&s.next_programme),
         "next_start": s.next_programme.as_ref().and(s.next_start),
         "sleep_minutes": s.sleep_minutes.unwrap_or(0),
+        "dropped_frames": s.dropped_frames,
+        "reconnects": s.reconnects,
+        "buffer": s.buffer_secs,
     })
     .to_string()
 }
@@ -707,6 +714,12 @@ pub fn discovery_messages(cfg: &HaConfig, favourites: &[String]) -> Vec<(String,
         "unit_of_measurement": "min", "device_class": "duration", "icon": "mdi:timer-sand"}));
     add("sensor", "sleep", t("Sleep-Timer", "Sleep timer"), json!({"state_topic": state, "value_template": "{{ value_json.sleep_minutes }}",
         "unit_of_measurement": "min", "device_class": "duration", "icon": "mdi:sleep"}));
+    add("sensor", "dropped_frames", t("Verlorene Bilder", "Dropped frames"), json!({"state_topic": state, "value_template": "{{ value_json.dropped_frames }}",
+        "state_class": "total_increasing", "entity_category": "diagnostic", "icon": "mdi:filmstrip-off"}));
+    add("sensor", "reconnects", t("Neuverbindungen", "Reconnects"), json!({"state_topic": state, "value_template": "{{ value_json.reconnects }}",
+        "state_class": "total_increasing", "entity_category": "diagnostic", "icon": "mdi:connection"}));
+    add("sensor", "buffer", t("Puffer", "Buffer"), json!({"state_topic": state, "value_template": "{{ value_json.buffer }}",
+        "unit_of_measurement": "s", "device_class": "duration", "state_class": "measurement", "entity_category": "diagnostic", "icon": "mdi:tray-full"}));
     add("select", "favourite_channel", t("Favorit wählen", "Select favourite"), json!({"command_topic": format!("{base}/set/favourite"), "state_topic": state,
         "value_template": "{{ value_json.favourite }}",
         "options": favourites, "icon": "mdi:star"}));
@@ -1139,7 +1152,7 @@ mod tests {
         assert_eq!(cmds[0], HaCommand::ChannelNumber { number: 7 });
         assert_eq!(cmds[1], HaCommand::PlayPause);
         assert!(cmds[2..].iter().all(|c| *c == HaCommand::NextChannel), "{cmds:?}");
-        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 25, "Discovery retained");
+        assert_eq!(msgs.iter().filter(|m| m.0.starts_with("homeassistant/") && m.2).count(), 28, "Discovery retained");
         assert!(msgs.iter().any(|m| m.0.ends_with("/availability") && m.1 == b"online" && m.2));
         let state = &msgs.last().unwrap().1;
         assert!(std::str::from_utf8(state).unwrap().contains("\"status\":\"playing\""));
@@ -1350,9 +1363,9 @@ mod tests {
     fn discovery_is_complete_and_escaped() {
         let c = check_config(HaConfig { device_name: "TV \"quote\" <x>".into(), ..cfg() }).unwrap();
         let msgs = discovery_messages(&c, &["ARD".into(), "Pro \"7\"".into()]);
-        assert_eq!(msgs.len(), 25);
-        assert!(msgs[24].1.contains(r#""options":["ARD","Pro \"7\""]"#), "{}", msgs[24].1);
-        assert!(discovery_messages(&c, &[])[24].1.is_empty(), "ohne Favoriten keine Auswahl");
+        assert_eq!(msgs.len(), 28);
+        assert!(msgs[27].1.contains(r#""options":["ARD","Pro \"7\""]"#), "{}", msgs[27].1);
+        assert!(discovery_messages(&c, &[])[27].1.is_empty(), "ohne Favoriten keine Auswahl");
         for (topic, json) in &msgs {
             assert!(topic.starts_with("homeassistant/") && topic.ends_with("/config"), "{topic}");
             let v: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -1363,6 +1376,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!((v["status"].as_str(), v["channel"].as_str(), v["volume"].as_u64()), (Some("idle"), Some("ARD"), Some(100)));
         assert!(v["provider"].is_null() && v["progress"].is_null() && v["logo"].is_null());
+        assert!(v["dropped_frames"].is_null() && v["reconnects"].is_null() && v["buffer"].is_null());
         let s = state_json(&HaState {
             logo: Some("http://u:p@logo.example/a.png?token=geheim#x".into()),
             position_secs: Some(5000),
@@ -1372,9 +1386,13 @@ mod tests {
             next_start: Some(7),
             channel: Some("ARD".into()),
             programme: Some("Tatort".into()),
+            dropped_frames: Some(3),
+            reconnects: Some(0),
+            buffer_secs: Some(12),
             ..Default::default()
         }, &["ARD".into()]);
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!((v["dropped_frames"].as_u64(), v["reconnects"].as_u64(), v["buffer"].as_u64()), (Some(3), Some(0), Some(12)));
         assert_eq!((v["favourite"].as_str(), v["media_title"].as_str(), v["next_start"].as_i64(), v["remaining"].as_u64()), (Some("ARD"), Some("Tatort"), Some(7), Some(0)));
         assert_eq!(v["logo"], "http://logo.example/a.png", "ohne Zugangsdaten/Token");
         assert_eq!((v["position"].as_u64(), v["progress"].as_u64(), v["provider"].as_str()), (Some(3600), Some(100), Some("OFF")));

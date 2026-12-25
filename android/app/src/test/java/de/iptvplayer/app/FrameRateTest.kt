@@ -18,6 +18,26 @@ class FrameRateTest {
     }
 
     @Test
+    fun closeRatesAreToldApart() {
+        for ((exact, expected) in listOf(24_000 / 1001.0 to 23.976f, 24.0 to 24f, 30_000 / 1001.0 to 29.97f, 30.0 to 30f, 60_000 / 1001.0 to 59.94f, 60.0 to 60f)) {
+            assertEquals(expected, detectFrameRate(times(exact)))
+            assertEquals(expected, detectFrameRate(times(exact).map { it * 9 / 100 * 100 / 9 }))
+        }
+        assertEquals(60f, detectFrameRate(times(60.0).map { it / 1000 * 1000 }))
+        assertEquals(25f, detectFrameRate(times(25.0).filterIndexed { i, _ -> i % 10 != 3 }))
+    }
+
+    @Test
+    fun closeRatesSwitchOnlyToAnExactMatch() {
+        val tv = listOf(60f, 59.94f, 50f, 24f, 23.976f)
+        assertEquals(59.94f, pickRefreshRate(tv, 60f, 59.94f))
+        assertEquals(60f, pickRefreshRate(tv, 59.94f, 60f))
+        assertEquals(23.976f, pickRefreshRate(tv, 24f, 23.976f))
+        assertNull(pickRefreshRate(listOf(60f, 50f), 60f, 59.94f))
+        assertNull(pickRefreshRate(tv, 59.94f, 29.97f))
+    }
+
+    @Test
     fun pauseIsIgnoredOnlyWhileTheDisplaySwitches() {
         assertFalse(DisplaySwitch.settling(1_000))
         DisplaySwitch.started(5_000)
