@@ -13,7 +13,7 @@
 ![Kotlin](https://img.shields.io/badge/UI-Kotlin%20%2B%20Compose-7f52ff?style=flat-square)
 ![Lizenz](https://img.shields.io/badge/Lizenz-Alle%20Rechte%20vorbehalten-555?style=flat-square)
 
-[Download](../../releases/latest) · [Funktionen](#funktionen) · [Designs](#designs) · [Home Assistant](docs/HOME-ASSISTANT-ANLEITUNG.md) · [Sicherheit](docs/PENTEST.md)
+[Download](../../releases/latest) · [Funktionen](#funktionen) · [Designs](#designs) · [Screenshots](#screenshots) · [Home Assistant](docs/HOME-ASSISTANT-ANLEITUNG.md) · [Sicherheit](docs/PENTEST.md)
 
 </div>
 
@@ -29,6 +29,17 @@ Die Bilder sind Design-Vorschauen (Mockups mit Beispieldaten), keine Bildschirmf
 |---|---|---|
 | [![Cinema](docs/images/design-cinema.jpg)](docs/images/design-cinema.jpg) | [![Hell](docs/images/design-hell.jpg)](docs/images/design-hell.jpg) | [![Pro](docs/images/design-pro.jpg)](docs/images/design-pro.jpg) |
 | OLED-Schwarz, oranger Akzent | Helles Apple-Design, blauer Akzent | Dicht und kompakt, Teal-Akzent |
+
+## Screenshots
+
+Alle Bilder sind Vorschauen mit Beispieldaten (keine echten Bildschirmfotos). Die Senderliste, der Player mit Info-Leiste, der TV-Guide, Filme und die Einstellungen stehen im Cinema-Design unter [Designs](#designs).
+
+### Home Assistant
+
+| Hinweise im Bild | Gerät in Home Assistant |
+|---|---|
+| [![Hinweise im Bild](docs/images/ha-hinweise.jpg)](docs/images/ha-hinweise.jpg) | [![Fernvio in Home Assistant](docs/images/ha-geraet.jpg)](docs/images/ha-geraet.jpg) |
+| Countdown mit Ring, Kamerabild mit Rückblick und Antwort per Fernbedienung, kompakte Zeile | Steuerung, Sensoren und Medienplayer des Geräts ([Anleitung](docs/HOME-ASSISTANT-ANLEITUNG.md)) |
 
 ## Funktionen
 
