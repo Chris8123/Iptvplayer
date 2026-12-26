@@ -1,5 +1,14 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.ui.successPulse
+import de.iptvplayer.app.ui.pressScale
+import de.iptvplayer.app.ui.panelExit
+import de.iptvplayer.app.ui.panelEnter
+import androidx.compose.runtime.key
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
@@ -168,6 +177,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     }
 
     val current by rememberUpdatedState(ui)
+    val lastBar = remember { mutableStateOf(Overlay.INFO) }
     Box(
         Modifier
             .fillMaxSize()
@@ -222,8 +232,10 @@ fun PlayerScreen(vm: PlayerViewModel) {
             )
         }
         ui.message?.let {
-            Text(it, color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
-                .background(Scrim, RoundedCornerShape(8.dp)).padding(12.dp))
+            key(it) {
+                Text(it, color = Color.White, modifier = Modifier.align(Alignment.TopCenter).padding(24.dp).successPulse(it == ui.success)
+                    .background(Scrim, RoundedCornerShape(8.dp)).padding(12.dp))
+            }
         }
         ui.timeshift?.let { ts ->
             val text = if (ts.waiting || ui.paused) {
@@ -252,26 +264,42 @@ fun PlayerScreen(vm: PlayerViewModel) {
             }
         }
 
-        when (ui.overlay) {
-            Overlay.INFO, Overlay.INFO_FULL, Overlay.BANNER -> if (ui.vod != null) VodBar(ui, engine, isTv, vm, Modifier.align(Alignment.BottomCenter))
-                else InfoBar(ui, engine, isTv, vm, nowNext, full = ui.overlay != Overlay.INFO, Modifier.align(Alignment.BottomCenter))
-            Overlay.LIST -> ChannelListOverlay(ui, vm, nowNext, Modifier.align(Alignment.CenterStart))
-            Overlay.GUIDE -> GuideScreen(
-                title = ui.group?.title.orEmpty(),
-                channels = ui.channels,
-                firstNumber = ui.group?.firstNumber,
-                startIndex = ui.index,
-                load = vm::programmes,
-                onPlay = { vm.playFromGuide(it) },
-                onClose = vm::hideOverlay,
-                modifier = Modifier.background(Color(0xE60D1117)),
-                loadArchive = vm::archiveDays,
-                onCatchup = { c, p -> vm.startCatchup(c, p) },
-            )
-            Overlay.MENU -> MenuOverlay(ui, tracks, vm, isTv, Modifier.align(Alignment.CenterEnd))
-            Overlay.AUDIO -> TrackOverlay(C.TRACK_TYPE_AUDIO, tracks, vm, Modifier.align(Alignment.CenterEnd))
-            Overlay.SUBTITLES -> TrackOverlay(C.TRACK_TYPE_TEXT, tracks, vm, Modifier.align(Alignment.CenterEnd))
-            Overlay.NONE -> Unit
+        if (ui.overlay in INFO_BARS) lastBar.value = ui.overlay
+        val bar = lastBar.value
+        val slot = if (ui.overlay in INFO_BARS) Overlay.INFO else ui.overlay
+        AnimatedContent(
+            remember(slot) { Panel(slot) },
+            Modifier.fillMaxSize(),
+            transitionSpec = {
+                val enter = panelSide(targetState.overlay)
+                val exit = panelSide(initialState.overlay)
+                panelEnter(enter.first, enter.second) togetherWith panelExit(exit.first, exit.second) using null
+            },
+            label = "overlay",
+        ) { shown ->
+            Box(Modifier.fillMaxSize()) {
+                when (shown.overlay) {
+                    Overlay.INFO, Overlay.INFO_FULL, Overlay.BANNER -> if (ui.vod != null) VodBar(ui, engine, isTv, vm, Modifier.align(Alignment.BottomCenter))
+                        else InfoBar(ui, engine, isTv, vm, nowNext, full = bar != Overlay.INFO, Modifier.align(Alignment.BottomCenter))
+                    Overlay.LIST -> ChannelListOverlay(ui, vm, nowNext, Modifier.align(Alignment.CenterStart))
+                    Overlay.GUIDE -> GuideScreen(
+                        title = ui.group?.title.orEmpty(),
+                        channels = ui.channels,
+                        firstNumber = ui.group?.firstNumber,
+                        startIndex = ui.index,
+                        load = vm::programmes,
+                        onPlay = { vm.playFromGuide(it) },
+                        onClose = vm::hideOverlay,
+                        modifier = Modifier.background(Color(0xE60D1117)),
+                        loadArchive = vm::archiveDays,
+                        onCatchup = { c, p -> vm.startCatchup(c, p) },
+                    )
+                    Overlay.MENU -> MenuOverlay(ui, tracks, vm, isTv, Modifier.align(Alignment.CenterEnd))
+                    Overlay.AUDIO -> TrackOverlay(C.TRACK_TYPE_AUDIO, tracks, vm, Modifier.align(Alignment.CenterEnd))
+                    Overlay.SUBTITLES -> TrackOverlay(C.TRACK_TYPE_TEXT, tracks, vm, Modifier.align(Alignment.CenterEnd))
+                    Overlay.NONE -> Unit
+                }
+            }
         }
     }
 }
@@ -342,6 +370,17 @@ private fun Modifier.backCloses(onBack: () -> Unit) = onPreviewKeyEvent { ev ->
     if (ev.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_BACK) return@onPreviewKeyEvent false
     if (ev.type == KeyEventType.KeyUp && !ev.nativeKeyEvent.isCanceled) onBack()
     true
+}
+
+private class Panel(val overlay: Overlay)
+
+private val INFO_BARS = setOf(Overlay.INFO, Overlay.INFO_FULL, Overlay.BANNER)
+
+private fun panelSide(overlay: Overlay): Pair<Int, Int> = when (overlay) {
+    Overlay.LIST -> -1 to 0
+    Overlay.MENU, Overlay.AUDIO, Overlay.SUBTITLES -> 1 to 0
+    Overlay.INFO -> 0 to 1
+    else -> 0 to 0
 }
 
 private val BAR_OVERLAYS = setOf(Overlay.NONE, Overlay.INFO, Overlay.INFO_FULL)
@@ -463,7 +502,7 @@ private fun SubtleText(label: String, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x40000000)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp) }
+    ) { Crossfade(label, animationSpec = tween(150), label = "subtleText") { Text(it, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp) } }
 }
 
 @Composable
@@ -676,7 +715,7 @@ private fun BannerTile(onClick: () -> Unit, modifier: Modifier = Modifier, conte
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(8.dp)
     Column(
-        modifier.width(150.dp).height(78.dp).clip(shape)
+        modifier.width(150.dp).height(78.dp).pressScale(interaction).clip(shape)
             .background(if (focused) Accent.copy(alpha = 0.45f) else Color(0x66000000))
             .then(if (focused) Modifier.border(2.dp, Accent, shape) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -721,6 +760,7 @@ private fun OverlayRow(
     }
     Row(
         modifier.fillMaxWidth()
+            .pressScale(interaction)
             .background(bg, RoundedCornerShape(6.dp))
             .then(if (onLongClick != null) Modifier.longOkKey(onLongClick) else Modifier)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
@@ -846,7 +886,7 @@ private fun MenuOverlay(ui: PlayerUi, tracks: Tracks, vm: PlayerViewModel, isTv:
                 if (ui.archived) item { MenuRow(str(R.string.from_start), "↺") { vm.startOver() } }
                 item { MenuRow(str(R.string.tv_guide), "") { vm.showOverlay(Overlay.GUIDE) } }
                 item { MenuRow(str(R.string.last_channel), "▶") { vm.lastChannel(); vm.showOverlay(Overlay.INFO) } }
-                item { MenuRow(str(R.string.favourite), if (ui.prefs.favorite) str(R.string.yes) else str(R.string.no)) { vm.toggleFavorite() } }
+                item { MenuRow(str(R.string.favourite), if (ui.prefs.favorite) str(R.string.yes) else str(R.string.no), Modifier.successPulse(ui.prefs.favorite, atStart = false)) { vm.toggleFavorite() } }
                 if (ui.canProtect) {
                     item { MenuRow(str(R.string.pin_protect_channel), if (ui.channelProtected) str(R.string.on) else str(R.string.off)) { vm.toggleProtect() } }
                 }

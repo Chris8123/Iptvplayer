@@ -89,6 +89,7 @@ data class PlayerUi(
     val digits: String = "",
     val sleepEndsAtMs: Long? = null,
     val message: String? = null,
+    val success: String? = null,
 
     val vod: VodPlayback? = null,
 
@@ -822,10 +823,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             } ?: return@launch
             val name = cachedDisplayName(ch.name).name
+            val text = if (now) str(R.string.added_to_favourites, name) else str(R.string.removed_from_favourites, name)
             _ui.update {
                 it.copy(
                     prefs = if (it.channel?.url == ch.url) it.prefs.copy(favorite = now) else it.prefs,
-                    message = if (now) str(R.string.added_to_favourites, name) else str(R.string.removed_from_favourites, name),
+                    message = text,
+                    success = text.takeIf { now },
                 )
             }
         }

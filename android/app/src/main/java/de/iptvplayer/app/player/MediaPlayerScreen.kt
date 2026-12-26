@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import de.iptvplayer.app.isTv
@@ -539,10 +541,12 @@ private fun PlayerButton(
             .padding(horizontal = if (big) 14.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            icon, description, modifier = Modifier.size(if (big) 30.dp else 24.dp),
-            tint = if (focused) AppColors.onAccent else if (active) AppColors.accent else Color.White,
-        )
+        Crossfade(icon, animationSpec = tween(150), label = "playerIcon") {
+            Icon(
+                it, description, modifier = Modifier.size(if (big) 30.dp else 24.dp),
+                tint = if (focused) AppColors.onAccent else if (active) AppColors.accent else Color.White,
+            )
+        }
         label?.let { Text(it, color = if (focused) AppColors.onAccent else Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 3.dp)) }
     }
 }

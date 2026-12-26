@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.runtime.key
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.filled.Search
@@ -283,11 +284,12 @@ private fun ChannelsScreen(
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var toastSuccess by remember { mutableStateOf(false) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
     val notice by vm.notice.collectAsStateWithLifecycle()
     LaunchedEffect(notice) { if (notice != null) { delay(8_000); vm.clearNotice() } }
     val favToggle = { c: Channel ->
-        vm.toggleFavorite(c) { on -> toast = if (on) str(R.string.added_to_favourites_2, cachedDisplayName(c.name).name) else str(R.string.removed_from_favourites_2, cachedDisplayName(c.name).name) }
+        vm.toggleFavorite(c) { on -> toastSuccess = on; toast = if (on) str(R.string.added_to_favourites_2, cachedDisplayName(c.name).name) else str(R.string.removed_from_favourites_2, cachedDisplayName(c.name).name) }
     }
     LaunchedEffect(Unit) { while (true) { delay(60_000); vm.tickNowNext() } }
     val pinSet by vm.pinIsSet.collectAsStateWithLifecycle()
@@ -374,8 +376,11 @@ private fun ChannelsScreen(
             }
         }
         (toast ?: notice)?.let {
-            Text(it, color = AppColors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
-                .background(AppColors.surfaceHigh, themeShape(8)).padding(horizontal = 16.dp, vertical = 10.dp))
+            key(it) {
+                Text(it, color = AppColors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
+                    .successPulse(toastSuccess && it == toast)
+                    .background(AppColors.surfaceHigh, themeShape(8)).padding(horizontal = 16.dp, vertical = 10.dp))
+            }
         }
     }
 }
@@ -513,6 +518,7 @@ internal fun FocusRow(
             .fillMaxWidth()
             .padding(vertical = 1.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .pressScale(interaction)
             .clip(shape)
             .background(bg)
             .then(if (focused) Modifier.border(1.5.dp, AppColors.accent.copy(alpha = 0.8f), shape) else Modifier)

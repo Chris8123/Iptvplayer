@@ -382,6 +382,7 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
     Column(
         modifier.zIndex(if (focused) 1f else 0f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .pressScale(interaction)
             .shadow(elevation, shape, ambientColor = AppColors.accent, spotColor = AppColors.accent)
             .clip(shape)
             .background(if (focused) AppColors.surfaceHigh else Color.Transparent)

@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import androidx.compose.runtime.key
 import android.os.Build
 import android.content.pm.PackageManager
 import android.Manifest
@@ -340,8 +341,10 @@ fun GuideScreen(
                 }
                 if (sel != null && sel.start > now) {
                     val on = channels.getOrNull(selRow)?.let { (it.url to sel.start) in reminders } == true
-                    Text(if (on) str(R.string.reminder_set_ok_remove) else str(R.string.ok_remind_notice_shortly_before),
-                        style = MaterialTheme.typography.labelSmall, color = AppColors.accent)
+                    key(selRow, sel.start) {
+                        Text(if (on) str(R.string.reminder_set_ok_remove) else str(R.string.ok_remind_notice_shortly_before),
+                            style = MaterialTheme.typography.labelSmall, color = AppColors.accent, modifier = Modifier.successPulse(on, atStart = false))
+                    }
                 }
                 sel?.description?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = GuideColors.description, maxLines = if (isTv) 3 else 2, overflow = TextOverflow.Ellipsis)
