@@ -65,6 +65,8 @@ private const val DRAIN_CHECK_MS = 1_000L
 private const val DRAIN_PEAK_MS = 8_000L
 private const val DRAIN_LOW_MS = 2_000L
 private const val SPLICE_LOW_MS = 5_000L
+private const val SILENT_LOW_MS = 10_000L
+private const val SILENT_MS = 5_000L
 private const val MAX_SPLICE_FAILURES = 2
 private const val DRAIN_MIN_INTERVAL_MS = 30_000L
 
@@ -129,6 +131,10 @@ class PlayerEngine(
             }
         })
 
+        .addInterceptor { chain ->
+            splice.disconnect = chain.call()::cancel
+            chain.proceed(chain.request())
+        }
         .addNetworkInterceptor { chain ->
             val req = chain.request()
             if (!streamUrlAllowed(req.url.toString())) throw IOException(BLOCKED_TARGET)
@@ -248,14 +254,15 @@ class PlayerEngine(
                     seamlessReconnects++
                     spliceFailures = 0
                     bufferPeakMs = 0
+                    lastDrainReconnectMs = now
                 }
-                LiveSplice.State.FAILED -> {
-                    reconnects++
-                    spliceFailures++
-                    bufferPeakMs = 0
+                LiveSplice.State.FAILED -> lastDrainReconnectMs = 0
+                LiveSplice.State.NO_OVERLAP -> {
+                    spliceFailed()
+                    lastDrainReconnectMs = 0
                 }
                 LiveSplice.State.UNSUPPORTED -> {
-                    spliceFailures = MAX_SPLICE_FAILURES
+                    splice.disable()
                     lastDrainReconnectMs = 0
                 }
                 else -> Unit
@@ -265,12 +272,14 @@ class PlayerEngine(
                 bufferPeakAtMs = now
             }
             val due = bufferPeakMs >= DRAIN_PEAK_MS && now - lastDrainReconnectMs >= DRAIN_MIN_INTERVAL_MS
-            if (due && buffered < SPLICE_LOW_MS && spliceFailures < MAX_SPLICE_FAILURES && splice.request()) {
+            val silent = now - splice.lastDataMs >= SILENT_MS
+            if (due && buffered < (if (silent) SILENT_LOW_MS else SPLICE_LOW_MS) && splice.request()) {
                 lastDrainReconnectMs = now
+                if (silent) splice.disconnect?.invoke()
                 return
             }
             if (buffered < DRAIN_LOW_MS && (due || splice.pending)) {
-                if (splice.running) spliceFailures++
+                if (splice.searching) spliceFailed()
                 lastDrainReconnectMs = now
                 reconnects++
                 startSource(keepAttempt = false)
@@ -278,6 +287,10 @@ class PlayerEngine(
             }
             setPace(liveSpeed(buffered.toUInt(), bufferPeakMs.toUInt(), (now - bufferPeakAtMs).toUInt(), pace < 1f))
         }
+    }
+
+    private fun spliceFailed() {
+        if (++spliceFailures >= MAX_SPLICE_FAILURES) splice.disable()
     }
 
     private fun setPace(speed: Float) {
@@ -386,7 +399,7 @@ class PlayerEngine(
         handler.removeCallbacks(drainWatch)
         bufferPeakMs = 0
         setPace(1f)
-        splice.reset(!isVod && !src.isHls && !forceHls)
+        splice.reset(!isVod && !src.isHls && !forceHls && spliceFailures < MAX_SPLICE_FAILURES)
         handler.postDelayed(drainWatch, DRAIN_CHECK_MS)
         dataSourceFactory.setUserAgent(src.userAgent ?: defaultUserAgent)
         dataSourceFactory.setDefaultRequestProperties(src.referrer?.let { mapOf("Referer" to it) } ?: emptyMap())

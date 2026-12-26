@@ -8,10 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.Random
 
 class LiveSpliceTest {
     private val stream = ByteArray(1_000_000).also { Random(7).nextBytes(it) }
+
+    private var clock = 0L
 
     private class PlainSearch(private val tail: ByteArray) : OverlapSearch {
         private val seen = ByteArrayOutputStream()
@@ -29,18 +33,23 @@ class LiveSpliceTest {
         override fun close() = Unit
     }
 
-    private class Panel(private val stream: ByteArray, private val restartAt: Int, private val end: Int = stream.size) {
+    private class Panel(private val stream: ByteArray, private val restartAt: Int, private var breakAt: Int = Int.MAX_VALUE, private val error: IOException? = null, private var refusals: Int = 0) {
         var position = 0
         var connections = 1
 
         fun reopen() {
             connections++
+            if (refusals-- > 0) throw IOException("refused")
             position = restartAt
+            breakAt = Int.MAX_VALUE
         }
 
         fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            val n = minOf(length, end - position)
-            if (n <= 0) return -1
+            val n = minOf(length, minOf(stream.size, breakAt) - position)
+            if (n <= 0) {
+                if (position == breakAt && error != null) throw error
+                return -1
+            }
             System.arraycopy(stream, position, buffer, offset, n)
             position += n
             return n
@@ -48,7 +57,7 @@ class LiveSpliceTest {
     }
 
     private fun reader(panel: Panel, splice: LiveSplice, search: (ByteArray) -> OverlapSearch? = { PlainSearch(it) }) =
-        SplicingReader(splice, search, panel::reopen, panel::read).also { it.start() }
+        SplicingReader(splice, search, panel::reopen, panel::read, { clock }, { clock += it }).also { it.start() }
 
     private fun read(reader: SplicingReader, out: ByteArrayOutputStream, bytes: Int) {
         val buffer = ByteArray(5_000)
@@ -82,11 +91,19 @@ class LiveSpliceTest {
     @Test
     fun missingOverlapEndsInAnError() {
         val splice = LiveSplice().apply { reset(true) }
-        val reader = reader(Panel(stream, 400_000), splice)
+        val slow = object : OverlapSearch {
+            override fun push(chunk: ByteArray): Int? {
+                clock += 2_000
+                return null
+            }
+
+            override fun close() = Unit
+        }
+        val reader = reader(Panel(stream, 400_000), splice) { slow }
         read(reader, ByteArrayOutputStream(), 300_000)
         splice.request()
         assertTrue(runCatching { read(reader, ByteArrayOutputStream(), 1) }.exceptionOrNull() is IOException)
-        assertEquals(LiveSplice.State.FAILED, splice.takeResult())
+        assertEquals(LiveSplice.State.NO_OVERLAP, splice.takeResult())
     }
 
     @Test
@@ -101,6 +118,74 @@ class LiveSpliceTest {
         assertEquals(LiveSplice.State.UNSUPPORTED, splice.takeResult())
         assertEquals(1, panel.connections)
         assertArrayEquals(stream, out.toByteArray())
+    }
+
+    @Test
+    fun brokenConnectionsContinueAtOnce() {
+        for (error in listOf(null, IOException("reset"), SocketTimeoutException())) {
+            clock = 0
+            val splice = LiveSplice().apply { reset(true) }
+            val panel = Panel(stream, 200_000, breakAt = 300_001, error = error, refusals = 3)
+            val out = ByteArrayOutputStream()
+            read(reader(panel, splice), out, stream.size)
+            assertArrayEquals(stream, out.toByteArray())
+            assertEquals(5, panel.connections)
+            assertEquals(3_500L, clock)
+            assertEquals(LiveSplice.State.DONE, splice.takeResult())
+        }
+    }
+
+    @Test
+    fun longOutagesGiveUpInTime() {
+        val splice = LiveSplice().apply { reset(true) }
+        val panel = Panel(stream, 200_000, breakAt = 300_000, refusals = Int.MAX_VALUE)
+        assertTrue(runCatching { read(reader(panel, splice), ByteArrayOutputStream(), stream.size) }.exceptionOrNull() is IOException)
+        assertTrue(clock <= 15_000)
+        assertTrue(panel.connections <= 7)
+        assertEquals(LiveSplice.State.FAILED, splice.takeResult())
+    }
+
+    @Test
+    fun serversThatKeepHangingUpAreNotFlooded() {
+        val splice = LiveSplice().apply { reset(true) }
+        val panel = Panel(stream, 200_000)
+        val reader = reader(panel, splice)
+        read(reader, ByteArrayOutputStream(), stream.size)
+        repeat(100) { assertEquals(-1, reader.read(ByteArray(10), 0, 10)) }
+        assertEquals(2, panel.connections)
+        clock += 10_000
+        assertEquals(-1, reader.read(ByteArray(10), 0, 10))
+        assertEquals(3, panel.connections)
+    }
+
+    @Test
+    fun changingTheChannelStopsTheRecovery() {
+        val splice = LiveSplice().apply { reset(true) }
+        val cancelled = Panel(stream, 200_000, breakAt = 300_000, error = InterruptedIOException())
+        assertTrue(runCatching { read(reader(cancelled, splice), ByteArrayOutputStream(), stream.size) }.exceptionOrNull() is InterruptedIOException)
+        assertEquals(1, cancelled.connections)
+        val waiting = Panel(stream, 200_000, breakAt = 300_000, refusals = 9)
+        val reader = SplicingReader(splice, { PlainSearch(it) }, waiting::reopen, waiting::read, { 0L }, { throw InterruptedException() }).also { it.start() }
+        assertTrue(runCatching { read(reader, ByteArrayOutputStream(), stream.size) }.exceptionOrNull() is InterruptedIOException)
+        assertTrue(Thread.interrupted())
+        assertEquals(2, waiting.connections)
+        assertFalse(splice.pending)
+    }
+
+    @Test
+    fun earlyErrorsAreLeftToThePlayer() {
+        val splice = LiveSplice().apply { reset(true) }
+        val panel = Panel(stream, 0, breakAt = 10_000, error = IOException("reset"))
+        assertTrue(runCatching { read(reader(panel, splice), ByteArrayOutputStream(), stream.size) }.exceptionOrNull() is IOException)
+        assertEquals(1, panel.connections)
+        assertNull(splice.takeResult())
+    }
+
+    @Test
+    fun filmsKeepTheirOwnErrors() {
+        val panel = Panel(stream, 0, breakAt = 300_000, error = IOException("reset"))
+        assertTrue(runCatching { read(reader(panel, LiveSplice()), ByteArrayOutputStream(), stream.size) }.exceptionOrNull() is IOException)
+        assertEquals(1, panel.connections)
     }
 
     @Test
