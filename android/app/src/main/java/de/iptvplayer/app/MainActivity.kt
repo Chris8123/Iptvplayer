@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val app = application as IptvApp
-        app.visible = true
+        app.windows.opened()
         app.homeAssistant.setVisible(true)
         relockPin()
         (application as IptvApp).updater.checkOnStart()
@@ -61,8 +61,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val app = application as IptvApp
-        app.visible = false
-        app.homeAssistant.setVisible(false)
+        app.windows.closed()
+        app.homeAssistant.setVisible(app.visible)
         stoppedAt = SystemClock.elapsedRealtime()
         ReminderAlarms.schedule(app)
     }

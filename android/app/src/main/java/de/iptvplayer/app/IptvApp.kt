@@ -172,7 +172,9 @@ class IptvApp : Application() {
         Thread({ Lang.applyCore() }, "core-start").start()
     }
 
-    @Volatile var visible = false
+    val windows = OpenWindows()
+
+    val visible: Boolean get() = windows.any
 
     private val homeAssistantStarted = AtomicBoolean(false)
 
