@@ -574,4 +574,10 @@
     <string name="connection_details">Datos de conexión</string>
     <string name="notice_position">Posición</string>
     <string name="notice_size">Tamaño</string>
+    <string name="switch_playlist">Cambiar de lista</string>
+    <string name="all_playlists">Todas las listas</string>
+    <string name="all_playlists_hint">Todo junto, los grupos siguen separados</string>
+    <string name="show_all_playlists">Mostrar todas las listas juntas</string>
+    <string name="show_all_on">Activado · favoritos comunes, grupos separados</string>
+    <string name="show_all_off">Desactivado · solo la lista activa</string>
 </resources>

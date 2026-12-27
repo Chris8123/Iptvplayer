@@ -795,34 +795,7 @@ impl PlaylistStore {
     }
 
     pub fn find_channel(&self, query: String, groups: Vec<Option<String>>) -> Result<Option<ChannelPosition>, CoreError> {
-        let q = crate::display::epg_name_key(&crate::sanitize::clean_text(&query, 100));
-        if q.is_empty() {
-            return Ok(None);
-        }
-        let visible = self.visible_sql();
-        let db = self.lock();
-        let mut st = db
-            .prepare_cached(&format!(
-                "SELECT c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT ?2"
-            ))
-            .map_err(db_err)?;
-        let mut best: Option<(u8, ChannelPosition)> = None;
-        for (gi, g) in groups.iter().enumerate().take(5000) {
-            let mut rows = st.query(params![g, MAX_PAGE]).map_err(db_err)?;
-            let mut i = 0u32;
-            while let Some(r) = rows.next().map_err(db_err)? {
-                let key = crate::display::epg_name_key(&r.get::<_, String>(0).map_err(db_err)?);
-                let rank = if key == q { 0 } else if key.starts_with(&q) { 1 } else if key.contains(&q) { 2 } else { 3 };
-                if rank < best.as_ref().map_or(3, |b| b.0) {
-                    best = Some((rank, ChannelPosition { group_index: gi as u32, index: i }));
-                    if rank == 0 {
-                        return Ok(best.map(|b| b.1));
-                    }
-                }
-                i += 1;
-            }
-        }
-        Ok(best.map(|b| b.1))
+        Ok(self.find_ranked(&query, &groups)?.map(|b| b.1))
     }
 
     pub fn search_channels(&self, query: String, hidden: Vec<String>, limit: u32) -> Result<Vec<Channel>, CoreError> {
@@ -861,37 +834,12 @@ impl PlaylistStore {
     }
 
     pub fn locate_number(&self, number: u32, groups: Vec<Option<String>>, counts: Vec<u32>) -> Result<Option<ChannelPosition>, CoreError> {
-        let visible = self.visible_sql();
-        let db = self.lock();
-        let own: Vec<(Option<String>, i64, i64)> = {
-            let mut st = db
-                .prepare_cached(&format!("SELECT g.name, g.id, c.id FROM channel c JOIN grp g ON g.id = c.grp WHERE c.number = ?1 AND {visible} ORDER BY g.id, c.id LIMIT 200"))
-                .map_err(db_err)?;
-            let rows = st.query_map([number], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
-            rows.collect::<Result<_, _>>().map_err(db_err)?
-        };
-        for (gi, group) in groups.iter().enumerate() {
-            let Some((_, gid, cid)) = own.iter().find(|(name, _, _)| name == group) else { continue };
-            let index: u32 = db
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM grp g JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND (g.id < ?2 OR (g.id = ?2 AND c.id < ?3)) AND {visible}"),
-                    params![group, gid, cid],
-                    |r| r.get(0),
-                )
-                .map_err(db_err)?;
-            return Ok(Some(ChannelPosition { group_index: gi as u32, index }));
+        if let Some(pos) = self.locate_own(number, &groups)? {
+            return Ok(Some(pos));
         }
         let Some(pos) = crate::player::locate_channel_number(counts, number) else { return Ok(None) };
-        let taken: Option<u32> = match groups.get(pos.group_index as usize) {
-            Some(group) => db
-                .query_row(
-                    &format!("SELECT c.number FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT 1 OFFSET ?2"),
-                    params![group, pos.index],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(db_err)?
-                .flatten(),
+        let taken = match groups.get(pos.group_index as usize) {
+            Some(group) => self.number_at(group, pos.index)?,
             None => None,
         };
         Ok(taken.is_none().then_some(pos))
@@ -981,24 +929,8 @@ impl PlaylistStore {
     }
 
     pub fn watch_stats(&self, day: i64) -> Result<WatchStats, CoreError> {
-        let hidden_names: Vec<String> = if crate::pin::filtering() { self.protected_names()? } else { Vec::new() };
-        let db = self.lock();
-        let today: i64 = db
-            .query_row("SELECT COALESCE(SUM(secs), 0) FROM watch_time WHERE day = ?1", [day], |r| r.get(0))
-            .map_err(db_err)?;
-        let mut st = db
-            .prepare(
-                "SELECT channel FROM watch_time WHERE channel <> '' AND day > ?1 - ?2
-                 GROUP BY channel ORDER BY SUM(secs) DESC, channel LIMIT 50",
-            )
-            .map_err(db_err)?;
-        let names: Vec<String> = st
-            .query_map(rusqlite::params![day, WATCH_DAYS], |r| r.get(0))
-            .map_err(db_err)?
-            .collect::<Result<_, _>>()
-            .map_err(db_err)?;
-        let favourite = names.into_iter().find(|n| !hidden_names.contains(n));
-        Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
+        let hidden: Vec<String> = if crate::pin::filtering() { self.protected_names()? } else { Vec::new() };
+        self.watch_stats_without(day, &hidden)
     }
 
     pub fn vod_category_protected(&self, kind: crate::vod::VodKind, name: Option<String>) -> bool {
@@ -1228,6 +1160,94 @@ struct EpgWanted {
 }
 
 impl PlaylistStore {
+    pub(crate) fn find_ranked(&self, query: &str, groups: &[Option<String>]) -> Result<Option<(u8, ChannelPosition)>, CoreError> {
+        let q = crate::display::epg_name_key(&crate::sanitize::clean_text(query, 100));
+        if q.is_empty() {
+            return Ok(None);
+        }
+        let visible = self.visible_sql();
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached(&format!(
+                "SELECT c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT ?2"
+            ))
+            .map_err(db_err)?;
+        let mut best: Option<(u8, ChannelPosition)> = None;
+        for (gi, g) in groups.iter().enumerate().take(5000) {
+            let mut rows = st.query(params![g, MAX_PAGE]).map_err(db_err)?;
+            let mut i = 0u32;
+            while let Some(r) = rows.next().map_err(db_err)? {
+                let key = crate::display::epg_name_key(&r.get::<_, String>(0).map_err(db_err)?);
+                let rank = if key == q { 0 } else if key.starts_with(&q) { 1 } else if key.contains(&q) { 2 } else { 3 };
+                if rank < best.as_ref().map_or(3, |b| b.0) {
+                    best = Some((rank, ChannelPosition { group_index: gi as u32, index: i }));
+                    if rank == 0 {
+                        return Ok(best);
+                    }
+                }
+                i += 1;
+            }
+        }
+        Ok(best)
+    }
+
+    pub(crate) fn locate_own(&self, number: u32, groups: &[Option<String>]) -> Result<Option<ChannelPosition>, CoreError> {
+        let visible = self.visible_sql();
+        let db = self.lock();
+        let own: Vec<(Option<String>, i64, i64)> = {
+            let mut st = db
+                .prepare_cached(&format!("SELECT g.name, g.id, c.id FROM channel c JOIN grp g ON g.id = c.grp WHERE c.number = ?1 AND {visible} ORDER BY g.id, c.id LIMIT 200"))
+                .map_err(db_err)?;
+            let rows = st.query_map([number], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
+            rows.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        for (gi, group) in groups.iter().enumerate() {
+            let Some((_, gid, cid)) = own.iter().find(|(name, _, _)| name == group) else { continue };
+            let index: u32 = db
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM grp g JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND (g.id < ?2 OR (g.id = ?2 AND c.id < ?3)) AND {visible}"),
+                    params![group, gid, cid],
+                    |r| r.get(0),
+                )
+                .map_err(db_err)?;
+            return Ok(Some(ChannelPosition { group_index: gi as u32, index }));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn watch_stats_without(&self, day: i64, hidden: &[String]) -> Result<WatchStats, CoreError> {
+        let db = self.lock();
+        let today: i64 = db
+            .query_row("SELECT COALESCE(SUM(secs), 0) FROM watch_time WHERE day = ?1", [day], |r| r.get(0))
+            .map_err(db_err)?;
+        let mut st = db
+            .prepare(
+                "SELECT channel FROM watch_time WHERE channel <> '' AND day > ?1 - ?2
+                 GROUP BY channel ORDER BY SUM(secs) DESC, channel LIMIT 50",
+            )
+            .map_err(db_err)?;
+        let names: Vec<String> = st
+            .query_map(rusqlite::params![day, WATCH_DAYS], |r| r.get(0))
+            .map_err(db_err)?
+            .collect::<Result<_, _>>()
+            .map_err(db_err)?;
+        let favourite = names.into_iter().find(|n| !hidden.contains(n));
+        Ok(WatchStats { today_secs: today.max(0) as u64, favourite })
+    }
+
+    pub(crate) fn number_at(&self, group: &Option<String>, index: u32) -> Result<Option<u32>, CoreError> {
+        let visible = self.visible_sql();
+        self.lock()
+            .query_row(
+                &format!("SELECT c.number FROM grp g CROSS JOIN channel c ON c.grp = g.id WHERE g.name IS ?1 AND {visible} ORDER BY g.id, c.id LIMIT 1 OFFSET ?2"),
+                params![group, index],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+            .map_err(db_err)
+    }
+
     pub fn import_epg_with_auto(&self, playlist_url: String, hidden_groups: Vec<String>, auto_url: &str) -> Result<EpgSummary, CoreError> {
         let wanted = self.epg_wanted(&hidden_groups)?;
         let ids: std::collections::HashSet<String> = wanted.keys.keys().cloned().collect();
@@ -1700,7 +1720,7 @@ impl PlaylistStore {
             .unwrap_or(true)
     }
 
-    fn protected_names(&self) -> Result<Vec<String>, CoreError> {
+    pub(crate) fn protected_names(&self) -> Result<Vec<String>, CoreError> {
         self.sync_generation();
         let db = self.lock();
         let mut st = db
@@ -1710,7 +1730,7 @@ impl PlaylistStore {
         rows.collect::<Result<_, _>>().map_err(db_err)
     }
 
-    fn name_is_protected(&self, name: &str) -> Result<bool, CoreError> {
+    pub(crate) fn name_is_protected(&self, name: &str) -> Result<bool, CoreError> {
         self.sync_generation();
         let db = self.lock();
         db.query_row(&format!("SELECT 1 FROM channel c WHERE c.name = ?1 AND NOT ({VISIBLE}) LIMIT 1"), [name], |_| Ok(()))
@@ -1735,7 +1755,7 @@ impl PlaylistStore {
             .map(|_| ())
     }
 
-    fn lock_epg(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn lock_epg(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.epg.lock().unwrap_or_else(|e| e.into_inner())
     }
 

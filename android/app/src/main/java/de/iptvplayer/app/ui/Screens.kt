@@ -295,6 +295,8 @@ private fun ChannelsScreen(
     val pinSet by vm.pinIsSet.collectAsStateWithLifecycle()
     val pinUnlocked by vm.pinIsUnlocked.collectAsStateWithLifecycle()
     var pinPrompt by remember { mutableStateOf(false) }
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    var choosePlaylist by remember { mutableStateOf(false) }
 
     if (showGuide && selectedGroup != null) {
         BackHandler { showGuide = false }
@@ -319,6 +321,7 @@ private fun ChannelsScreen(
         Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 24.dp else 12.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).then(header), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { tabs() }
+                if (playlists.size > 1) HeaderIcon(Icons.AutoMirrored.Filled.List, str(R.string.switch_playlist)) { choosePlaylist = true }
                 HeaderIcon(if (searching) Icons.Filled.Close else Icons.Filled.Search, str(R.string.search)) { searching = !searching }
                 if (!searching && selectedGroup != null && (wide || phoneChannels)) {
                     HeaderIcon(Icons.Filled.DateRange, str(R.string.tv_guide)) { showGuide = true }
@@ -335,6 +338,7 @@ private fun ChannelsScreen(
             if (pinPrompt) {
                 PinDialog(str(R.string.pin_unlock_action), listOf(str(R.string.pin_field)), { v -> pinError(vm.unlockPin(v[0])) }) { pinPrompt = false }
             }
+            if (choosePlaylist) PlaylistDialog(vm) { choosePlaylist = false }
             if (searching) {
                 BackHandler { searching = false }
                 ChannelSearch(vm) { player.startChannel(lineup, it) }
@@ -797,12 +801,41 @@ private fun EpgSourceDialog(vm: MainViewModel, onDone: (changed: Boolean) -> Uni
 }
 
 @Composable
-private fun SourceOption(title: String, info: String, selected: Boolean, onClick: () -> Unit) {
+private fun PlaylistDialog(vm: MainViewModel, onDone: () -> Unit) {
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val activeId by vm.activePlaylistId.collectAsStateWithLifecycle()
+    val showsAll by vm.showsAll.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(str(R.string.switch_playlist)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SourceOption(str(R.string.all_playlists), str(R.string.all_playlists_hint), showsAll, if (showsAll) Modifier.focusRequester(focus) else Modifier) {
+                    onDone()
+                    if (!showsAll) vm.showAllPlaylists(true)
+                }
+                playlists.forEach { p ->
+                    val active = !showsAll && p.id == activeId
+                    SourceOption(p.name, p.kind.label(), active, if (active) Modifier.focusRequester(focus) else Modifier) {
+                        onDone()
+                        if (!active) vm.switchPlaylist(p.id)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text(str(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun SourceOption(title: String, info: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = themeShape(8)
     Row(
-        Modifier.fillMaxWidth().clip(shape)
+        modifier.fillMaxWidth().clip(shape)
             .background(if (focused) AppColors.surfaceHigh else if (selected) AppColors.accent.copy(alpha = 0.18f) else Color.Transparent)
             .then(if (focused) Modifier.border(1.5.dp, AppColors.accent, shape) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -888,6 +921,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
     if (page != "") BackHandler { page = parent }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val activeId by vm.activePlaylistId.collectAsStateWithLifecycle()
+    val showsAll by vm.showsAll.collectAsStateWithLifecycle()
     val openPlaylist = playlists.firstOrNull { "pl:${it.id}" == page }
     val vodLine = vodImport.summary?.let { str(R.string.movies_and_series_count, formatCount(it.movies.toInt()), formatCount(it.series.toInt())) }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
@@ -912,7 +946,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     @Composable
                     fun mainEntry(key: String, title: String, subtitle: String) =
                         SettingsEntry(title, subtitle, if (key == lastMain) Modifier.focusRequester(first) else Modifier) { open(key) }
-                    mainEntry("playlist", str(R.string.playlist_3), (playlists.firstOrNull { it.id == activeId }?.name?.plus(" · ") ?: "") +
+                    mainEntry("playlist", str(R.string.playlist_3), ((if (showsAll) str(R.string.all_playlists) else playlists.firstOrNull { it.id == activeId }?.name)?.plus(" · ") ?: "") +
                         str(R.string.channels_and_playlists, formatCount(state.summary.liveChannels.toInt()), playlists.size))
                     mainEntry("live", str(R.string.live_tv_2), str(R.string.groups_favourites_start_with_last_channel))
                     mainEntry("pin", str(R.string.pin_title), pinSummary(vm))
@@ -931,8 +965,11 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                     ) { vm.refresh(); onClose() }
                     state.warnings.forEach { Text("⚠ $it", color = AppColors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
 
+                    if (playlists.size > 1) {
+                        SettingsEntry(str(R.string.show_all_playlists), str(if (showsAll) R.string.show_all_on else R.string.show_all_off)) { vm.showAllPlaylists(!showsAll) }
+                    }
                     playlists.forEach { p ->
-                        val active = p.id == activeId
+                        val active = !showsAll && p.id == activeId
                         SettingsEntry((if (active) "✓ " else "") + p.name, p.kind.label() + if (active) str(R.string.active) else str(R.string.ok_switch_edit)) { page = "pl:${p.id}" }
                     }
                     SettingsEntry(str(R.string.add_playlist_2), str(R.string.m3u_url_m3u_file_or)) { vm.openSourceForm(null) }
@@ -973,7 +1010,7 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         if (++aboutTaps >= 7) { aboutTaps = 0; page = "game" }
                     }
                 }
-                else -> if (openPlaylist != null) PlaylistPage(openPlaylist, openPlaylist.id == activeId, vm, Modifier.focusRequester(first)) { page = "playlist" }
+                else -> if (openPlaylist != null) PlaylistPage(openPlaylist, !showsAll && openPlaylist.id == activeId, vm, Modifier.focusRequester(first)) { page = "playlist" }
             }
             Spacer(Modifier.height(24.dp))
         }

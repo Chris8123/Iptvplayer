@@ -574,4 +574,10 @@
     <string name="connection_details">Данные подключения</string>
     <string name="notice_position">Положение</string>
     <string name="notice_size">Размер</string>
+    <string name="switch_playlist">Сменить плейлист</string>
+    <string name="all_playlists">Все плейлисты</string>
+    <string name="all_playlists_hint">Всё вместе, группы остаются раздельными</string>
+    <string name="show_all_playlists">Показывать все плейлисты вместе</string>
+    <string name="show_all_on">Вкл. · общее избранное, группы раздельно</string>
+    <string name="show_all_off">Выкл. · только активный плейлист</string>
 </resources>

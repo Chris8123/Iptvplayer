@@ -50,7 +50,7 @@ data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean
 }
 
 val LineupGroup.title: String
-    get() = if (favorites) str(R.string.favourites) else if (recent) str(R.string.recently_watched) else name ?: str(R.string.no_group)
+    get() = if (favorites) str(R.string.favourites) else if (recent) str(R.string.recently_watched) else name?.let { if (it.endsWith(" ")) cachedDisplayName(it).name else it } ?: str(R.string.no_group)
 
 enum class Overlay { NONE, INFO, INFO_FULL, BANNER, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
@@ -201,8 +201,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _tracks = MutableStateFlow(Tracks.EMPTY)
     val tracks: StateFlow<Tracks> = _tracks.asStateFlow()
 
-    private var playlistUrl: String? = null
-
     private var previous: Pair<Int, Int>? = null
     private var digitJob: Job? = null
     private var sleepJob: Job? = null
@@ -232,11 +230,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun start(lineup: List<LineupGroup>, groupIndex: Int, index: Int) {
         if (lineup.isEmpty()) return
         viewModelScope.launch {
-            val (url, settings, global) = withContext(Dispatchers.IO) {
+            val (settings, global) = withContext(Dispatchers.IO) {
                 _recent.value = runCatching { store.recentChannels() }.getOrDefault(emptyList())
-                Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
+                store.playerSettings() to runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0))
             }
-            playlistUrl = url
             previous = null
             _ui.value = PlayerUi(active = true, lineup = lineup, settings = settings, globalDelay = global)
             ensureEngine(settings)
@@ -280,7 +277,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val free = (dir.parentFile ?: dir).usableSpace - TIMESHIFT_KEEP_FREE
                 val maxBytes = minOf(TIMESHIFT_MAX_BYTES, free).coerceAtLeast(0)
                 if (maxBytes < 64L * 1024 * 1024) return@withContext Result.failure(IllegalStateException(str(R.string.not_enough_free_storage)))
-                runCatching { Timeshift.start(ch.url, playlistUrl.orEmpty(), ch.userAgent, ch.referrer, dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong()) }
+                runCatching {
+                    val (stream, playlist) = iptv.originOf(ch.url)
+                    Timeshift.start(stream, playlist.orEmpty(), ch.userAgent, ch.referrer, dir.path, TIMESHIFT_MAX_SECS.toUInt(), maxBytes.toULong())
+                }
             }
             val t = started.getOrElse { e ->
                 _ui.update { it.copy(timeshift = null, paused = false) }
@@ -400,10 +400,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startVod(p: VodPlayback, startMs: Long, candidates: List<String> = emptyList()) {
         viewModelScope.launch {
-            val (url, settings, global) = withContext(Dispatchers.IO) {
-                Triple(iptv.playlistUrl(), store.playerSettings(), runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0)))
+            val (settings, global) = withContext(Dispatchers.IO) {
+                store.playerSettings() to runCatching { store.globalAudioDelay() }.getOrDefault(GlobalAudioDelay(false, 0))
             }
-            playlistUrl = url
             previous = null
             stopTimeshift()
             _ui.value = PlayerUi(active = true, settings = settings, globalDelay = global, vod = p, sleepEndsAtMs = _ui.value.sleepEndsAtMs)
@@ -415,7 +414,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             var firstError: String? = null
             val found = withContext(Dispatchers.IO) {
                 candidates.firstOrNull { c ->
-                    try { probeStream(c, url.orEmpty()); true } catch (e: CoreException) { if (firstError == null) firstError = e.message; false }
+                    try { iptv.originOf(c).let { (stream, playlist) -> probeStream(stream, playlist.orEmpty()) }; true } catch (e: CoreException) { if (firstError == null) firstError = e.message; false }
                 }
             }
 
@@ -438,7 +437,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val secret = withContext(Dispatchers.IO) { runCatching { store.vodCategoryProtected(p.item.kind, p.item.category) }.getOrDefault(false) }
             _ui.update { it.copy(vod = p, prefs = prefs, channelProtected = secret, canProtect = false, overlay = Overlay.INFO, message = message, paused = startPaused, nextUpSecs = null, nextUpDismissed = false) }
             val src = try {
-                prepareStream(p.url, playlistUrl.orEmpty(), null, null)
+                prepare(p.url, null, null)
             } catch (e: CoreException) {
                 engine.stop()
                 _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = e.message)) }
@@ -539,7 +538,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         sleepJob?.cancel()
         _engine.value?.let { it.player.removeListener(trackListener); it.release() }
         _engine.value = null
-        playlistUrl = null
         _ui.value = PlayerUi()
     }
 
@@ -599,10 +597,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun prepare(url: String, userAgent: String?, referrer: String?) = withContext(Dispatchers.IO) {
+        val (stream, playlist) = iptv.originOf(url)
+        prepareStream(stream, playlist.orEmpty(), userAgent, referrer)
+    }
+
     private suspend fun playChannel(ch: Channel, prefs: ChannelPrefs, fromFavorites: Boolean) {
         val engine = _engine.value ?: return
         val src = try {
-            prepareStream(ch.url, playlistUrl.orEmpty(), ch.userAgent, ch.referrer)
+            prepare(ch.url, ch.userAgent, ch.referrer)
         } catch (e: CoreException) {
             engine.stop()
             _ui.update { it.copy(engine = EngineState(EngineStatus.FAILED, error = e.message)) }

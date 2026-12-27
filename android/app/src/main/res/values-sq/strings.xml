@@ -574,4 +574,10 @@
     <string name="connection_details">Të dhënat e lidhjes</string>
     <string name="notice_position">Pozicioni</string>
     <string name="notice_size">Madhësia</string>
+    <string name="switch_playlist">Ndrysho playlistën</string>
+    <string name="all_playlists">Të gjitha playlistat</string>
+    <string name="all_playlists_hint">Gjithçka bashkë, grupet mbeten të ndara</string>
+    <string name="show_all_playlists">Shfaq të gjitha playlistat bashkë</string>
+    <string name="show_all_on">Aktiv · të preferuara të përbashkëta, grupe të ndara</string>
+    <string name="show_all_off">Joaktiv · vetëm playlista aktive</string>
 </resources>

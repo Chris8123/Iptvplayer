@@ -44,7 +44,8 @@ Alle Bilder sind Vorschauen mit Beispieldaten (keine echten Bildschirmfotos). Di
 ## Funktionen
 
 **Einrichtung**
-- Quelle wählen: M3U-Link, M3U-Datei (Speicher/USB) oder Xtream-Zugang, mehrere Playlists verwalten und wechseln
+- Quelle wählen: M3U-Link, M3U-Datei (Speicher/USB) oder Xtream-Zugang, mehrere Playlists verwalten und direkt in der Senderliste wechseln
+- **Alle Playlists zusammen** anzeigen: Gruppen bleiben je Playlist getrennt („ON › Deutschland“), Favoriten und Zuletzt gesehen gelten gemeinsam
 - Zugangsdaten verschlüsselt (Android Keystore), Senderliste, EPG und Filme laden beim Start im Hintergrund nach
 - **Sechs Sprachen** (Deutsch, Englisch, Türkisch, Spanisch, Russisch, Albanisch): folgt der Systemsprache (sonst Englisch), wählbar unter *Einstellungen → App → Sprache* (auch die Meldungen des Rust-Kerns und die Home-Assistant-Entitätsnamen). Türkisch, Spanisch, Russisch und Albanisch sind maschinell übersetzt; neue Texte immer in allen Sprachen (`values-*/strings.xml` und `rust/iptv-core/src/lang_tr.rs`)
 

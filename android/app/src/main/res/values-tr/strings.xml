@@ -574,4 +574,10 @@
     <string name="connection_details">Bağlantı bilgileri</string>
     <string name="notice_position">Konum</string>
     <string name="notice_size">Boyut</string>
+    <string name="switch_playlist">Oynatma listesini değiştir</string>
+    <string name="all_playlists">Tüm oynatma listeleri</string>
+    <string name="all_playlists_hint">Hepsi birlikte, gruplar ayrı kalır</string>
+    <string name="show_all_playlists">Tüm oynatma listelerini birlikte göster</string>
+    <string name="show_all_on">Açık · ortak favoriler, ayrı gruplar</string>
+    <string name="show_all_off">Kapalı · yalnızca etkin liste</string>
 </resources>

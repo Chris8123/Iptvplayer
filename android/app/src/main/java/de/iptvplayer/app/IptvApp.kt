@@ -9,20 +9,38 @@ import de.iptvplayer.app.update.AppUpdater
 import de.iptvplayer.app.ui.AppColors
 import de.iptvplayer.app.ui.ThemeVariant
 import de.iptvplayer.core.GroupVisibility
+import de.iptvplayer.core.LibraryMember
+import de.iptvplayer.core.LibraryVisibility
 import de.iptvplayer.core.LogoCache
+import de.iptvplayer.core.PlaylistEntry
 import de.iptvplayer.core.PlaylistKind
+import de.iptvplayer.core.PlaylistLibrary
 import de.iptvplayer.core.PlaylistRegistry
 import de.iptvplayer.core.PlaylistStore
+import de.iptvplayer.core.VisibilityMember
+import de.iptvplayer.core.libraryForget
 import de.iptvplayer.core.pinInit
 import de.iptvplayer.core.xtreamLogin
 import java.io.File
+
+class PlaylistSource(
+    val id: UInt?, val name: String, val store: PlaylistStore,
+    val groups: GroupVisibility, val movies: GroupVisibility, val series: GroupVisibility,
+    private val loadUrl: () -> String?,
+) {
+    @Volatile private var knownUrl: String? = null
+    val url: String? get() = knownUrl ?: loadUrl().also { knownUrl = it }
+}
 
 class IptvApp : Application() {
     val secureStore by lazy { SecureStore(this) }
 
     val playlists by lazy { PlaylistRegistry(File(filesDir, "playlists.json").path) }
 
-    private class Session(val id: UInt?, val store: PlaylistStore, val groups: GroupVisibility, val movies: GroupVisibility, val series: GroupVisibility)
+    private class Session(
+        val id: UInt?, val sources: List<PlaylistSource>, val library: PlaylistLibrary,
+        val groups: LibraryVisibility, val movies: LibraryVisibility, val series: LibraryVisibility,
+    )
 
     @Volatile private var session: Session? = null
 
@@ -35,25 +53,63 @@ class IptvApp : Application() {
 
     private fun openSession(id: UInt?): Session {
         pinInit(File(noBackupFilesDir, "pin.json").path)
-        val data = dataDir(id)
-        val prefs = prefsDir(id)
+        val entries = playlists.list()
+        val main = openSource(id, entries.firstOrNull { it.id == id }?.name.orEmpty())
+        val all = showAll && entries.size > 1
+        val sources = if (!all) listOf(main) else entries.mapNotNull { e ->
+            if (e.id == id) main else runCatching { openSource(e.id, e.name) }.getOrNull()
+        }
+        val primary = id ?: 0u
+        fun visibility(of: (PlaylistSource) -> GroupVisibility) =
+            LibraryVisibility(sources.map { VisibilityMember(it.id ?: 0u, it.name, of(it)) }, primary, all)
         return Session(
-            id,
-            PlaylistStore(File(data, "playlist.db").path),
+            id, sources,
+            PlaylistLibrary(sources.map { LibraryMember(it.id ?: 0u, it.name, it.store) }, primary, all, combinedState.path),
+            visibility { it.groups }, visibility { it.movies }, visibility { it.series },
+        )
+    }
+
+    private fun openSource(id: UInt?, name: String): PlaylistSource {
+        val prefs = prefsDir(id)
+        return PlaylistSource(
+            id, name,
+            PlaylistStore(File(dataDir(id), "playlist.db").path),
             GroupVisibility(File(prefs, "hidden_groups.txt").path),
             GroupVisibility(File(prefs, "hidden_movie_categories.txt").path),
             GroupVisibility(File(prefs, "hidden_series_categories.txt").path),
-        )
+        ) { id?.let(secureStore::loadPlaylistSource) }
+    }
+
+    private val combinedState: File get() = File(noBackupFilesDir, "all_playlists.json")
+
+    val showAll: Boolean get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("all_playlists", false)
+
+    fun setShowAll(on: Boolean) = synchronized(this) {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("all_playlists", on).commit()
+        session = openSession(playlists.active()?.id)
+    }
+
+    fun rename(entry: PlaylistEntry, name: String) = synchronized(this) {
+        playlists.update(entry.id, name, entry.kind)
+        if (sources.size > 1) session = openSession(playlists.active()?.id)
+    }
+
+    val sources: List<PlaylistSource> get() = session().sources
+
+    fun originOf(value: String): Pair<String, String?> {
+        val s = session()
+        val origin = s.library.origin(value)
+        return origin.value to s.sources.firstOrNull { (it.id ?: 0u) == origin.playlist }?.url
     }
 
     fun dataDir(id: UInt?) = File(noBackupFilesDir, "playlists/${id ?: 0u}").apply { mkdirs() }
     fun prefsDir(id: UInt?) = File(filesDir, "playlists/${id ?: 0u}").apply { mkdirs() }
 
-    val playlistStore: PlaylistStore get() = session().store
+    val playlistStore: PlaylistLibrary get() = session().library
 
-    val groupVisibility: GroupVisibility get() = session().groups
-    val movieVisibility: GroupVisibility get() = session().movies
-    val seriesVisibility: GroupVisibility get() = session().series
+    val groupVisibility: LibraryVisibility get() = session().groups
+    val movieVisibility: LibraryVisibility get() = session().movies
+    val seriesVisibility: LibraryVisibility get() = session().series
 
     fun playlistUrl(): String? = session().id?.let(secureStore::loadPlaylistSource)
 
@@ -69,7 +125,8 @@ class IptvApp : Application() {
         secureStore.removePlaylistSource(id)
         src?.let(::releaseFileIfUnused)
         playlists.remove(id)
-        if (session?.id == id) activate(null)
+        runCatching { libraryForget(combinedState.path, id) }
+        if (session?.sources?.any { it.id == id } == true) activate(null)
         dataDir(id).deleteRecursively()
         prefsDir(id).deleteRecursively()
     }

@@ -576,4 +576,10 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="connection_details">Verbindungsdaten</string>
     <string name="notice_position">Position</string>
     <string name="notice_size">Größe</string>
+    <string name="switch_playlist">Playlist wechseln</string>
+    <string name="all_playlists">Alle Playlists</string>
+    <string name="all_playlists_hint">Alles zusammen, Gruppen bleiben getrennt</string>
+    <string name="show_all_playlists">Alle Playlists zusammen anzeigen</string>
+    <string name="show_all_on">An · gemeinsame Favoriten, Gruppen getrennt</string>
+    <string name="show_all_off">Aus · nur die aktive Playlist</string>
 </resources>

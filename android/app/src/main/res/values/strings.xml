@@ -576,4 +576,10 @@ Copy it from there with a file manager or over USB.</string>
     <string name="connection_details">Connection details</string>
     <string name="notice_position">Position</string>
     <string name="notice_size">Size</string>
+    <string name="switch_playlist">Switch playlist</string>
+    <string name="all_playlists">All playlists</string>
+    <string name="all_playlists_hint">Everything together, groups stay separate</string>
+    <string name="show_all_playlists">Show all playlists together</string>
+    <string name="show_all_on">On · shared favourites, groups separate</string>
+    <string name="show_all_off">Off · only the active playlist</string>
 </resources>

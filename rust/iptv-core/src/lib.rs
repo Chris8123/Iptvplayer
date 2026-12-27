@@ -7,6 +7,7 @@ pub mod groups;
 pub mod ha;
 pub mod ha_image;
 pub mod lang;
+pub mod library;
 pub mod lang_tr;
 pub mod logos;
 pub mod media;

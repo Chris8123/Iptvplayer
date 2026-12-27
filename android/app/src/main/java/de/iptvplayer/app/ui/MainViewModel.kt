@@ -1,5 +1,6 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.PlaylistSource
 import de.iptvplayer.app.player.intersectRange
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
@@ -197,8 +198,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         showReady(saved, summary, checkEpg = false)
 
                         viewModelScope.launch {
-                            if (ageHours(summary.importedAtUnix) >= LIVE_MAX_AGE_HOURS) refreshLiveInBackground(saved)
-                            refreshEpgIfStaleAndWait(saved)
+                            refreshLiveInBackground(saved)
+                            refreshEpgIfStaleAndWait()
                             startupRefreshDone.complete(Unit)
                         }
                         _resume.value = withContext(Dispatchers.IO) {
@@ -232,13 +233,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = UiState.Loading
         viewModelScope.launch {
             try {
-                val summary = withContext(Dispatchers.IO) { importSource(iptv.playlistStore, source) }
+                val (summary, failed) = withContext(Dispatchers.IO) {
+                    val failed = importAll(iptv.sources)
+                    iptv.playlistStore.summary() to failed
+                }
+                if (summary == null) throw CoreException.Network(failed.firstOrNull().orEmpty())
                 showReady(source, summary)
+                if (failed.isNotEmpty()) _notice.value = str(R.string.refresh_failed_list_kept, failed.joinToString())
             } catch (e: CoreException) {
                 loadFailed(source, e.message, previous)
             } catch (e: OutOfMemoryError) {
                 loadFailed(source, str(R.string.not_enough_memory_for_this), previous)
             }
+        }
+    }
+
+    private fun importAll(sources: List<PlaylistSource>): List<String> {
+        if (sources.size == 1) {
+            sources.first().url?.let { importSource(sources.first().store, it) }
+            return emptyList()
+        }
+        return sources.mapNotNull { s ->
+            val url = s.url ?: return@mapNotNull "${s.name}: ${str(R.string.credentials_unreadable)}"
+            try { importSource(s.store, url); null } catch (e: CoreException) { "${s.name}: ${e.message}" }
         }
     }
 
@@ -257,6 +274,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val playlists = MutableStateFlow<List<PlaylistEntry>>(emptyList())
     val activePlaylistId = MutableStateFlow<UInt?>(null)
+    val showsAll = MutableStateFlow(false)
 
     val restart = MutableStateFlow(false)
 
@@ -265,6 +283,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun reloadPlaylists() = withContext(Dispatchers.IO) {
         playlists.value = iptv.playlists.list()
         activePlaylistId.value = iptv.playlists.active()?.id
+        showsAll.value = iptv.showAll && playlists.value.size > 1
     }
 
     fun openSourceForm(entry: PlaylistEntry?) {
@@ -289,7 +308,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val reg = iptv.playlists
                 val entry = form.editing ?: try { reg.add(name, kind) } catch (e: StoreException) { return@withContext e.message }
                 try {
-                    if (reg.active()?.id == entry.id) importSource(iptv.playlistStore, source)
+                    val open = iptv.sources.firstOrNull { it.id == entry.id }
+                    if (open != null) importSource(open.store, source)
 
                     else PlaylistStore(File(iptv.dataDir(entry.id), "playlist.db").path).use { importSource(it, source) }
                     val old = form.editing?.let { iptv.secureStore.loadPlaylistSource(it.id) }
@@ -318,14 +338,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun switchPlaylist(id: UInt) {
         viewModelScope.launch(Dispatchers.IO) {
-            iptv.activate(id)
+            iptv.playlists.setActive(id)
+            iptv.setShowAll(false)
+            restart.value = true
+        }
+    }
+
+    fun showAllPlaylists(on: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            iptv.setShowAll(on)
             restart.value = true
         }
     }
 
     fun deletePlaylist(id: UInt) {
         viewModelScope.launch(Dispatchers.IO) {
-            val wasActive = iptv.playlists.active()?.id == id
+            val wasActive = iptv.sources.any { it.id == id }
             runCatching { iptv.deletePlaylist(id) }
             if (wasActive) restart.value = true else reloadPlaylists()
         }
@@ -333,8 +361,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun renamePlaylist(entry: PlaylistEntry, name: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { iptv.playlists.update(entry.id, name, entry.kind) }
-            reloadPlaylists()
+            runCatching { iptv.rename(entry, name) }
+            if (iptv.sources.size > 1) restart.value = true else reloadPlaylists()
         }
     }
 
@@ -344,12 +372,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             _state.first { it is UiState.Ready || it is UiState.Setup }
-            if (_state.value is UiState.Ready) loadEpg(saved)
+            if (_state.value is UiState.Ready) loadEpg()
         }
     }
 
     private suspend fun refreshLiveInBackground(url: String) {
-        val summary = withContext(Dispatchers.IO) { runCatching { importSource(iptv.playlistStore, url) }.getOrNull() }
+        val summary = withContext(Dispatchers.IO) {
+            val stale = iptv.sources.filter { s ->
+                val last = runCatching { s.store.summary() }.getOrNull()
+                last == null || ageHours(last.importedAtUnix) >= LIVE_MAX_AGE_HOURS
+            }
+            if (stale.isEmpty()) null else runCatching { importAll(stale); iptv.playlistStore.summary() }.getOrNull()
+        }
         if (summary == null || _state.value !is UiState.Ready) return
         showReady(url, summary, keepChannels = true, checkEpg = false)
         when (val key = selectedGroupKey.value) {
@@ -369,15 +403,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val favorites = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.favoritesCount().toInt() }.getOrDefault(0) }
         val recent = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.recentCount().toInt() }.getOrDefault(0) }
+        val insecure = withContext(Dispatchers.IO) { (iptv.sources.mapNotNull { it.url } + url).any { checkPlaylistUrl(it).insecure } }
         val warnings = buildList {
-            if (checkPlaylistUrl(url).insecure) add(str(R.string.unencrypted_connection_http_credentials_can))
+            if (insecure) add(str(R.string.unencrypted_connection_http_credentials_can))
             if (summary.truncated) add(str(R.string.more_than_live_channels_the, summary.liveChannels))
             if (summary.vodEntries > 0u) add(str(R.string.movies_series_skipped_they_come, summary.vodEntries))
             if (summary.skippedEntries > 0u) add(str(R.string.entries_skipped_separators_like_or, summary.skippedEntries))
         }
         if (!keepChannels) _channels.value = emptyList()
         _state.value = UiState.Ready(summary, groups, hidden, warnings, favorites, recent)
-        if (checkEpg) refreshEpgIfStale(url)
+        if (checkEpg) refreshEpgIfStale()
     }
 
     data class EpgUi(val loading: Boolean = false, val error: String? = null, val summary: EpgSummary? = null)
@@ -388,27 +423,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val nowNext: StateFlow<Map<String, NowNext>> = _nowNext.asStateFlow()
     private var epgJob: Job? = null
 
-    private fun refreshEpgIfStale(url: String) {
-        viewModelScope.launch { refreshEpgIfStaleAndWait(url) }
+    private fun refreshEpgIfStale() {
+        viewModelScope.launch { refreshEpgIfStaleAndWait() }
     }
 
-    private suspend fun refreshEpgIfStaleAndWait(url: String) {
-        val s = withContext(Dispatchers.IO) { runCatching { iptv.playlistStore.epgSummary() }.getOrNull() }
+    private suspend fun refreshEpgIfStaleAndWait() {
+        val (s, stale) = withContext(Dispatchers.IO) {
+            val stale = iptv.sources.filter { source ->
+                val last = runCatching { source.store.epgSummary() }.getOrNull()
+                last == null || ageHours(last.importedAtUnix) >= EPG_MAX_AGE_HOURS
+            }
+            runCatching { iptv.playlistStore.epgSummary() }.getOrNull() to stale
+        }
         _epg.update { it.copy(summary = s) }
-        if (s == null || ageHours(s.importedAtUnix) >= EPG_MAX_AGE_HOURS) {
-            loadEpg(url)
+        if (stale.isNotEmpty()) {
+            loadEpg(stale)
             epgJob?.join()
         }
     }
 
-    fun loadEpg(url: String? = null) {
+    private fun importEpg(sources: List<PlaylistSource>) {
+        val errors = sources.mapNotNull { s ->
+            val url = s.url ?: return@mapNotNull null
+            try { s.store.importEpg(url, s.groups.hiddenGroups()); null } catch (e: CoreException) { e }
+        }
+        if (errors.isNotEmpty() && errors.size == iptv.sources.size) throw errors.first()
+    }
+
+    fun loadEpg(sources: List<PlaylistSource>? = null) {
         if (epgJob?.isActive == true) return
         epgJob = viewModelScope.launch {
             _epg.update { it.copy(loading = true, error = null) }
             try {
                 val summary = withContext(Dispatchers.IO) {
-                    val u = url ?: iptv.playlistUrl() ?: return@withContext null
-                    iptv.playlistStore.importEpg(u, iptv.groupVisibility.hiddenGroups())
+                    importEpg(sources ?: iptv.sources)
+                    iptv.playlistStore.epgSummary()
                 }
                 _epg.value = EpgUi(summary = summary ?: _epg.value.summary)
                 updateNowNext(_channels.value)

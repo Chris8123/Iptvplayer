@@ -4,6 +4,8 @@ pub static TABLE: &[(&str, [&str; 4])] = &[
     ("App visible", ["Uygulama görünür", "App visible", "Приложение на экране", "Aplikacioni i dukshëm"]),
     ("Next programme", ["Sonraki program", "Programa siguiente", "Следующая передача", "Programi tjetër"]),
     ("Time left", ["Kalan süre", "Tiempo restante", "Осталось", "Koha e mbetur"]),
+    ("No group", ["Grupsuz", "Sin grupo", "Без группы", "Pa grup"]),
+    ("no playlist", ["oynatma listesi yok", "ninguna lista", "нет плейлиста", "asnjë playlist"]),
     ("Dropped frames", ["Atlanan kareler", "Fotogramas perdidos", "Пропущено кадров", "Kuadro të humbura"]),
     ("Reconnects", ["Yeniden bağlanmalar", "Reconexiones", "Переподключения", "Rilidhje"]),
     ("Seamless reconnects", ["Kesintisiz yeniden bağlanmalar", "Reconexiones sin cortes", "Незаметные переподключения", "Rilidhje pa ndërprerje"]),

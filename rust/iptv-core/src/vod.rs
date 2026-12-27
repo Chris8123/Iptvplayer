@@ -140,6 +140,19 @@ pub enum VodSort {
     Rating,
 }
 
+pub(crate) struct OrderedItem {
+    pub row: i64,
+    number: Option<f64>,
+    text: String,
+}
+
+impl OrderedItem {
+    pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        let number = |v: &Self| v.number.unwrap_or(f64::NEG_INFINITY);
+        number(other).total_cmp(&number(self)).then_with(|| self.text.cmp(&other.text))
+    }
+}
+
 impl VodSort {
     fn order_by(self) -> &'static str {
         match self {
@@ -147,6 +160,15 @@ impl VodSort {
             VodSort::Name => "i.search, i.id",
             VodSort::Year => "i.year DESC NULLS LAST, i.search",
             VodSort::Rating => "i.rating DESC NULLS LAST, i.search",
+        }
+    }
+
+    fn keys(self) -> &'static str {
+        match self {
+            VodSort::Added => "i.added, ''",
+            VodSort::Name => "NULL, i.search",
+            VodSort::Year => "i.year, i.search",
+            VodSort::Rating => "i.rating, i.search",
         }
     }
 
@@ -641,21 +663,7 @@ impl PlaylistStore {
     }
 
     pub fn vod_favorites(&self, kind: VodKind) -> Result<Vec<VodItem>, CoreError> {
-        let secret = self.hidden_vcats()?;
-        let db = self.lock();
-        let mut st = db
-            .prepare_cached("SELECT item FROM vod_pref WHERE kind = ?1 AND favorite_at IS NOT NULL ORDER BY favorite_at DESC, rowid DESC LIMIT 5000")
-            .map_err(db_err)?;
-        let rows = st.query_map([kind.code()], |r| r.get::<_, String>(0)).map_err(db_err)?;
-        let mut out = Vec::new();
-        for r in rows {
-            if let Some(it) = serde_json::from_str::<VodItem>(&r.map_err(db_err)?).ok().and_then(|i| sanitize_item(&i)) {
-                if !item_secret(&secret, &it) {
-                    out.push(it);
-                }
-            }
-        }
-        Ok(out)
+        Ok(self.vod_favorites_at(kind)?.into_iter().map(|(_, it)| it).collect())
     }
 
     pub fn vod_is_favorite(&self, kind: VodKind, id: String) -> Result<bool, CoreError> {
@@ -729,35 +737,7 @@ impl PlaylistStore {
     }
 
     pub fn vod_continue(&self, limit: u32) -> Result<Vec<VodResume>, CoreError> {
-        let secret = self.hidden_vcats()?;
-        let db = self.lock();
-        let mut st = db
-            .prepare_cached(
-                "SELECT item, episode, position_ms, duration_ms FROM vod_pref
-                 WHERE watched_at IS NOT NULL AND (
-                     (position_ms >= 30000 AND (duration_ms = 0 OR position_ms < duration_ms * 95 / 100))
-                     OR (episode IS NOT NULL AND position_ms = 0 AND duration_ms = 0))
-                 ORDER BY watched_at DESC, rowid DESC LIMIT 2000",
-            )
-            .map_err(db_err)?;
-        let rows = st
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))
-            .map_err(db_err)?;
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for r in rows {
-            let (item, ep, p, d) = r.map_err(db_err)?;
-            let Some(item) = serde_json::from_str::<VodItem>(&item).ok().and_then(|i| sanitize_item(&i)) else { continue };
-            if item_secret(&secret, &item) || !seen.insert((item.kind, item.id.clone())) {
-                continue;
-            }
-            let episode = ep.and_then(|e| serde_json::from_str::<Episode>(&e).ok()).and_then(|e| sanitize_episode(&e));
-            out.push(VodResume { item, episode, position_ms: p.max(0) as u64, duration_ms: d.max(0) as u64 });
-            if out.len() >= limit.min(200) as usize {
-                break;
-            }
-        }
-        Ok(out)
+        Ok(self.vod_continue_at(limit)?.into_iter().map(|(_, r)| r).collect())
     }
 
     pub fn vod_forget_progress(&self, kind: VodKind, id: String) -> Result<(), CoreError> {
@@ -800,6 +780,88 @@ fn trim_prefs(db: &Connection) -> Result<(), CoreError> {
 }
 
 impl PlaylistStore {
+    pub(crate) fn vod_favorites_at(&self, kind: VodKind) -> Result<Vec<(i64, VodItem)>, CoreError> {
+        let secret = self.hidden_vcats()?;
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached("SELECT item, favorite_at FROM vod_pref WHERE kind = ?1 AND favorite_at IS NOT NULL ORDER BY favorite_at DESC, rowid DESC LIMIT 5000")
+            .map_err(db_err)?;
+        let rows = st.query_map([kind.code()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map_err(db_err)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (json, at) = r.map_err(db_err)?;
+            if let Some(it) = serde_json::from_str::<VodItem>(&json).ok().and_then(|i| sanitize_item(&i)) {
+                if !item_secret(&secret, &it) {
+                    out.push((at, it));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn vod_continue_at(&self, limit: u32) -> Result<Vec<(i64, VodResume)>, CoreError> {
+        let secret = self.hidden_vcats()?;
+        let db = self.lock();
+        let mut st = db
+            .prepare_cached(
+                "SELECT item, episode, position_ms, duration_ms, watched_at FROM vod_pref
+                 WHERE watched_at IS NOT NULL AND (
+                     (position_ms >= 30000 AND (duration_ms = 0 OR position_ms < duration_ms * 95 / 100))
+                     OR (episode IS NOT NULL AND position_ms = 0 AND duration_ms = 0))
+                 ORDER BY watched_at DESC, rowid DESC LIMIT 2000",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))
+            .map_err(db_err)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for r in rows {
+            let (item, ep, p, d, at) = r.map_err(db_err)?;
+            let Some(item) = serde_json::from_str::<VodItem>(&item).ok().and_then(|i| sanitize_item(&i)) else { continue };
+            if item_secret(&secret, &item) || !seen.insert((item.kind, item.id.clone())) {
+                continue;
+            }
+            let episode = ep.and_then(|e| serde_json::from_str::<Episode>(&e).ok()).and_then(|e| sanitize_episode(&e));
+            out.push((at, VodResume { item, episode, position_ms: p.max(0) as u64, duration_ms: d.max(0) as u64 }));
+            if out.len() >= limit.min(200) as usize {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn vod_order(&self, kind: VodKind, mut hidden: Vec<String>, sort: VodSort, count: u32) -> Result<Vec<OrderedItem>, CoreError> {
+        hidden.extend(self.hidden_vcats()?.iter().filter_map(|k| k.strip_prefix(vcat_prefix(kind))).map(String::from));
+        let hidden = serde_json::to_string(&hidden).map_err(|_| CoreError::InvalidUrl)?;
+        let db = self.lock_vod();
+        let mut st = db
+            .prepare_cached(&format!(
+                "SELECT i.id, {} FROM vitem i LEFT JOIN vcat c ON c.id = i.cat WHERE i.kind = ?1 AND {SHOWN} ORDER BY {} LIMIT ?3",
+                sort.keys(),
+                sort.order_by()
+            ))
+            .map_err(db_err)?;
+        let rows = st
+            .query_map(params![kind.code(), hidden, count], |r| Ok(OrderedItem { row: r.get(0)?, number: r.get(1)?, text: r.get(2)? }))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    pub(crate) fn vod_by_rows(&self, rows: &[i64]) -> Result<Vec<(i64, VodItem)>, CoreError> {
+        let db = self.lock_vod();
+        let mut st = db
+            .prepare_cached(&format!("SELECT {ITEM_COLUMNS} FROM vitem i LEFT JOIN vcat c ON c.id = i.cat WHERE i.id = ?1"))
+            .map_err(db_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            if let Some(it) = st.query_row([row], row_to_item).optional().map_err(db_err)? {
+                out.push((*row, fix_item(it)));
+            }
+        }
+        Ok(out)
+    }
+
     pub(crate) fn lock_vod(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.vod.lock().unwrap_or_else(|e| e.into_inner())
     }

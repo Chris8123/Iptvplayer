@@ -1,5 +1,7 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.app.PlaylistSource
+import de.iptvplayer.core.LibraryVisibility
 import de.iptvplayer.app.R
 import de.iptvplayer.app.str
 import android.app.Application
@@ -7,7 +9,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.iptvplayer.app.IptvApp
 import de.iptvplayer.core.CoreException
-import de.iptvplayer.core.GroupVisibility
 import de.iptvplayer.core.MovieDetails
 import de.iptvplayer.core.SeriesDetails
 import de.iptvplayer.core.StoreException
@@ -18,8 +19,6 @@ import de.iptvplayer.core.VodResume
 import de.iptvplayer.core.VodSort
 import de.iptvplayer.core.VodSummary
 import de.iptvplayer.core.searchMatches
-import de.iptvplayer.core.vodMovieDetails
-import de.iptvplayer.core.vodSeriesDetails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,7 +83,7 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     private var importJob: Job? = null
     private val itemsJobs = mutableMapOf<VodKind, Job>()
 
-    fun visibility(kind: VodKind): GroupVisibility = if (kind == VodKind.MOVIE) iptv.movieVisibility else iptv.seriesVisibility
+    fun visibility(kind: VodKind): LibraryVisibility = if (kind == VodKind.MOVIE) iptv.movieVisibility else iptv.seriesVisibility
 
     private fun update(kind: VodKind, change: (VodListState) -> VodListState) =
         _lists.update { it + (kind to change(it.getValue(kind))) }
@@ -113,19 +112,32 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
         _import.update { it.copy(checked = true) }
         val s = withContext(Dispatchers.IO) { runCatching { store.vodSummary() }.getOrNull() }
         _import.update { it.copy(summary = s) }
-        val ageH = s?.let { (System.currentTimeMillis() / 1000 - it.importedAtUnix.toLong()) / 3600 }
-
-        if (s == null || ageH == null || ageH >= VOD_MAX_AGE_HOURS || s.movies == 0u || s.series == 0u) refresh()
+        val stale = withContext(Dispatchers.IO) { iptv.sources.filter(::isStale) }
+        if (stale.isNotEmpty()) refresh(stale)
     }
 
-    fun refresh() {
+    private fun isStale(source: PlaylistSource): Boolean {
+        val s = runCatching { source.store.vodSummary() }.getOrNull() ?: return true
+        val ageH = (System.currentTimeMillis() / 1000 - s.importedAtUnix.toLong()) / 3600
+        return ageH >= VOD_MAX_AGE_HOURS || s.movies == 0u || s.series == 0u
+    }
+
+    private fun importAll(sources: List<PlaylistSource>) {
+        val errors = sources.mapNotNull { source ->
+            val url = source.url ?: return@mapNotNull null
+            try { source.store.importVod(url); null } catch (e: CoreException) { e }
+        }
+        if (errors.isNotEmpty() && errors.size == iptv.sources.size) throw errors.first()
+    }
+
+    fun refresh(sources: List<PlaylistSource> = iptv.sources) {
         if (importJob?.isActive == true) return
         importJob = viewModelScope.launch {
             _import.update { it.copy(loading = true, error = null) }
             try {
                 val s = withContext(Dispatchers.IO) {
-                    val url = iptv.playlistUrl() ?: return@withContext null
-                    store.importVod(url)
+                    importAll(sources)
+                    store.vodSummary()
                 }
                 _import.update { it.copy(loading = false, summary = s ?: it.summary) }
                 VodKind.entries.forEach { reloadCategories(it) }
@@ -222,11 +234,11 @@ class VodViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun movieDetails(id: String): Result<MovieDetails> = withContext(Dispatchers.IO) {
-        runCatching { vodMovieDetails(iptv.playlistUrl().orEmpty(), id) }
+        runCatching { store.movieDetails(id, iptv.originOf(id).second.orEmpty()) }
     }
 
     suspend fun seriesDetails(id: String): Result<SeriesDetails> = withContext(Dispatchers.IO) {
-        runCatching { vodSeriesDetails(iptv.playlistUrl().orEmpty(), id) }
+        runCatching { store.seriesDetails(id, iptv.originOf(id).second.orEmpty()) }
     }
 
     suspend fun isFavorite(item: VodItem): Boolean =

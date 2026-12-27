@@ -45,6 +45,11 @@ fn split_country(s: &str) -> (Option<String>, &str) {
 
 #[uniffi::export]
 pub fn display_name(raw: String) -> DisplayName {
+    if let Some((label, name)) = crate::library::split_label(&raw) {
+        let name = if name.is_empty() { crate::library::no_group() } else { name.to_string() };
+        let d = display_name(name);
+        return DisplayName { name: format!("{label} › {}", d.name), ..d };
+    }
     let raw: String = raw.chars().take(MAX_INPUT).collect();
     let (country, rest) = split_country(&raw);
     let mut words: Vec<&str> = rest.split_whitespace().collect();

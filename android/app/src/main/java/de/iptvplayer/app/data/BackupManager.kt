@@ -54,8 +54,8 @@ class BackupManager(private val app: IptvApp) {
         val activeId = reg.active()?.id
         val playlists = usable.mapNotNull { e ->
             val source = app.secureStore.loadPlaylistSource(e.id) ?: return@mapNotNull null
-            val data = if (activeId == e.id) app.playlistStore.exportUserData()
-            else PlaylistStore(File(app.dataDir(e.id), "playlist.db").path).use { it.exportUserData() }
+            val data = app.sources.firstOrNull { it.id == e.id }?.store?.exportUserData()
+                ?: PlaylistStore(File(app.dataDir(e.id), "playlist.db").path).use { it.exportUserData() }
             val dir = app.prefsDir(e.id)
             BackupPlaylist(
                 id = e.id,

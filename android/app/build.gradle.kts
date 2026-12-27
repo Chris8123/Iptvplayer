@@ -24,8 +24,8 @@ android {
 
         minSdk = 25
         targetSdk = 36
-        versionCode = 88
-        versionName = "0.25.0"
+        versionCode = 89
+        versionName = "0.26.0"
 
         ndk { abiFilters += buildAbis }
     }
