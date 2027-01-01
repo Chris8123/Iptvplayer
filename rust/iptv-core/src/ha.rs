@@ -147,7 +147,7 @@ pub struct HaState {
     pub duration_secs: Option<u32>,
 
     pub provider_ok: Option<bool>,
-    pub watch_minutes_today: u32,
+    pub watch_minutes_today: Option<u32>,
     pub favourite_channel: Option<String>,
 
     pub next_programme: Option<String>,
@@ -1380,7 +1380,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!((v["status"].as_str(), v["channel"].as_str(), v["volume"].as_u64()), (Some("idle"), Some("ARD"), Some(100)));
         assert!(v["provider"].is_null() && v["progress"].is_null() && v["logo"].is_null());
-        assert!(v["dropped_frames"].is_null() && v["reconnects"].is_null() && v["buffer"].is_null());
+        assert!(v["watch_minutes_today"].is_null() && v["dropped_frames"].is_null() && v["reconnects"].is_null() && v["buffer"].is_null());
         let s = state_json(&HaState {
             logo: Some("http://u:p@logo.example/a.png?token=geheim#x".into()),
             position_secs: Some(5000),

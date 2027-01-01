@@ -68,8 +68,9 @@ fn groups_stay_separate_and_channels_know_their_playlist() {
     assert_eq!(l.channel_by_url(b[0].url.clone()).unwrap().unwrap().name, "RTL HD");
 
     let d = crate::display::display_name(names[0].clone().unwrap());
-    assert_eq!((d.name.as_str(), d.country.as_deref()), ("ON › Sport", Some("DE")));
-    assert!(crate::display::display_name(names[1].clone().unwrap()).name.starts_with("ON › "));
+    assert_eq!((d.name.as_str(), d.country.as_deref()), ("Sport", Some("DE")));
+    let empty = crate::display::display_name(names[1].clone().unwrap());
+    assert_eq!((empty.name, empty.playlist.as_deref()), (no_group(), Some("ON")));
 }
 
 #[test]
@@ -318,4 +319,33 @@ fn pin_hides_protected_content_of_every_playlist() {
     assert_eq!(pin_unlock("1234".into()), PinOutcome::Ok);
     assert_eq!(l.favorites().unwrap().len(), 1);
     assert_eq!(pin_remove("1234".into()), PinOutcome::Ok);
+}
+
+#[test]
+fn standby_comes_from_another_playlist_and_respects_pin_and_hidden_groups() {
+    use crate::pin::{pin_remove, pin_set, PinOutcome};
+    let _guard = crate::pin::test_lock();
+    let f = Fixture::new("standby");
+    crate::pin::test_reset(&f.dir.join("pin.json").to_string_lossy());
+    let l = f.open(["ON", "Zwei"], true);
+    let rtl = "1|http://a.example/1.ts".to_string();
+    assert_eq!(urls(&l.standby_channels(rtl.clone(), vec![]).unwrap()), ["2|http://same.example/x.ts"]);
+    assert!(l.standby_channels("1|http://same.example/x.ts".into(), vec![]).unwrap().is_empty());
+    assert!(l.standby_channels(rtl.clone(), vec![join("Zwei", "DE| Sport")]).unwrap().is_empty());
+    assert_eq!(l.standby_channels(rtl.clone(), vec![join("ON", "DE| Sport")]).unwrap().len(), 1);
+    assert!(f.open(["ON", "Zwei"], false).standby_channels("http://a.example/1.ts".into(), vec![]).unwrap().is_empty());
+    assert!(l.standby_channels("http://a.example/1.ts".into(), vec![]).is_err());
+    assert_eq!(pin_set("1234".into(), None), PinOutcome::Ok);
+    assert!(f.stores[1].set_channel_protected("http://same.example/x.ts".into(), true).unwrap());
+    assert!(l.standby_channels(rtl, vec![]).unwrap().is_empty());
+    assert_eq!(pin_remove("1234".into()), PinOutcome::Ok);
+}
+
+#[test]
+fn playlist_is_told_apart_from_the_group_name() {
+    let d = crate::display::display_name(join("wohnzimmer", "VOD | German Netflix"));
+    assert_eq!((d.playlist.as_deref(), d.name.as_str(), d.country.as_deref()), (Some("wohnzimmer"), "German Netflix", Some("VOD")));
+    assert_eq!(plain_group(join("ON", "DE| Sport")), "DE| Sport");
+    assert_eq!(plain_group(join("ON", "")), no_group());
+    assert_eq!(plain_group("DE| Sport".into()), "DE| Sport");
 }

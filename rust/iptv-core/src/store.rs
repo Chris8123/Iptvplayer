@@ -803,34 +803,10 @@ impl PlaylistStore {
         if key.is_empty() {
             return Ok(Vec::new());
         }
-        let hidden = serde_json::to_string(&hidden).map_err(|_| CoreError::InvalidUrl)?;
-        let limit = limit.min(500) as usize;
-        let visible = self.visible_sql();
-        let db = self.lock();
-        let (mut first, mut other) = (Vec::new(), Vec::new());
-        {
-            let mut st = db
-                .prepare_cached(&format!(
-                    "SELECT c.id, c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id
-                     WHERE COALESCE(g.name, '') NOT IN (SELECT value FROM json_each(?1)) AND {visible} ORDER BY g.id, c.id"
-                ))
-                .map_err(db_err)?;
-            let mut rows = st.query([hidden]).map_err(db_err)?;
-            while let Some(row) = rows.next().map_err(db_err)? {
-                let name = crate::display::search_key(row.get_ref(1).map_err(db_err)?.as_str().unwrap_or_default());
-                let list = if name.starts_with(&key) { &mut first } else if name.contains(&key) { &mut other } else { continue };
-                if list.len() < limit {
-                    list.push(row.get::<_, i64>(0).map_err(db_err)?);
-                }
-            }
-        }
-        let mut st = db
-            .prepare_cached(
-                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
-                 FROM channel c JOIN grp g ON g.id = c.grp WHERE c.id = ?1",
-            )
-            .map_err(db_err)?;
-        first.into_iter().chain(other).take(limit).map(|id| st.query_row([id], channel_row).map_err(db_err)).collect()
+        self.pick_channels(&hidden, limit.min(500) as usize, |name| {
+            let name = crate::display::search_key(name);
+            name.contains(&key).then(|| name.starts_with(&key))
+        })
     }
 
     pub fn locate_number(&self, number: u32, groups: Vec<Option<String>>, counts: Vec<u32>) -> Result<Option<ChannelPosition>, CoreError> {
@@ -1160,6 +1136,39 @@ struct EpgWanted {
 }
 
 impl PlaylistStore {
+    pub(crate) fn pick_channels(&self, hidden: &[String], limit: usize, rank: impl Fn(&str) -> Option<bool>) -> Result<Vec<Channel>, CoreError> {
+        let hidden = serde_json::to_string(hidden).map_err(|_| CoreError::InvalidUrl)?;
+        let visible = self.visible_sql();
+        let db = self.lock();
+        let (mut first, mut other) = (Vec::new(), Vec::new());
+        {
+            let mut st = db
+                .prepare_cached(&format!(
+                    "SELECT c.id, c.name FROM grp g CROSS JOIN channel c ON c.grp = g.id
+                     WHERE COALESCE(g.name, '') NOT IN (SELECT value FROM json_each(?1)) AND {visible} ORDER BY g.id, c.id"
+                ))
+                .map_err(db_err)?;
+            let mut rows = st.query([hidden]).map_err(db_err)?;
+            while let Some(row) = rows.next().map_err(db_err)? {
+                let list = match rank(row.get_ref(1).map_err(db_err)?.as_str().unwrap_or_default()) {
+                    Some(true) => &mut first,
+                    Some(false) => &mut other,
+                    None => continue,
+                };
+                if list.len() < limit {
+                    list.push(row.get::<_, i64>(0).map_err(db_err)?);
+                }
+            }
+        }
+        let mut st = db
+            .prepare_cached(
+                "SELECT c.name, c.url, g.name, c.tvg_id, c.tvg_name, c.logo, c.user_agent, c.referrer, c.number
+                 FROM channel c JOIN grp g ON g.id = c.grp WHERE c.id = ?1",
+            )
+            .map_err(db_err)?;
+        first.into_iter().chain(other).take(limit).map(|id| st.query_row([id], channel_row).map_err(db_err)).collect()
+    }
+
     pub(crate) fn find_ranked(&self, query: &str, groups: &[Option<String>]) -> Result<Option<(u8, ChannelPosition)>, CoreError> {
         let q = crate::display::epg_name_key(&crate::sanitize::clean_text(query, 100));
         if q.is_empty() {

@@ -1,5 +1,11 @@
 package de.iptvplayer.app.ui
 
+import de.iptvplayer.core.plainGroup
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.runtime.key
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
@@ -533,13 +539,45 @@ internal fun FocusRow(
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(if (highlighted) AppColors.accent else Color.Transparent))
         Row(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            content()
+            CompositionLocalProvider(LocalRowFocused provides focused) { content() }
         }
     }
 }
 
+private val LocalRowFocused = compositionLocalOf { false }
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RowText(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, fontWeight: FontWeight? = null) {
+    val scroll = if (LocalRowFocused.current) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 800) else Modifier
+    Text(text, modifier.then(scroll), color = color, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun PlaylistHeading(name: String) {
+    Row(Modifier.fillMaxWidth().padding(start = 13.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = AppColors.accent,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        HorizontalDivider(Modifier.weight(1f).padding(start = 10.dp), color = AppColors.textDim.copy(alpha = 0.3f))
+    }
+}
+
+private fun playlistOf(group: String?): String? = group?.let { cachedDisplayName(it).playlist }
+
+internal fun <T> playlistHeadings(list: List<T>, group: (T) -> String?): List<String?> {
+    var last: String? = null
+    return list.map { e -> playlistOf(group(e)).let { p -> p.takeIf { it != last }.also { last = p } } }
+}
+
+internal fun <T> LazyListScope.itemsByPlaylist(list: List<T>, headings: List<String?>, key: (T) -> String, row: @Composable (T) -> Unit) {
+    list.forEachIndexed { i, e ->
+        headings[i]?.let { name -> item(key = "playlist|" + key(e)) { PlaylistHeading(name) } }
+        item(key = key(e)) { row(e) }
+    }
+}
+
 private fun displayGroup(g: LineupGroup): DisplayName =
-    if (g.special) DisplayName(g.title, null, emptyList()) else cachedDisplayName(g.name ?: NO_GROUP)
+    if (g.special) DisplayName(g.title, null, emptyList(), null) else cachedDisplayName(g.name ?: NO_GROUP)
 
 @Composable
 internal fun Chip(text: String, color: Color = AppColors.textDim) {
@@ -554,14 +592,15 @@ internal fun Chip(text: String, color: Color = AppColors.textDim) {
 private fun GroupList(groups: List<LineupGroup>, selected: LineupGroup?, modifier: Modifier, onSelect: (LineupGroup) -> Unit) {
     val listState = rememberLazyListState()
     val selectedIndex = groups.indexOf(selected)
-    LaunchedEffect(Unit) { if (selectedIndex > 3) listState.scrollToItem(selectedIndex - 3) }
+    val headings = remember(groups) { playlistHeadings(groups) { it.name } }
+    LaunchedEffect(Unit) { if (selectedIndex > 3) listState.scrollToItem(selectedIndex - 3 + headings.take(selectedIndex - 2).count { it != null }) }
     LazyColumn(modifier, state = listState) {
-        items(groups, key = { it.key() }) { g ->
+        itemsByPlaylist(groups, headings, { it.key() }) { g ->
             val dn = remember(g.name, g.favorites, g.recent) { displayGroup(g) }
             FocusRow(onClick = { onSelect(g) }, highlighted = g == selected) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        dn.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    RowText(
+                        dn.name, Modifier.weight(1f, fill = false),
                         color = if (g == selected) AppColors.accent else AppColors.text,
                         fontWeight = if (g == selected) FontWeight.SemiBold else FontWeight.Normal,
                     )
@@ -692,13 +731,14 @@ internal fun GroupEditor(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(vertical = 4.dp),
         )
+        val headings = remember(matches) { playlistHeadings(matches) { it.name } }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(matches, key = { groupKey(it.name) }) { g ->
+            itemsByPlaylist(matches, headings, { groupKey(it.name) }) { g ->
                 val visible = groupKey(g.name) !in hidden
                 FocusRow(onClick = { onSetHidden(listOf(g.name), visible) }) {
                     Checkbox(checked = visible, onCheckedChange = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(g.name ?: NO_GROUP, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RowText(remember(g.name) { g.name?.let(::plainGroup) ?: NO_GROUP }, Modifier.weight(1f))
                     Text("${g.channelCount}", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -986,6 +1026,10 @@ internal fun SettingsScreen(state: UiState.Ready, vm: MainViewModel, vodVm: VodV
                         str(R.string.play_last_channel_on_start),
                         if (resumeLast) str(R.string.on_the_app_starts_with) else str(R.string.off_the_app_starts_in),
                     ) { vm.toggleResumeLastChannel() }
+                    if (playlists.size > 1) {
+                        val standby by vm.standby.collectAsStateWithLifecycle()
+                        SettingsEntry(str(R.string.standby_channel), str(if (!standby) R.string.standby_off else if (showsAll) R.string.standby_on else R.string.standby_needs_all)) { vm.toggleStandby() }
+                    }
                 }
                 "epg" -> EpgStatus(epg, onReload = { vm.loadEpg() }, vm = vm, headModifier = Modifier.focusRequester(first))
                 "vod" -> SettingsEntry(

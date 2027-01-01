@@ -123,6 +123,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val standby = MutableStateFlow(iptv.standby)
+
+    fun toggleStandby() {
+        iptv.standby = !standby.value
+        standby.value = iptv.standby
+    }
+
     val pinIsSet = MutableStateFlow(false)
 
     val pinIsUnlocked = MutableStateFlow(false)

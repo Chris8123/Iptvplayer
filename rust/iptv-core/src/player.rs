@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use crate::lang::t;
 use url::Url;
 
@@ -166,6 +168,47 @@ pub fn effective_audio_delay(channel_ms: i32, global: crate::store::GlobalAudioD
     clamp_audio_delay(if global.enabled { global.ms } else { channel_ms })
 }
 
+const STANDBY_DOWN_MS: u64 = 12_000;
+const STANDBY_DROPS: usize = 3;
+const STANDBY_DROPS_WITHIN_MS: u64 = 90_000;
+
+#[derive(Default)]
+struct StandbyState {
+    down_since: Option<u64>,
+    drops: Vec<u64>,
+}
+
+#[derive(Default, uniffi::Object)]
+pub struct StandbyWatch {
+    state: Mutex<StandbyState>,
+}
+
+#[uniffi::export]
+impl StandbyWatch {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&self) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = StandbyState::default();
+    }
+
+    pub fn tick(&self, playing: bool, failed: bool, now_ms: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if playing {
+            s.down_since = None;
+            return false;
+        }
+        if s.down_since.is_none() {
+            s.drops.retain(|t| now_ms.saturating_sub(*t) < STANDBY_DROPS_WITHIN_MS);
+            s.drops.push(now_ms);
+        }
+        let since = *s.down_since.get_or_insert(now_ms);
+        failed || now_ms.saturating_sub(since) >= STANDBY_DOWN_MS || s.drops.len() > STANDBY_DROPS
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +362,23 @@ mod tests {
         assert_eq!(clamp_audio_delay(i32::MIN), -MAX_AUDIO_DELAY_MS);
         assert_eq!(clamp_audio_delay(120), 120);
         assert_eq!(clamp_audio_delay(i32::MAX), MAX_AUDIO_DELAY_MS);
+    }
+
+    #[test]
+    fn standby_waits_for_real_trouble() {
+        let w = StandbyWatch::new();
+        assert!(!w.tick(false, false, 0) && !w.tick(false, false, 11_000) && w.tick(false, false, 12_000));
+        w.reset();
+        assert!(w.tick(false, true, 20_000));
+        w.reset();
+        for i in 0..4u64 {
+            assert_eq!(w.tick(false, false, 100_000 + i * 10_000), i == 3);
+            assert!(!w.tick(true, false, 105_000 + i * 10_000));
+        }
+        w.reset();
+        for i in 0..10u64 {
+            assert!(!w.tick(false, false, 200_000 + i * 60_000) && !w.tick(true, false, 205_000 + i * 60_000));
+        }
+        assert!(!w.tick(false, false, 50));
     }
 }

@@ -84,6 +84,10 @@ class IptvApp : Application() {
 
     val showAll: Boolean get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("all_playlists", false)
 
+    var standby: Boolean
+        get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("standby", false)
+        set(on) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("standby", on).apply() }
+
     fun setShowAll(on: Boolean) = synchronized(this) {
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("all_playlists", on).commit()
         session = openSession(playlists.active()?.id)

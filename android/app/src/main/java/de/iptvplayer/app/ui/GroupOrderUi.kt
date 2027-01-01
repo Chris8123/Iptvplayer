@@ -126,7 +126,7 @@ private fun OrderRow(g: Group, position: Int, isMoving: Boolean, keyboard: Boole
     val key = groupKey(g.name)
     FocusRow(onClick = onSelect, onLongClick = onSelect, highlighted = isMoving) {
         Text("$position", Modifier.width(44.dp), style = MaterialTheme.typography.labelMedium, color = AppColors.textDim)
-        Text(g.name ?: NO_GROUP, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        RowText(g.name ?: NO_GROUP, Modifier.weight(1f),
             color = if (isMoving) AppColors.accent else AppColors.text)
         Text("${g.channelCount}", style = MaterialTheme.typography.bodySmall, color = AppColors.textDim)
         if (isMoving && keyboard) {

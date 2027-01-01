@@ -11,6 +11,8 @@ pub struct DisplayName {
     pub country: Option<String>,
 
     pub tags: Vec<String>,
+
+    pub playlist: Option<String>,
 }
 
 fn is_country(s: &str) -> bool {
@@ -48,7 +50,7 @@ pub fn display_name(raw: String) -> DisplayName {
     if let Some((label, name)) = crate::library::split_label(&raw) {
         let name = if name.is_empty() { crate::library::no_group() } else { name.to_string() };
         let d = display_name(name);
-        return DisplayName { name: format!("{label} › {}", d.name), ..d };
+        return DisplayName { playlist: Some(label.to_string()), ..d };
     }
     let raw: String = raw.chars().take(MAX_INPUT).collect();
     let (country, rest) = split_country(&raw);
@@ -67,9 +69,9 @@ pub fn display_name(raw: String) -> DisplayName {
     }
     let name = pretty_case(words.join(" ").trim_end_matches([' ', '-', '|', ':']));
     if name.is_empty() {
-        return DisplayName { name: raw.trim().to_string(), country: None, tags: Vec::new() };
+        return DisplayName { name: raw.trim().to_string(), country: None, tags: Vec::new(), playlist: None };
     }
-    DisplayName { name, country, tags }
+    DisplayName { name, country, tags, playlist: None }
 }
 
 const SMALL_WORDS: &[&str] = &["und", "der", "die", "das", "den", "dem", "des", "für", "von", "mit", "im", "am", "in", "auf", "zu", "and", "of", "the"];
@@ -152,7 +154,7 @@ pub fn vod_display_name(raw: String) -> DisplayName {
     let name = if rest.name.is_empty() { raw.trim().to_string() } else { rest.name };
     tags.extend(rest.tags);
     tags.dedup();
-    DisplayName { name, country: country.or(rest.country), tags }
+    DisplayName { name, country: country.or(rest.country), tags, playlist: None }
 }
 
 pub fn episode_title(raw: &str, number: u32) -> String {
@@ -185,6 +187,27 @@ pub fn is_separator(name: &str) -> bool {
     let Some(first) = chars.next() else { return false };
     matches!(first, '#' | '=' | '*' | '-' | '~' | '_' | '•' | '★' | '▬' | '█')
         && t.chars().take_while(|&c| c == first).count() >= 3
+}
+
+const SMALL_CAPS: [(char, char); 22] = [
+    ('ᴀ', 'A'), ('ʙ', 'B'), ('ᴄ', 'C'), ('ᴅ', 'D'), ('ᴇ', 'E'), ('ꜰ', 'F'), ('ɢ', 'G'), ('ʜ', 'H'), ('ɪ', 'I'), ('ᴊ', 'J'), ('ᴋ', 'K'),
+    ('ʟ', 'L'), ('ᴍ', 'M'), ('ɴ', 'N'), ('ᴏ', 'O'), ('ᴘ', 'P'), ('ʀ', 'R'), ('ꜱ', 'S'), ('ᴛ', 'T'), ('ᴜ', 'U'), ('ᴠ', 'V'), ('ᴡ', 'W'),
+];
+
+pub(crate) struct StandbyKey {
+    name: String,
+    country: Option<String>,
+}
+
+impl StandbyKey {
+    pub(crate) fn new(raw: &str) -> Self {
+        let plain: String = raw.chars().take(MAX_INPUT).map(|c| SMALL_CAPS.iter().find(|(s, _)| *s == c).map_or(c, |p| p.1)).collect();
+        Self { name: epg_name_key(&plain), country: display_name(plain).country }
+    }
+
+    pub(crate) fn same_channel(&self, other: &Self) -> bool {
+        !self.name.is_empty() && self.name == other.name && (self.country.is_none() || other.country.is_none() || self.country == other.country)
+    }
 }
 
 pub fn epg_name_key(raw: &str) -> String {
@@ -314,11 +337,22 @@ mod tests {
     }
 
     #[test]
+    fn standby_keys_need_the_same_channel() {
+        let same = |a: &str, b: &str| StandbyKey::new(a).same_channel(&StandbyKey::new(b));
+        for (a, b) in [("SAT.1", "DE: SAT.1 FHD"), ("Prosieben", "PROSIEBEN ʀᴀᴡ"), ("PROSIEBEN ʜᴅ", "|DE| PRO 7 HD"), ("Kabel Eins", "KABEL 1")] {
+            assert!(same(a, b), "{a} / {b}");
+        }
+        for (a, b) in [("SAT.1", "SAT.1 Gold"), ("Prosieben", "Prosieben FUN"), ("DE: Sport 1", "TR: Sport 1"), ("###", "***"), ("", "")] {
+            assert!(!same(a, b), "{a} / {b}");
+        }
+    }
+
+    #[test]
     fn splits_country_and_quality() {
-        assert_eq!(d("DE - SKY NATURE 4K"), DisplayName { name: "Sky Nature".into(), country: Some("DE".into()), tags: vec!["4K".into()] });
-        assert_eq!(d("|DE| 4K+ PAKET"), DisplayName { name: "4K+ Paket".into(), country: Some("DE".into()), tags: vec![] });
+        assert_eq!(d("DE - SKY NATURE 4K"), DisplayName { name: "Sky Nature".into(), country: Some("DE".into()), tags: vec!["4K".into()], playlist: None });
+        assert_eq!(d("|DE| 4K+ PAKET"), DisplayName { name: "4K+ Paket".into(), country: Some("DE".into()), tags: vec![], playlist: None });
         assert_eq!(d("DE| ALLGEMEINES").name, "Allgemeines");
-        assert_eq!(d("[UK] BBC One HD (HEVC)"), DisplayName { name: "BBC One".into(), country: Some("UK".into()), tags: vec!["HD".into(), "HEVC".into()] });
+        assert_eq!(d("[UK] BBC One HD (HEVC)"), DisplayName { name: "BBC One".into(), country: Some("UK".into()), tags: vec!["HD".into(), "HEVC".into()], playlist: None });
         assert_eq!(d("DE: Das Erste UHD").tags, vec!["UHD"]);
         assert_eq!(d("Das Erste").country, None);
     }
@@ -331,7 +365,7 @@ mod tests {
         assert_eq!(d("ZDF").name, "ZDF");
         assert_eq!(d("ARD-alpha").name, "ARD-alpha");
         assert_eq!(d("ProSieben").name, "ProSieben");
-        assert_eq!(d("|DE"), DisplayName { name: "|DE".into(), country: None, tags: vec![] });
+        assert_eq!(d("|DE"), DisplayName { name: "|DE".into(), country: None, tags: vec![], playlist: None });
     }
 
     #[test]

@@ -301,7 +301,7 @@ private fun categoryTitle(key: String) = when (key) {
     VOD_CONTINUE -> str(R.string.continue_watching)
     VOD_FAVORITES -> str(R.string.watchlist)
     VOD_ALL -> str(R.string.all)
-    else -> cachedDisplayName(key).name
+    else -> cachedDisplayName(key).full
 }
 
 @Composable
@@ -320,16 +320,17 @@ internal fun SearchField(query: String, label: String, onChange: (String) -> Uni
 
 @Composable
 private fun CategoryList(cats: List<de.iptvplayer.core.VodCategory>, selected: String, modifier: Modifier, onSelect: (String) -> Unit) {
+    val headings = remember(cats) { playlistHeadings(cats) { it.name } }
     LazyColumn(modifier) {
         item { FocusRow(onClick = { onSelect(VOD_CONTINUE) }, highlighted = selected == VOD_CONTINUE) { Text(str(R.string.continue_watching_2), Modifier.weight(1f)) } }
         item { FocusRow(onClick = { onSelect(VOD_FAVORITES) }, highlighted = selected == VOD_FAVORITES) { Text(str(R.string.watchlist_2), Modifier.weight(1f)) } }
         item { FocusRow(onClick = { onSelect(VOD_ALL) }, highlighted = selected == VOD_ALL) { Text(str(R.string.all), Modifier.weight(1f)) } }
-        items(cats, key = { "c|" + it.name }) { c ->
+        itemsByPlaylist(cats, headings, { "c|" + it.name }) { c ->
             val dn = remember(c.name) { cachedDisplayName(c.name) }
             FocusRow(onClick = { onSelect(c.name) }, highlighted = selected == c.name) {
-                Text(dn.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                RowText(dn.name, Modifier.weight(1f),
                     color = if (selected == c.name) AppColors.accent else AppColors.text)
-                dn.country?.let { Chip(it) }
+                dn.country?.takeIf { it != "VOD" }?.let { Chip(it) }
                 Text("${c.count}", style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, modifier = Modifier.padding(start = 8.dp))
             }
         }
@@ -405,7 +406,7 @@ private fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = 
         if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall, color = AppColors.textDim, maxLines = 1)
         category?.let { c ->
             val d = remember(c) { cachedDisplayName(c) }
-            Text("📁 " + listOfNotNull(d.country, d.name).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+            Text("📁 " + listOfNotNull(d.country.takeIf { it != "VOD" }, d.full).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
                 color = AppColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
-use crate::display::search_key;
+use crate::display::{display_name, search_key, StandbyKey};
 use crate::epg::Programme;
 use crate::groups::{GroupVisibility, StoreError};
 use crate::lang::t;
@@ -22,6 +22,7 @@ use crate::{Channel, CoreError, Group};
 
 const JOINER: char = '\u{2060}';
 const SEPARATOR: &str = " ›\u{2060} ";
+const MAX_STANDBY: usize = 3;
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_GROUPS: usize = 100_000;
 
@@ -116,6 +117,15 @@ fn join(label: &str, name: &str) -> String {
 
 pub(crate) fn split_label(name: &str) -> Option<(&str, &str)> {
     name.split_once(SEPARATOR)
+}
+
+#[uniffi::export]
+pub fn plain_group(name: String) -> String {
+    match split_label(&name) {
+        Some((_, "")) => no_group(),
+        Some((_, raw)) => raw.to_string(),
+        None => name,
+    }
 }
 
 pub(crate) fn no_group() -> String {
@@ -624,6 +634,23 @@ impl PlaylistLibrary {
         let key: String = search_key(&query).chars().take(64).collect();
         all.sort_by_key(|c| !search_key(&c.name).starts_with(&key));
         all.truncate(limit as usize);
+        Ok(all)
+    }
+
+    pub fn standby_channels(&self, url: String, hidden: Vec<String>) -> Result<Vec<Channel>, CoreError> {
+        let (owner, raw) = self.owner(&url)?;
+        let Some(channel) = owner.store.channel_by_url(raw.to_string())?.filter(|_| self.combined) else { return Ok(Vec::new()) };
+        let key = StandbyKey::new(&channel.name);
+        let tags = display_name(channel.name.clone()).tags;
+        let open = !owner.store.channel_protected(raw.to_string());
+        let mut all = Vec::new();
+        for (i, m) in self.members.iter().enumerate().filter(|(_, m)| m.id != owner.id) {
+            let found = m.store.pick_channels(&self.own_names(i, &hidden), MAX_STANDBY, |name| {
+                key.same_channel(&StandbyKey::new(name)).then(|| display_name(name.to_string()).tags == tags)
+            })?;
+            all.extend(self.shown_channels(m, found.into_iter().filter(|c| !open || !m.store.channel_protected(c.url.clone())).collect()));
+        }
+        all.truncate(MAX_STANDBY);
         Ok(all)
     }
 

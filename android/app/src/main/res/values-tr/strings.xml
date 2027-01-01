@@ -580,4 +580,9 @@
     <string name="show_all_playlists">Tüm oynatma listelerini birlikte göster</string>
     <string name="show_all_on">Açık · ortak favoriler, ayrı gruplar</string>
     <string name="show_all_off">Kapalı · yalnızca etkin liste</string>
+    <string name="standby_channel">Kanal takılınca otomatik geç</string>
+    <string name="standby_on">Açık · aynı kanalı başka bir listeden kullanır</string>
+    <string name="standby_off">Kapalı · aynı kanalı denemeye devam eder</string>
+    <string name="standby_needs_all">Açık · yalnızca “Tüm oynatma listeleri” ile çalışır</string>
+    <string name="standby_switched">%1$s takılıyor, şimdi %2$s üzerinden</string>
 </resources>

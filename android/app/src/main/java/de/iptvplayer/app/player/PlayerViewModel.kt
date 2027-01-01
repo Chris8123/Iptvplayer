@@ -1,5 +1,7 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.ui.full
+import de.iptvplayer.core.StandbyWatch
 import de.iptvplayer.core.TimeshiftStatus
 import android.os.SystemClock
 import de.iptvplayer.app.R
@@ -50,7 +52,7 @@ data class LineupGroup(val name: String?, val count: Int, val favorites: Boolean
 }
 
 val LineupGroup.title: String
-    get() = if (favorites) str(R.string.favourites) else if (recent) str(R.string.recently_watched) else name?.let { if (it.endsWith(" ")) cachedDisplayName(it).name else it } ?: str(R.string.no_group)
+    get() = if (favorites) str(R.string.favourites) else if (recent) str(R.string.recently_watched) else name?.let { if (it.endsWith(" ")) cachedDisplayName(it).full else it } ?: str(R.string.no_group)
 
 enum class Overlay { NONE, INFO, INFO_FULL, BANNER, LIST, MENU, AUDIO, SUBTITLES, GUIDE }
 
@@ -100,6 +102,8 @@ data class PlayerUi(
     val nextUpDismissed: Boolean = false,
 
     val timeshift: TimeshiftUi? = null,
+
+    val standby: Channel? = null,
 ) {
     val channel: Channel? get() = channels.getOrNull(index)
     val group: LineupGroup? get() = lineup.getOrNull(groupIndex)
@@ -129,11 +133,13 @@ private const val RECENT_AFTER_MS = 10_000L
 private const val FAST_ZAP_MS = 250L
 private const val ZAP_NEIGHBOURS = 5
 private const val LIST_MARGIN = 12
+private const val STANDBY_RETRY_MS = 10 * 60_000L
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val iptv = app as IptvApp
     private val store get() = iptv.playlistStore
+    private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
 
     init {
         viewModelScope.launch(Dispatchers.IO) { java.io.File(app.cacheDir, "timeshift").deleteRecursively() }
@@ -256,7 +262,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pauseLive() {
         val s = _ui.value
-        val ch = s.channel ?: return
+        val ch = s.standby ?: s.channel ?: return
         val engine = _engine.value ?: return
         if (s.vod != null) return
         val ts = s.timeshift
@@ -588,11 +594,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     groupIndex = groupIndex, channels = channels, index = idx, prefs = prefs,
                     channelProtected = isProtected, canProtect = canProtect, archived = archived,
                     listGroupIndex = groupIndex, listChannels = channels,
-                    overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = message, paused = false,
+                    overlay = if (it.overlay == Overlay.LIST) Overlay.LIST else Overlay.INFO, message = message, paused = false, standby = null,
                 )
             }
             refreshNowNext()
             if (settleMs > 0) delay(settleMs)
+            launch { watchStandby(ch) }
             playChannel(ch, prefs, g.favorites)
         }
     }
@@ -600,6 +607,45 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun prepare(url: String, userAgent: String?, referrer: String?) = withContext(Dispatchers.IO) {
         val (stream, playlist) = iptv.originOf(url)
         prepareStream(stream, playlist.orEmpty(), userAgent, referrer)
+    }
+
+    private suspend fun watchStandby(ch: Channel) {
+        if (!store.isCombined()) return
+        val watch = StandbyWatch()
+        var left: List<Channel>? = null
+        var triedAtMs = 0L
+        while (true) {
+            delay(1_000)
+            val s = _ui.value
+            val engine = _engine.value ?: return
+            if (s.vod != null) return
+            val offline = connectivity?.activeNetwork == null
+            if (!iptv.standby || s.paused || s.timeshift != null || s.engine.status == EngineStatus.IDLE || offline) {
+                watch.reset()
+                continue
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            val playing = s.engine.status == EngineStatus.PLAYING && engine.player.playbackState == Player.STATE_READY
+            if (!watch.tick(playing, s.engine.status == EngineStatus.FAILED, now.toULong())) continue
+            watch.reset()
+            if (left == null || now - triedAtMs > STANDBY_RETRY_MS) left = standbyFor(ch, s.standby)
+            triedAtMs = now
+            val next = left.firstOrNull() ?: continue
+            left = left.drop(1)
+            val src = try { prepare(next.url, next.userAgent, next.referrer) } catch (_: CoreException) { continue }
+            engine.play(src)
+            val via = next.group?.let { cachedDisplayName(it).playlist }.orEmpty()
+            _ui.update { it.copy(standby = next.takeIf { n -> n.url != ch.url }, message = str(R.string.standby_switched, cachedDisplayName(ch.name).name, via)) }
+        }
+    }
+
+    private suspend fun standbyFor(ch: Channel, current: Channel?): List<Channel> = withContext(Dispatchers.IO) {
+        val others = runCatching { store.standbyChannels(ch.url, iptv.groupVisibility.hiddenGroups()) }.getOrDefault(emptyList())
+        when {
+            others.isEmpty() -> others
+            current == null -> others + ch
+            else -> listOf(ch) + others.filter { it.url != current.url }
+        }
     }
 
     private suspend fun playChannel(ch: Channel, prefs: ChannelPrefs, fromFavorites: Boolean) {

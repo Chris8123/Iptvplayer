@@ -582,4 +582,9 @@ Copy it from there with a file manager or over USB.</string>
     <string name="show_all_playlists">Show all playlists together</string>
     <string name="show_all_on">On · shared favourites, groups separate</string>
     <string name="show_all_off">Off · only the active playlist</string>
+    <string name="standby_channel">Switch automatically when a channel fails</string>
+    <string name="standby_on">On · uses the same channel from another playlist</string>
+    <string name="standby_off">Off · keeps trying the same channel</string>
+    <string name="standby_needs_all">On · only works with “All playlists”</string>
+    <string name="standby_switched">%1$s keeps stalling, now playing via %2$s</string>
 </resources>

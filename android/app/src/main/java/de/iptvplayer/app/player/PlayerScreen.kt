@@ -1,5 +1,6 @@
 package de.iptvplayer.app.player
 
+import de.iptvplayer.app.ui.full
 import de.iptvplayer.app.ui.successPulse
 import de.iptvplayer.app.ui.pressScale
 import de.iptvplayer.app.ui.panelExit
@@ -139,7 +140,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     val pip by vm.pictureInPicture.collectAsStateWithLifecycle()
 
     FullscreenEffect(isTv)
-    MatchFrameRate(engine?.player, ui.vod?.url ?: ui.channel?.url, isTv && ui.settings.matchFrameRate)
+    MatchFrameRate(engine?.player, ui.vod?.url ?: (ui.standby ?: ui.channel)?.url, isTv && ui.settings.matchFrameRate)
     LifecycleEffect(vm)
 
     BackHandler {
@@ -611,7 +612,7 @@ private fun InfoBar(ui: PlayerUi, engine: PlayerEngine?, isTv: Boolean, vm: Play
                     Text(str(R.string.min_left, hhmm(p.start), hhmm(p.stop), p.title, ((p.stop - now) / 60).coerceAtLeast(0)),
                         color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text(ui.group?.let { if (it.special || it.name == null) it.title else cachedDisplayName(it.name).name }.orEmpty(),
+                    Text(ui.group?.let { if (it.special || it.name == null) it.title else cachedDisplayName(it.name).full }.orEmpty(),
                         color = Color.LightGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

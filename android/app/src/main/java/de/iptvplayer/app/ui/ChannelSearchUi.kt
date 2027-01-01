@@ -47,7 +47,7 @@ internal fun ChannelSearch(vm: MainViewModel, onPlay: (Channel) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(name.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            c.group?.let { cachedDisplayName(it).name } ?: NO_GROUP,
+                            c.group?.let { cachedDisplayName(it).full } ?: NO_GROUP,
                             style = MaterialTheme.typography.bodySmall, color = AppColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }

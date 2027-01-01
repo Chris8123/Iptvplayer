@@ -580,4 +580,9 @@
     <string name="show_all_playlists">Показывать все плейлисты вместе</string>
     <string name="show_all_on">Вкл. · общее избранное, группы раздельно</string>
     <string name="show_all_off">Выкл. · только активный плейлист</string>
+    <string name="standby_channel">Переключать автоматически при сбоях</string>
+    <string name="standby_on">Вкл. · берёт тот же канал из другого плейлиста</string>
+    <string name="standby_off">Выкл. · продолжает пробовать тот же канал</string>
+    <string name="standby_needs_all">Вкл. · работает только с «Все плейлисты»</string>
+    <string name="standby_switched">%1$s зависает, теперь через %2$s</string>
 </resources>

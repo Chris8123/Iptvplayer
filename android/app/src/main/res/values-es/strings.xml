@@ -580,4 +580,9 @@
     <string name="show_all_playlists">Mostrar todas las listas juntas</string>
     <string name="show_all_on">Activado · favoritos comunes, grupos separados</string>
     <string name="show_all_off">Desactivado · solo la lista activa</string>
+    <string name="standby_channel">Cambiar automáticamente si falla un canal</string>
+    <string name="standby_on">Activado · usa el mismo canal de otra lista</string>
+    <string name="standby_off">Desactivado · sigue intentando el mismo canal</string>
+    <string name="standby_needs_all">Activado · solo con «Todas las listas»</string>
+    <string name="standby_switched">%1$s falla, ahora se ve por %2$s</string>
 </resources>

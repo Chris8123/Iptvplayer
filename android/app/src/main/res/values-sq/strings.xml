@@ -580,4 +580,9 @@
     <string name="show_all_playlists">Shfaq të gjitha playlistat bashkë</string>
     <string name="show_all_on">Aktiv · të preferuara të përbashkëta, grupe të ndara</string>
     <string name="show_all_off">Joaktiv · vetëm playlista aktive</string>
+    <string name="standby_channel">Ndërro automatikisht kur kanali ngec</string>
+    <string name="standby_on">Aktiv · përdor të njëjtin kanal nga një playlistë tjetër</string>
+    <string name="standby_off">Joaktiv · vazhdon me të njëjtin kanal</string>
+    <string name="standby_needs_all">Aktiv · vlen vetëm për “Të gjitha playlistat”</string>
+    <string name="standby_switched">%1$s ngec, tani luhet përmes %2$s</string>
 </resources>

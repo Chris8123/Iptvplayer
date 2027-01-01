@@ -13,3 +13,5 @@ fun cachedDisplayName(raw: String): DisplayName =
 
 fun cachedVodDisplayName(raw: String): DisplayName =
     vodNames.get(raw) ?: vodDisplayName(raw).also { vodNames.put(raw, it) }
+
+val DisplayName.full: String get() = playlist?.let { "$it › $name" } ?: name

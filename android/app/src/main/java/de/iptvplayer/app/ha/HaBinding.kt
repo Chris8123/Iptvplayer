@@ -127,7 +127,7 @@ private fun stateOf(
     val base = HaState(
         status = "idle", channel = null, channelNumber = null, programme = null, title = null, volume = volume,
         logo = null, positionSecs = null, durationSecs = null, providerOk = providerOk,
-        watchMinutesToday = ((watch?.todaySecs ?: 0uL) / 60uL).toUInt(), favouriteChannel = watch?.favourite,
+        watchMinutesToday = watch?.let { (it.todaySecs / 60uL).toUInt() }, favouriteChannel = watch?.favourite,
         nextProgramme = null, nextStart = null,
         sleepMinutes = ui.sleepEndsAtMs?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).coerceAtLeast(0).toUInt() },
         droppedFrames = null, reconnects = null, seamlessReconnects = null, bufferSecs = null,

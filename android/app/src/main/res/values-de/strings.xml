@@ -582,4 +582,9 @@ Kopiere sie von dort mit einem Dateimanager oder per USB.</string>
     <string name="show_all_playlists">Alle Playlists zusammen anzeigen</string>
     <string name="show_all_on">An · gemeinsame Favoriten, Gruppen getrennt</string>
     <string name="show_all_off">Aus · nur die aktive Playlist</string>
+    <string name="standby_channel">Bei Aussetzern automatisch umschalten</string>
+    <string name="standby_on">An · nimmt denselben Sender aus einer anderen Playlist</string>
+    <string name="standby_off">Aus · versucht es weiter mit demselben Sender</string>
+    <string name="standby_needs_all">An · wirkt nur bei „Alle Playlists“</string>
+    <string name="standby_switched">%1$s hakt, läuft jetzt über %2$s</string>
 </resources>
